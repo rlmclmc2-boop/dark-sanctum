@@ -31,9 +31,22 @@ const smooth = (value: number) => value * value * (3 - 2 * value);
 interface ActorEffects {
   actorFx(kind: 'step' | 'soul' | 'tear' | 'staff' | 'rift' | 'star',
     x: number, y: number, z: number, color: number, dx?: number, dz?: number): void;
+  staffOrb?(x: number, y: number, z: number, cast: number): void;
 }
 
 const enum Gait { Mage, Pet, Leap, Sprint, Spirit, March, Trot, Satellite }
+
+function gaitCodeOf(gait: Gait, skin: boolean): number {
+  if (skin) return -1;
+  switch (gait) {
+    case Gait.Trot: return 0;
+    case Gait.Sprint: return 1;
+    case Gait.Leap: return 2;
+    case Gait.Spirit: case Gait.Satellite: return 3;
+    case Gait.March: return 4;
+    default: return -1;
+  }
+}
 
 function gaitOf(e: Entity) {
   if (e.kind === 'player') return Gait.Mage;
@@ -76,20 +89,37 @@ class Motion {
   burn = 0;
   staffFlash = false;
   footStrike = 0;
+  landingFx = false;
+  wispFx = false;
+  windupGlow = 0;
+  actionPulse = 0;
+  readonly gaitCode: number;
+  private prevX = 0;
+  private prevZ = 0;
+  private prevYaw = 0;
+  private currX = 0;
+  private currZ = 0;
+  private currYaw = 0;
   private pushX = 0;
   private pushZ = 0;
   private velocity = 0;
   private yaw: number;
+  private lastCycle = 0;
+  private wispClock = 0;
 
   constructor(public e: Entity, private tick: number) {
-    this.yaw = this.castYaw = e.yaw;
+    this.yaw = this.castYaw = this.prevYaw = this.currYaw = e.yaw;
+    this.prevX = this.currX = e.x;
+    this.prevZ = this.currZ = e.z;
     this.gait = gaitOf(e);
-    this.strideLength = [2.65, 2.25, e.kind === 'minion' ? 2.6 : 1.24, 2.1, 2,
-      Math.min(3.2, heightOf(e) * 0.94), 1.36, 2][this.gait];
+    this.gaitCode = gaitCodeOf(this.gait, e.kind === 'player' || e.kind === 'pet');
+    this.strideLength = [2.45, 1.95, e.kind === 'minion' ? 2.4 : 1.32, 1.95, 2,
+      Math.min(3.2, heightOf(e) * 0.90), 1.30, 2][this.gait];
     this.spawnProgress = e.kind === 'player' || e.kind === 'pet' ? 1 : 0;
     // Decorrelate idle poses without consuming simulation RNG.
     for (let i = 0; i < e.uid.length; i++) this.clock = (this.clock * 31 + e.uid.charCodeAt(i)) % 997;
     this.clock *= 0.021;
+    this.wispClock = this.clock;
     this.burn = e.faction === 'ally' || e.assetId === 'enemy-wind-hound' ? 2 : e.assetId === GHOST ? 1 : 0;
   }
 
@@ -102,25 +132,53 @@ class Motion {
       element === 'lightning' || element === 'dark' || element === 'arcane' ? 2 : 0;
   }
 
-  advance(e: Entity, tick: number, dt: number, reduced: boolean, casting?: number, blink = false) {
+  advance(e: Entity, tick: number, dt: number, reduced: boolean, casting?: number, blink = false, interpolation = 1) {
     const prev = this.e;
-    const distance = blink ? 0 : Math.hypot(e.x - prev.x, e.z - prev.z);
-    const frozen = e.freezeTint > 0.5;
+    const interp = clamp(interpolation, 0, 1);
+    const jumped = blink || Math.hypot(e.x - this.currX, e.z - this.currZ) > 2.5;
     const elapsed = tick - this.tick;
-    if (elapsed > 0) this.velocity = Math.min(16, distance * 60 / elapsed);
+    if (elapsed > 0 || jumped) {
+      const dist = jumped ? 0 : Math.hypot(e.x - this.currX, e.z - this.currZ);
+      this.velocity = jumped ? 0 : Math.min(16, dist * 60 / Math.max(1, elapsed));
+      if (jumped) {
+        this.prevX = this.currX = e.x;
+        this.prevZ = this.currZ = e.z;
+        this.prevYaw = this.currYaw = e.yaw;
+      } else {
+        this.prevX = this.currX;
+        this.prevZ = this.currZ;
+        this.prevYaw = this.currYaw;
+        this.currX = e.x;
+        this.currZ = e.z;
+        this.currYaw = e.yaw;
+      }
+      this.tick = tick;
+    }
+    const baseX = lerp(this.prevX, this.currX, interp);
+    const baseZ = lerp(this.prevZ, this.currZ, interp);
+    const targetYaw = wrap(this.prevYaw + wrap(this.currYaw - this.prevYaw) * interp);
+    const frozen = e.freezeTint > 0.5;
     const smoothSpeed = 1 - Math.exp(-dt * 20);
     this.speedXZ = lerp(this.speedXZ, this.velocity, smoothSpeed);
-    const turn = wrap(e.yaw - this.yaw) * (1 - Math.exp(-dt * 22));
-    this.yaw = reduced ? e.yaw : this.yaw + turn;
+    const turn = wrap(targetYaw - this.yaw) * (1 - Math.exp(-dt * 22));
+    this.yaw = reduced ? targetYaw : this.yaw + turn;
     this.turnRate = lerp(this.turnRate, dt > 0 ? turn / dt : 0, smoothSpeed);
     this.clock += frozen || reduced ? 0 : dt;
-    this.run = reduced || frozen ? 0 : saturate(this.speedXZ / (this.gait === Gait.Mage ? 3.4 : 1.18));
+    this.run = reduced || frozen ? 0 : saturate(this.speedXZ / (this.gait === Gait.Mage ? 3.0 : 1.05));
     const strikePhase = this.gait === Gait.March ? Math.PI / 2 : 0;
     const oldStep = Math.floor((this.runCycle + strikePhase) / Math.PI);
-    if (!frozen && !reduced) this.runCycle += TAU * distance / this.strideLength;
-    const step = Math.floor((this.runCycle + strikePhase) / Math.PI);
-    this.footStrike = step === oldStep || !this.run ? 0 : step % 2 ? -1 : 1;
+    const oldCycle = this.lastCycle;
+    // Advance smoothly on every render frame using smoothed speed so high-refresh displays never stutter.
+    if (!frozen && !reduced && dt > 0) this.runCycle += TAU * this.speedXZ * dt / this.strideLength;
     this.runCycle %= TAU;
+    this.lastCycle = this.runCycle / TAU;
+    const step = Math.floor((this.runCycle + strikePhase) / Math.PI);
+    this.footStrike = step === oldStep || this.run < 0.15 ? 0 : step % 2 ? -1 : 1;
+    this.landingFx = !reduced && !frozen && this.gait === Gait.Leap && this.run > 0.2
+      && oldCycle < 0.88 && (this.lastCycle >= 0.88 || this.lastCycle < oldCycle);
+    const oldWisp = Math.floor(this.wispClock * 6);
+    this.wispClock += reduced || frozen ? 0 : dt;
+    this.wispFx = !reduced && !frozen && this.gait === Gait.Spirit && this.run > 0.15 && Math.floor(this.wispClock * 6) !== oldWisp;
     // Pulse at ignition and again at peak extension on the moving socket.
     this.staffFlash = !reduced && e.kind === 'player' && this.castPulse > 0.20 && this.castPulse - dt <= 0.20;
     this.castPulse = Math.max(0, this.castPulse - dt);
@@ -132,87 +190,105 @@ class Motion {
     }
     if (e.hitFlash > prev.hitFlash && this.hitRecoil < 0.12) this.recoil(0, 0);
     this.spawnProgress = reduced ? 1 : Math.min(1, this.spawnProgress + dt / 0.30);
-    this.tick = tick;
     this.e = e;
-    this.animate(reduced, frozen);
+    this.animate(reduced, frozen, baseX, baseZ);
   }
 
-  private animate(reduced: boolean, frozen: boolean) {
+  private animate(reduced: boolean, frozen: boolean, baseX: number, baseZ: number) {
     const { e, pose: p, run, runCycle: phase, clock } = this;
     const h = heightOf(e);
     const sinYaw = Math.sin(this.yaw), cosYaw = Math.cos(this.yaw);
-    const bank = clamp(this.turnRate * 0.024, -0.16, 0.16);
+    const bank = clamp(this.turnRate * 0.028, -0.22, 0.22);
     const windup = e.animState === 'windup' ? smooth(saturate(e.animPhase)) : 0;
     const release = 1 - this.castPulse / 0.26;
     this.cast = reduced || frozen ? 0 : smooth(saturate((release + 0.10) / 0.32)) * (1 - smooth(saturate((release - 0.24) / 0.76)));
     const thrust = this.cast;
+    this.windupGlow = reduced ? 0 : windup;
+    this.actionPulse = windup > 0 ? -windup : thrust;
     const stride = Math.sin(phase), arc = Math.abs(stride);
     this.tailWave = 0;
-    p.x = e.x; p.y = 0; p.z = e.z;
+    p.x = baseX; p.y = 0; p.z = baseZ;
     p.yaw = this.yaw;
     p.pitch = p.roll = 0;
     p.sx = p.sy = 1;
     if (reduced) {
-      if (this.gait === Gait.Spirit) p.y = 0.32;
+      if (this.gait === Gait.Spirit) p.y = 0.36;
       return;
     }
     let lunge = 0;
     switch (this.gait) {
       case Gait.Mage:
-        p.roll = -bank * run;
-        p.y = 0.10 * stride * stride * run + (1 - run) * 0.0125 * (1 + Math.sin(clock * 2.7));
+        p.roll = -bank * 1.15 * run;
+        p.y = 0.16 * stride * stride * run + (1 - run) * 0.02 * (1 + Math.sin(clock * 2.7));
+        p.pitch = 0.10 * run + 0.08 * thrust;
         break;
       case Gait.Pet:
-        p.roll = -bank * 0.7 * run;
-        p.y = 0.12 * run * Math.max(0, stride);
+        p.roll = -bank * 0.9 * run;
+        p.y = 0.28 * Math.max(0, stride) * run;
+        p.pitch = 0.22 * Math.cos(phase) * run;
         break;
       case Gait.Leap: {
         const cycle = phase / TAU;
-        const air = saturate((cycle - 0.14) / 0.70);
-        const leap = 4 * air * (1 - air);
-        const squash = cycle < 0.14 ? (1 - smooth(cycle / 0.14)) : smooth(saturate((cycle - 0.84) / 0.16));
-        p.y = 0.42 * leap * run;
-        p.sy += (0.22 * leap - 0.32 * squash) * run + 0.04 * Math.sin(clock * 4) * (1 - run) - windup * 0.23;
-        p.sx = 1 / Math.sqrt(p.sy) + 0.067 * squash * run;
-        p.pitch = run * (air - 0.5) * leap * 0.55 + thrust * 0.32;
-        lunge = thrust * 0.14;
+        if (cycle < 0.28) {
+          const coil = Math.sin(cycle / 0.28 * Math.PI);
+          p.y = 0;
+          p.sy = lerp(1, 0.62, coil * run) + 0.05 * Math.sin(clock * 4) * (1 - run) - windup * 0.26;
+          p.sx = lerp(1, 1.28, coil * run) + windup * 0.14;
+          p.pitch = -0.14 * coil * run + thrust * 0.36;
+          lunge = -0.10 * h * coil * run + thrust * 0.18;
+        } else if (cycle < 0.88) {
+          const u = (cycle - 0.28) / 0.60;
+          const leap = 4 * u * (1 - u);
+          p.y = 0.78 * leap * run;
+          p.sy = lerp(1, 1.36, leap * run) - windup * 0.24;
+          p.sx = lerp(1, 0.85, leap * run) + windup * 0.12;
+          p.pitch = run * (u - 0.5) * leap * 0.75 + thrust * 0.36;
+          lunge = thrust * 0.18;
+        } else {
+          const splat = Math.sin((cycle - 0.88) / 0.12 * Math.PI);
+          p.y = 0;
+          p.sy = lerp(1, 0.68, splat * run) - windup * 0.24;
+          p.sx = lerp(1, 1.24, splat * run) + windup * 0.12;
+          p.pitch = 0.18 * splat * run + thrust * 0.36;
+          lunge = thrust * 0.18;
+        }
         break;
       }
       case Gait.Sprint:
-        p.pitch = 0.32 * Math.cos(phase) * run + 0.24 * windup + 0.42 * thrust;
-        p.roll = -bank * run;
-        p.y = 0.22 * Math.max(0, stride) * run;
-        p.sy -= 0.16 * windup + 0.11 * thrust;
-        lunge = 0.2 * thrust - 0.085 * windup;
+        p.pitch = 0.38 * Math.cos(phase) * run + 0.26 * windup + 0.48 * thrust;
+        p.roll = -bank * 1.1 * run;
+        p.y = 0.30 * Math.max(0, stride) * run;
+        p.sy -= 0.18 * windup + 0.12 * thrust;
+        lunge = 0.24 * thrust - 0.11 * windup;
         break;
       case Gait.Spirit:
-        p.y = 0.34 + 0.28 * Math.sin(clock * 3.5);
-        p.roll = -bank * 1.6 + 0.09 * Math.sin(clock * 2.9);
-        p.pitch = 0.17 * run - 0.26 * windup + 0.27 * thrust;
+        p.y = 0.40 + 0.26 * Math.sin(clock * 3.4);
+        p.roll = -bank * 1.8 + 0.13 * Math.sin(clock * 2.9);
+        p.pitch = 0.28 * run - 0.30 * windup + 0.32 * thrust;
         this.tailWave = frozen ? 0 : 1;
         break;
       case Gait.March:
-        p.roll = 0.18 * stride * run;
-        p.y = 0.14 * run * (1 - Math.pow(arc, 4));
-        p.pitch = 0.08 * run - 0.38 * windup + 0.44 * thrust;
-        p.sx = p.sy = 1 + 0.12 * windup;
-        p.sy -= 0.105 * run * Math.pow(arc, 6) + 0.15 * thrust;
-        lunge = -0.09 * windup + 0.18 * thrust;
-        if (e.animState === 'stagger' && !frozen) { p.pitch = 0.31; p.sy *= 0.86; }
+        p.roll = 0.26 * stride * run;
+        p.y = 0.18 * run * (1 - Math.pow(arc, 4));
+        p.pitch = 0.12 * run - 0.42 * windup + 0.48 * thrust;
+        p.sx = p.sy = 1 + 0.14 * windup;
+        p.sy -= 0.16 * run * Math.pow(arc, 6) + 0.18 * thrust;
+        lunge = -0.11 * windup + 0.22 * thrust;
+        if (e.animState === 'stagger' && !frozen) { p.pitch = 0.34; p.sy *= 0.84; }
         break;
       case Gait.Trot:
-        p.y = 0.16 * run * arc;
-        p.roll = -bank + 0.15 * stride * run;
-        p.pitch = 0.17 * run - 0.33 * windup + 0.39 * thrust;
-        p.yaw += 0.18 * stride * run + 0.25 * windup - 0.22 * thrust;
-        lunge = 0.18 * thrust - 0.055 * windup;
+        p.y = 0.22 * run * arc;
+        p.roll = -bank * 1.1 + 0.20 * stride * run;
+        p.pitch = 0.22 * run - 0.36 * windup + 0.44 * thrust;
+        p.yaw += 0.22 * stride * run + 0.28 * windup - 0.26 * thrust;
+        lunge = 0.22 * thrust - 0.08 * windup;
         break;
       case Gait.Satellite:
-        p.x += 0.15 * Math.sin(clock * 2.7);
-        p.z += 0.15 * Math.cos(clock * 2.7);
-        p.y = 0.24 + 0.18 * Math.sin(clock * 4.2);
-        p.roll = 0.17 * Math.sin(clock * 3);
-        p.pitch = -0.26 * windup + 0.36 * thrust;
+        p.x += 0.18 * Math.sin(clock * 2.7);
+        p.z += 0.18 * Math.cos(clock * 2.7);
+        p.y = 0.28 + 0.20 * Math.sin(clock * 4.2);
+        p.roll = 0.20 * Math.sin(clock * 3);
+        p.pitch = -0.28 * windup + 0.38 * thrust;
         break;
     }
     const u = this.hitRecoil / 0.18;
@@ -269,37 +345,105 @@ function upload(attribute: THREE.BufferAttribute, count: number) {
 }
 
 // Per-batch or per-actor uniforms live for the entire model lifetime.
-function surface(source: THREE.Material, asset: V2Asset, state?: THREE.Vector4, bodyHeight = 1, motion?: THREE.Vector4) {
+function surface(source: THREE.Material, asset: V2Asset, state?: THREE.Vector4, bodyHeight = 1,
+  motion?: THREE.Vector4, poseAnim?: THREE.Vector4, bodyFoot = 0) {
   if (!(source instanceof THREE.MeshStandardMaterial)) throw new Error('角色材质无效，请重试');
   const mat = source.clone();
   mat.metalness = asset.pbr?.metallicFactor ?? (source.metalness < 1 ? source.metalness : 0.02);
   mat.roughness = THREE.MathUtils.clamp(asset.pbr?.roughnessFactor ?? source.roughness ?? 0.72, 0.25, 1);
   mat.envMapIntensity = 0.65;
-  mat.customProgramCacheKey = () => state ? 'ds_actor_pose_v3' : 'ds_enemy_instances_v3';
+  mat.customProgramCacheKey = () => state ? 'ds_actor_pose_v4' : 'ds_enemy_instances_v4';
   mat.onBeforeCompile = shader => {
     if (state) {
       shader.uniforms.uActor = { value: state };
       shader.uniforms.uMotion = { value: motion };
+      shader.uniforms.uPoseAnim = { value: poseAnim };
       shader.uniforms.uBodyHeight = { value: bodyHeight };
+      shader.uniforms.uBodyFoot = { value: bodyFoot };
     }
-    const input = state ? 'uniform vec4 uActor, uMotion; uniform float uBodyHeight;\n' : `
+    const input = state ? 'uniform vec4 uActor, uMotion, uPoseAnim; uniform float uBodyHeight, uBodyFoot;\n' : `
       attribute float yaw, animPhase, hitFlash, freezeTint, ditherFade;
       attribute vec3 gait;
+      attribute vec4 poseAnim;
     `;
     const pose = state ? `
       vActor = uActor;
-      vBody = position / uBodyHeight;
+      vBody = vec3(position.x / uBodyHeight, (position.y - uBodyFoot) / uBodyHeight, position.z / uBodyHeight);
       vDeath = uMotion.zw;
-      float wave = sin(uMotion.x * 5.8 + vBody.y * 8.0) * uMotion.y;
-      transformed.z += wave * uBodyHeight * 0.15 * (1.0 - smoothstep(0.0, 0.68, vBody.y));
+      vClock = uMotion.x;
+      vWindup = max(0.0, -uPoseAnim.w);
+      if (uPoseAnim.z >= 0.0) {
+        float h = clamp(vBody.y, 0.0, 1.0);
+        float pCycle = uPoseAnim.x;
+        float pRun = uPoseAnim.y;
+        float pGait = uPoseAnim.z;
+        float pAct = uPoseAnim.w;
+        float lr = clamp(-vBody.z * 2.2, -1.0, 1.0);
+        float footMask = 1.0 - smoothstep(0.10, 0.48, h);
+        float torsoMask = smoothstep(0.32, 0.92, h);
+        if (pGait < 1.5 || pGait > 3.5) {
+          transformed.x += sin(pCycle) * lr * pRun * footMask * 0.28 * uBodyHeight;
+          transformed.y += max(0.0, cos(pCycle) * lr) * pRun * footMask * 0.16 * uBodyHeight;
+          float twist = -0.24 * sin(pCycle) * pRun * torsoMask;
+          float ct = cos(twist), st = sin(twist);
+          vec2 xz = vec2(transformed.x * ct - transformed.z * st, transformed.x * st + transformed.z * ct);
+          transformed.x = xz.x; transformed.z = xz.y;
+          transformed.x += (0.20 * pRun + 0.035 * sin(uMotion.x * 3.2)) * torsoMask * uBodyHeight;
+          if (pAct < 0.0) {
+            transformed.x += 0.30 * pAct * torsoMask * uBodyHeight;
+            transformed.y *= 1.0 + 0.18 * pAct;
+          } else if (pAct > 0.0) {
+            transformed.x += 0.42 * pAct * torsoMask * uBodyHeight;
+          }
+        } else if (pGait < 2.5) {
+          float wob = 0.09 * sin(h * 10.0 - pCycle * 2.0) * pRun;
+          transformed.x += wob * uBodyHeight;
+          transformed.z *= 1.0 + wob * 0.65;
+          if (pAct < 0.0) transformed.y *= 1.0 + 0.16 * pAct;
+        } else {
+          float wave = sin(uMotion.x * 6.4 + h * 8.5) * 0.65 + sin(uMotion.x * 11.2 - h * 5.0) * 0.35;
+          transformed.z += wave * uMotion.y * uBodyHeight * 0.26 * (1.0 - smoothstep(0.0, 0.72, h));
+        }
+      }
     ` : `
       vActor = vec4(hitFlash, freezeTint, ditherFade, 0.0);
       vBody = position;
       vDeath = gait.yz;
-      float wave = sin(animPhase * 5.8 + position.y * 8.0 + yaw * 0.28);
-      transformed.x += gait.x * wave * 0.17 * (1.0 - smoothstep(0.0, 0.68, position.y));
+      vClock = animPhase;
+      vWindup = max(0.0, -poseAnim.w);
+      float h = clamp(position.y, 0.0, 1.0);
+      float pCycle = poseAnim.x;
+      float pRun = poseAnim.y;
+      float pGait = poseAnim.z;
+      float pAct = poseAnim.w;
+      float lr = clamp(position.x * 2.2, -1.0, 1.0);
+      float footMask = 1.0 - smoothstep(0.10, 0.48, h);
+      float torsoMask = smoothstep(0.32, 0.92, h);
+      if (pGait < 1.5 || pGait > 3.5) {
+        transformed.z += sin(pCycle) * lr * pRun * footMask * 0.28;
+        transformed.y += max(0.0, cos(pCycle) * lr) * pRun * footMask * 0.16;
+        float twist = -0.24 * sin(pCycle) * pRun * torsoMask;
+        float ct = cos(twist), st = sin(twist);
+        vec2 xz = vec2(transformed.x * ct - transformed.z * st, transformed.x * st + transformed.z * ct);
+        transformed.x = xz.x; transformed.z = xz.y;
+        transformed.z += (0.20 * pRun + 0.035 * sin(animPhase * 3.2 + yaw)) * torsoMask;
+        if (pAct < 0.0) {
+          transformed.z += 0.30 * pAct * torsoMask;
+          transformed.y *= 1.0 + 0.18 * pAct;
+        } else if (pAct > 0.0) {
+          transformed.z += 0.42 * pAct * torsoMask;
+        }
+      } else if (pGait < 2.5) {
+        float wob = 0.09 * sin(h * 10.0 - pCycle * 2.0) * pRun;
+        transformed.z += wob;
+        transformed.x *= 1.0 + wob * 0.65;
+        if (pAct < 0.0) transformed.y *= 1.0 + 0.16 * pAct;
+      } else {
+        float wave = sin(animPhase * 6.4 + h * 8.5 + yaw * 0.28) * 0.65 + sin(animPhase * 11.2 - h * 5.0) * 0.35;
+        transformed.x += gait.x * wave * 0.26 * (1.0 - smoothstep(0.0, 0.72, h));
+      }
     `;
-    const varying = 'flat varying vec4 vActor; flat varying vec2 vDeath; varying vec3 vBody;\n';
+    const varying = 'flat varying vec4 vActor; flat varying vec2 vDeath; flat varying float vClock; flat varying float vWindup; varying vec3 vBody;\n';
     shader.vertexShader = varying + input + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       ${pose}
@@ -343,6 +487,10 @@ function surface(source: THREE.Material, asset: V2Asset, state?: THREE.Vector4, 
         outgoingLight = mix(outgoingLight, ice, vActor.y);
         outgoingLight *= 1.0 + 1.65 * vActor.x;
         outgoingLight += (vec3(0.145, 0.128, 0.11) + 0.44 * edge) * vActor.x;
+        if (vWindup > 0.05 && vActor.w == 0.0) {
+          float pulse = 0.7 + 0.3 * sin(vClock * 18.0);
+          outgoingLight += vec3(1.6, 0.16, 0.08) * edge * vWindup * pulse;
+        }
         // Ally edge and the etched armour are composited after hit and ice tint.
         if (vActor.w > 0.0) outgoingLight += vec3(0.05, 0.65, 1.1) * (0.018 + edge * 0.76);
         if (vActor.w >= 3.0) {
@@ -381,8 +529,8 @@ class EnemyBatch {
     // The batch owns its attribute storage. The prototype may also be a summon.
     const geometry = part.geometry.clone().applyMatrix4(part.matrixWorld);
     geometry.rotateY(STATIC_FORWARD).translate(0, -foot, 0).scale(1 / height, 1 / height, 1 / height);
-    for (const key of ['yaw', 'animPhase', 'hitFlash', 'freezeTint', 'ditherFade', 'gait']) {
-      const size = key === 'gait' ? 3 : 1;
+    for (const key of ['yaw', 'animPhase', 'hitFlash', 'freezeTint', 'ditherFade', 'gait', 'poseAnim']) {
+      const size = key === 'poseAnim' ? 4 : key === 'gait' ? 3 : 1;
       const attr = new THREE.InstancedBufferAttribute(new Float32Array(ENEMIES * size), size);
       this.fields[key] = attr;
       geometry.setAttribute(key, attr);
@@ -437,6 +585,7 @@ class EnemyBatch {
     f.freezeTint.setX(i, e.freezeTint);
     f.ditherFade.setX(i, e.ditherFade);
     f.gait.setXYZ(i, motion.tailWave, motion.death, motion.burn);
+    f.poseAnim.setXYZW(i, reduced ? 0 : motion.runCycle, reduced ? 0 : motion.run, motion.gaitCode, reduced ? 0 : motion.actionPulse);
   }
 
   flush() {
@@ -478,7 +627,10 @@ function supportVertices(model: THREE.Group, foot: number, height: number) {
   return buffer;
 }
 
-type Joint = { bone: THREE.Bone; bind: THREE.Quaternion; position: THREE.Vector3; scale: THREE.Vector3 };
+type Joint = {
+  bone: THREE.Bone; bind: THREE.Quaternion; position: THREE.Vector3; scale: THREE.Vector3;
+  ax: THREE.Vector3; ay: THREE.Vector3; az: THREE.Vector3;
+};
 
 // The runtime mage and six pets carry bind poses but no animation clips.
 class Actor {
@@ -486,6 +638,7 @@ class Actor {
   private readonly body = new THREE.Group();
   private readonly state = new THREE.Vector4();
   private readonly animation = new THREE.Vector4();
+  private readonly poseAnim = new THREE.Vector4(0, 0, -1, 0);
   private readonly materials: THREE.Material[] = [];
   private readonly bones: Joint[] = [];
   readonly soles: { mesh: THREE.SkinnedMesh; indices: number[] }[] = [];
@@ -493,7 +646,7 @@ class Actor {
   private readonly height: number;
   private readonly support?: Float32Array;
   private staffTip?: { mesh: THREE.SkinnedMesh; index: number };
-  private staffHand = 'Hand_R';
+  private staffHand = 'Hand_L';
   readonly attackSocket = new THREE.Object3D();
 
   constructor(model: Model, asset: V2Asset, readonly kind: Entity['kind'], readonly id: string) {
@@ -506,15 +659,25 @@ class Actor {
     this.state.w = kind === 'colossus' ? 4 : kind === 'minion' ?
       (id === GUARD ? 3 : id === GHOST ? 2 : 1) : kind === 'player' ? 1 : 0;
     const own = (source: THREE.Material) => {
-      const material = surface(source, asset, this.state, this.height, this.animation);
+      const material = surface(source, asset, this.state, this.height, this.animation, this.poseAnim, this.foot);
       if (this.state.w >= 3) material.color.multiply(new THREE.Color(0x86bfd8));
       this.materials.push(material);
       return material;
     };
     let tipHeight = -Infinity;
+    const rootQuatInv = clone.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const bindQuat = new THREE.Quaternion();
     clone.traverse(node => {
-      if (node instanceof THREE.Bone) this.bones.push({ bone: node, bind: node.quaternion.clone(),
-        position: node.position.clone(), scale: node.scale.clone() });
+      if (node instanceof THREE.Bone) {
+        node.getWorldQuaternion(bindQuat).premultiply(rootQuatInv).invert();
+        this.bones.push({
+          bone: node, bind: node.quaternion.clone(),
+          position: node.position.clone(), scale: node.scale.clone(),
+          ax: new THREE.Vector3(1, 0, 0).applyQuaternion(bindQuat),
+          ay: new THREE.Vector3(0, 1, 0).applyQuaternion(bindQuat),
+          az: new THREE.Vector3(0, 0, 1).applyQuaternion(bindQuat),
+        });
+      }
       if (!(node instanceof THREE.Mesh)) return;
       node.material = Array.isArray(node.material) ? node.material.map(own) : own(node.material);
       if (!(node instanceof THREE.SkinnedMesh)) return;
@@ -543,7 +706,8 @@ class Actor {
     this.root.add(this.body, this.attackSocket);
   }
 
-  private mage(bone: THREE.Bone, m: Motion, side: number) {
+  private mage(j: Joint, m: Motion, side: number) {
+    const { bone, ax, ay, az } = j;
     const { run, runCycle, cast, clock, castPulse } = m;
     const breath = Math.sin(clock * 2.7);
     const swing = Math.cos(runCycle) * run;
@@ -555,70 +719,91 @@ class Actor {
     const recoil = Math.sin(Math.PI * saturate((release - 0.32) / 0.68));
     switch (bone.name) {
       case 'Hips':
-        bone.position.y += m.pose.y * this.height / 1.85;
-        bone.rotateY(0.105 * swing).rotateZ(0.05 * leg);
+        bone.rotateOnAxis(ay, 0.18 * swing).rotateOnAxis(az, 0.08 * leg);
         break;
-      case 'Thigh_L': case 'Thigh_R': bone.rotateX(-0.78 * leg); break;
-      case 'Shin_L': case 'Shin_R': bone.rotateX(0.90 * recovery); break;
-      case 'Foot_L': case 'Foot_R': bone.rotateX(0.41 * leg - 0.40 * recovery); break;
+      case 'Thigh_L': case 'Thigh_R':
+        bone.rotateOnAxis(ax, -0.95 * leg);
+        break;
+      case 'Shin_L': case 'Shin_R':
+        bone.rotateOnAxis(ax, 1.15 * recovery);
+        break;
+      case 'Foot_L': case 'Foot_R':
+        bone.rotateOnAxis(ax, 0.45 * leg - 0.45 * recovery);
+        break;
       case 'Spine':
-        bone.rotateX(0.125 * run + 0.075 * cast - 0.06 * recoil).rotateY(-0.12 * swing);
+        bone.rotateOnAxis(ax, 0.16 * run + 0.10 * cast - 0.08 * recoil).rotateOnAxis(ay, -0.24 * swing);
         break;
       case 'Chest':
-        bone.scale.multiplyScalar(1 + 0.021 * breath);
-        bone.rotateX(0.075 * run + 0.038 * breath + 0.115 * cast - 0.13 * recoil);
-        bone.rotateY(-0.125 * swing + cast * (0.29 + clamp(wrap(m.castYaw - m.pose.yaw), -0.68, 0.68)));
+        bone.scale.multiplyScalar(1 + 0.025 * breath);
+        bone.rotateOnAxis(ax, 0.12 * run + 0.045 * breath + 0.14 * cast - 0.15 * recoil);
+        bone.rotateOnAxis(ay, -0.22 * swing + cast * (0.34 + clamp(wrap(m.castYaw - m.pose.yaw), -0.75, 0.75)));
         break;
-      case 'Neck': bone.rotateX(-0.095 * run - 0.09 * cast); break;
+      case 'Neck':
+        bone.rotateOnAxis(ax, -0.10 * run - 0.08 * cast);
+        break;
       case 'Head':
-        bone.rotateY(0.17 * Math.sin(clock * 1.22) * (1 - run) - 0.13 * cast + 0.07 * swing);
-        bone.rotateZ(0.034 * Math.sin(clock * 1.76));
+        bone.rotateOnAxis(ax, 0.11 * Math.cos(2 * runCycle) * run + 0.14 * cast);
+        bone.rotateOnAxis(az, 0.15 * Math.sin(runCycle) * run - clamp(m.turnRate * 0.028, -0.22, 0.22) * 0.4);
+        bone.rotateOnAxis(ay, 0.18 * Math.sin(clock * 1.4) * (1 - run) - 0.18 * cast + 0.10 * swing);
         break;
       case 'Shoulder_R': case 'Shoulder_L':
-        bone.rotateX(cast * (staff ? 0.18 : 0.27));
+        bone.rotateOnAxis(ax, cast * (staff ? -0.25 : 0.22));
+        bone.rotateOnAxis(az, staff ? 0.16 : -0.10);
         break;
       case 'UpperArm_L': case 'UpperArm_R':
-        bone.rotateZ(side * (0.30 + (staff ? -0.085 : 0.08) * float - 0.19 * cast));
-        bone.rotateX((-0.52 * leg + (staff ? 0.09 : -0.07) * float) * (1 - cast) + cast * (staff ? 0.64 : 0.86));
+        if (staff) {
+          bone.rotateOnAxis(az, 0.26 + 0.08 * float);
+          bone.rotateOnAxis(ax, -0.35 - 0.65 * leg - 1.15 * cast + 0.08 * float);
+          bone.rotateOnAxis(ay, 0.30 * swing - 0.55 * cast);
+        } else {
+          bone.rotateOnAxis(az, -0.22 - 0.06 * float);
+          bone.rotateOnAxis(ax, -0.75 * leg - 0.78 * cast - 0.06 * float);
+          bone.rotateOnAxis(ay, -0.26 * swing + 0.35 * cast);
+        }
         break;
       case 'ForeArm_L': case 'ForeArm_R':
-        bone.rotateX(0.22 * run - 0.20 * leg + 0.37 * cast - 0.12 * recoil);
+        if (staff) {
+          bone.rotateOnAxis(ax, -0.28 + 0.22 * run - 0.45 * cast + 0.14 * recoil);
+        } else {
+          bone.rotateOnAxis(ax, -0.25 - 0.22 * run - 0.38 * cast);
+        }
         break;
       case 'Hand_L': case 'Hand_R':
-        bone.rotateX((staff ? 0.12 : -0.08) * float - 0.21 * cast + 0.14 * leg);
+        bone.rotateOnAxis(ax, (staff ? 0.18 : -0.10) * float - 0.26 * cast + 0.18 * leg);
         break;
     }
   }
 
-  private pet(bone: THREE.Bone, m: Motion, side: number) {
+  private pet(j: Joint, m: Motion, side: number) {
+    const { bone, ax, ay, az } = j;
     const { runCycle, clock, run } = m;
     const stride = run * Math.sin(runCycle + side * 0.22);
     const bound = run * Math.cos(runCycle);
-    const breath = Math.sin(clock * 3.55);
+    const breath = Math.sin(clock * 3.8);
     switch (bone.name) {
-      case 'Body': bone.rotateX(0.22 * bound); break;
+      case 'Body': bone.rotateOnAxis(ax, 0.36 * bound); break;
       case 'Chest':
-        bone.scale.multiplyScalar(1 + 0.028 * breath);
-        bone.rotateX(0.035 * breath + 0.10 * stride);
+        bone.scale.multiplyScalar(1 + 0.032 * breath);
+        bone.rotateOnAxis(ax, 0.045 * breath + 0.14 * stride);
         break;
-      case 'Neck': bone.rotateX(-0.12 * bound); break;
+      case 'Neck': bone.rotateOnAxis(ax, -0.18 * bound); break;
       case 'Head':
-        bone.rotateZ(0.105 * Math.sin(clock * 1.94));
-        bone.rotateY(0.16 * Math.sin(clock * 1.45) * (1 - run));
+        bone.rotateOnAxis(az, 0.14 * Math.sin(clock * 2.1));
+        bone.rotateOnAxis(ay, 0.22 * Math.sin(clock * 1.55) * (1 - run));
         break;
       case 'EarL': case 'EarR': {
-        const flick = Math.pow(Math.max(0, Math.sin(2.7 * clock + side * 0.35)), 14);
-        bone.rotateZ(side * (0.32 * flick + 0.12 * bound)).rotateX(0.13 * stride);
+        const flick = Math.pow(Math.max(0, Math.sin(2.9 * clock + side * 0.35)), 12);
+        bone.rotateOnAxis(az, side * (0.42 * flick + 0.20 * bound)).rotateOnAxis(ax, 0.22 * stride);
         break;
       }
-      case 'ShoulderL': case 'ShoulderR': bone.rotateX(-0.65 * stride); break;
-      case 'HipL': case 'HipR': bone.rotateX(0.65 * stride); break;
-      case 'ElbowL': case 'ElbowR': bone.rotateX(0.67 * Math.max(0, bound)); break;
-      case 'KneeL': case 'KneeR': bone.rotateX(-0.68 * Math.max(0, -bound)); break;
-      case 'ForeL': case 'ForeR': bone.rotateX(0.31 * stride); break;
-      case 'HindL': case 'HindR': bone.rotateX(-0.31 * stride); break;
-      case 'Tail': bone.rotateY(0.55 * Math.sin(clock * 5.1)).rotateX(0.14 + run * 0.26 + 0.18 * bound); break;
-      case 'TailTip': bone.rotateY(0.66 * Math.sin(clock * 5.1 - 1.28)).rotateX(0.23 + 0.23 * stride); break;
+      case 'ShoulderL': case 'ShoulderR': bone.rotateOnAxis(ax, -0.92 * stride); break;
+      case 'HipL': case 'HipR': bone.rotateOnAxis(ax, 0.92 * stride); break;
+      case 'ElbowL': case 'ElbowR': bone.rotateOnAxis(ax, 0.85 * Math.max(0, bound)); break;
+      case 'KneeL': case 'KneeR': bone.rotateOnAxis(ax, -0.88 * Math.max(0, -bound)); break;
+      case 'ForeL': case 'ForeR': bone.rotateOnAxis(ax, 0.42 * stride); break;
+      case 'HindL': case 'HindR': bone.rotateOnAxis(ax, -0.42 * stride); break;
+      case 'Tail': bone.rotateOnAxis(ay, 0.85 * Math.sin(clock * 7.2)).rotateOnAxis(ax, 0.22 + run * 0.34 + 0.24 * bound); break;
+      case 'TailTip': bone.rotateOnAxis(ay, 0.95 * Math.sin(clock * 7.2 - 1.25)).rotateOnAxis(ax, 0.28 + 0.30 * stride); break;
     }
   }
 
@@ -628,6 +813,7 @@ class Actor {
     const factor = h / this.height;
     this.state.set(reduced ? 0.2 * e.hitFlash : m.death ? 0 : e.hitFlash, e.freezeTint, e.ditherFade, this.state.w);
     this.animation.set(m.clock, m.tailWave, m.death, m.burn);
+    this.poseAnim.set(reduced ? 0 : m.runCycle, reduced ? 0 : m.run, m.gaitCode, reduced ? 0 : m.actionPulse);
     this.root.position.set(p.x, p.y, p.z);
     this.root.rotation.set(p.pitch, p.yaw, p.roll, 'YXZ');
     this.root.scale.set(p.sx, p.sy, p.sx);
@@ -638,14 +824,14 @@ class Actor {
       this.root.position.y += contactOffset(this.support, p, h);
       return;
     }
-    for (const { bone, bind, position, scale } of this.bones) {
-      bone.quaternion.copy(bind);
-      bone.position.copy(position);
-      bone.scale.copy(scale);
+    for (const joint of this.bones) {
+      joint.bone.quaternion.copy(joint.bind);
+      joint.bone.position.copy(joint.position);
+      joint.bone.scale.copy(joint.scale);
       if (reduced) continue;
-      const side = bone.name.endsWith('L') ? 1 : -1;
-      if (this.kind === 'player') this.mage(bone, m, side);
-      else this.pet(bone, m, side);
+      const side = joint.bone.name.endsWith('L') ? 1 : -1;
+      if (this.kind === 'player') this.mage(joint, m, side);
+      else this.pet(joint, m, side);
     }
     // Solve contact in world metres after skinning. Preserve the deliberate
     // flight arc (p.y) instead of re-pinning both feet on every frame.
@@ -659,17 +845,23 @@ class Actor {
     }
     const correction = Number.isFinite(bottom) ? p.y - bottom : 0;
     this.root.position.y += correction;
-    if (m.footStrike && this.kind === 'player' && fx) {
-      const joint = this.bones.find(({ bone }) => bone.name === (m.footStrike > 0 ? 'Foot_L' : 'Foot_R'));
-      if (joint) {
-        point.setFromMatrixPosition(joint.bone.matrixWorld);
-        fx.actorFx('step', point.x, 0.035, point.z, 0xb09a84);
+    if (m.footStrike && fx) {
+      if (this.kind === 'player') {
+        const joint = this.bones.find(({ bone }) => bone.name === (m.footStrike > 0 ? 'Foot_L' : 'Foot_R'));
+        if (joint) {
+          point.setFromMatrixPosition(joint.bone.matrixWorld);
+          fx.actorFx('step', point.x, 0.04, point.z, 0xcab8a2);
+        }
+      } else if (this.kind === 'pet') {
+        fx.actorFx('step', p.x, 0.035, p.z, 0xcab8a2);
       }
     }
-    if (m.staffFlash && this.staffTip && fx) {
+    if (this.kind === 'player' && this.staffTip && fx) {
       const { mesh, index } = this.staffTip;
       mesh.getVertexPosition(index, point).applyMatrix4(mesh.matrixWorld);
-      fx.actorFx('staff', point.x, point.y + correction, point.z, 0xffdf86, Math.sin(m.castYaw), Math.cos(m.castYaw));
+      const sx = point.x, sy = point.y + correction, sz = point.z;
+      fx.staffOrb?.(sx, sy, sz, m.cast);
+      if (m.staffFlash) fx.actorFx('staff', sx, sy, sz, 0xffdf86, Math.sin(m.castYaw), Math.cos(m.castYaw));
     }
   }
 
@@ -874,6 +1066,15 @@ class Marks {
           float d = distanceToArc / width;
           return exp(-d*d);
         }
+        float markHash(vec2 q) {
+          return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453);
+        }
+        float markNoise(vec2 q) {
+          vec2 i = floor(q), f = fract(q);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(markHash(i), markHash(i + vec2(1.0, 0.0)), f.x),
+                     mix(markHash(i + vec2(0.0, 1.0)), markHash(i + vec2(1.0, 1.0)), f.x), f.y);
+        }
         void main() {
           float mode = vMark.x;
           float r = length(p);
@@ -884,32 +1085,40 @@ class Marks {
           float a = atan(p.y, p.x + 0.00001);
           float flow = 0.5 + 0.5*sin(2.0*a + 1.7*clock);
           float mist = 0.5 + 0.5*sin(5.0*a - clock*2.4 + 1.2*flow);
+          float smoke = markNoise(p * 3.4 + vec2(clock * 0.4, -clock * 0.3)) * 0.65
+                      + markNoise(p * 7.2 - vec2(clock * 0.55, clock * 0.35)) * 0.35;
           float alpha;
           if (mode < 0.5) {
-            alpha = (0.48*exp(-2.8*r*r)+0.42*exp(-10.0*r*r)) * (1.0-smoothstep(0.63,1.0,r));
+            alpha = (0.50*exp(-2.6*r*r)+0.40*exp(-9.0*r*r)) * (1.0-smoothstep(0.65,1.0,r));
           } else if (mode < 3.5) {
-            float radius = 0.77 + 0.032 * mist + 0.014 * sin(clock*2.3);
-            float outer = wisp(r-radius, 0.033+aa*0.65) * (0.22+0.71*flow);
-            float inner = wisp(r-0.65-0.034*flow,0.029+aa*0.55) * (0.15+0.64*mist);
+            float radius = 0.78 + 0.028 * mist + 0.012 * sin(clock*2.1);
+            float outer = wisp(r-radius, 0.028+aa*0.65) * (0.18+0.56*flow);
+            float inner = wisp(r-0.66-0.028*flow,0.025+aa*0.55) * (0.12+0.44*mist);
             vec2 q = abs(p);
-            float ticks = wisp(min(q.x, q.y),0.033+aa) * wisp(max(q.x,q.y)-0.89,0.084);
-            float notch = wisp(r-0.85,0.066)*pow(abs(cos(a*3.0)),32.0);
+            float ticks = wisp(min(q.x, q.y),0.028+aa) * wisp(max(q.x,q.y)-0.88,0.072);
+            float notch = wisp(r-0.84,0.056)*pow(abs(cos(a*3.0)),32.0);
             float brass = max(inner, notch);
             if (mode == 2.0) brass = max(brass, ticks);
             if (mode == 3.0) {
               float t = clock * 0.72;
               vec2 ringUV = mat2(cos(t), sin(t), -sin(t), cos(t)) * p * 0.61 + 0.5;
-              brass = max(brass, texture2D(rune, ringUV).a * 0.78);
+              brass = max(brass, texture2D(rune, ringUV).a * 0.68);
             }
             rgb = mix(cyan, gold, brass/(0.001+outer+brass));
-            alpha = max(outer, brass) + (0.09+0.16*mist)*wisp(r-radius,0.16);
+            alpha = max(outer, brass) + (0.06+0.11*mist)*wisp(r-radius,0.16);
+          } else if (mode < 6.5) {
+            float ringW = 0.095 + 0.05 * smoke;
+            float aura = wisp(r - (0.68 + 0.06 * sin(a * 3.0 + clock * 1.4)), ringW);
+            float innerGlow = exp(-r * r * 2.6) * (0.28 + 0.35 * smoke);
+            rgb = mode == 4.0 ? vec3(0.32, 0.78, 1.15)
+                : (mode == 5.0 ? vec3(1.15, 0.30, 0.08) : vec3(0.62, 0.32, 1.18));
+            alpha = (aura * (0.45 + 0.55 * smoke) + innerGlow) * (0.62 + 0.25 * mist);
           } else if (mode < 7.5) {
-            float sides = mode == 4.0 ? 6.0 : (mode == 5.0 ? 3.0 : 4.0);
-            float teeth = pow(abs(cos(atan(p.y,p.x) * 0.5 * sides)), 12.0);
-            float rim = wisp(r - 0.79 + teeth * 0.16, 0.054+aa*0.6);
-            rgb = mode == 4.0 ? vec3(0.34,0.74,1.0) : (mode == 5.0 ? vec3(1.0,0.25,0.09) : vec3(0.52,0.28,1.0));
-            if (mode == 7.0) rgb = vec3(0.67,0.044,0.022);
-            alpha = (rim + 0.19*wisp(r-0.72,0.16)) * (0.6+0.32*mist)*smoothstep(0.01,0.4,teeth);
+            // Subtle smoky dark-crimson menace shadow (replaces harsh 4-point sticker brackets).
+            float smear = exp(-r * r * 2.3) * (0.65 + 0.55 * smoke);
+            float wispRim = wisp(r - 0.64 - 0.08 * (smoke - 0.5), 0.17) * (0.35 + 0.65 * smoke);
+            rgb = mix(vec3(0.06, 0.01, 0.015), vec3(0.58, 0.05, 0.03), smoothstep(0.25, 0.85, smoke + wispRim * 0.5));
+            alpha = (smear * 0.55 + wispRim * 0.45) * (1.0 - smoothstep(0.62, 0.98, r));
           } else if (mode > 8.5) {
             float fold = p.y + .093*sin(8.*p.x+1.7*clock) + .039*sin(19.*p.x-clock);
             float aperture = .26*(1.-p.x*p.x)*vMark.y;
@@ -1238,7 +1447,7 @@ export class CrowdRenderer {
       const dz = blink?.endZ != null ? blink.endZ - blink.z : e.z - m.e.z;
       const jumped = hero && Math.hypot(dx, dz) > 2.5;
       if (jumped && !this.reduced) this.ghosts?.cast(blink?.x ?? m.e.x, blink?.z ?? m.e.z, dx, dz, fx);
-      m.advance(e, world.tick, dt, this.reduced, hero ? this.pendingCast : undefined, jumped || !!blink);
+      m.advance(e, world.tick, dt, this.reduced, hero ? this.pendingCast : undefined, jumped || !!blink, interpolation);
       this.draw(m, stars, fx);
     }
     this.pendingBlink = this.pendingCast = undefined;
@@ -1289,33 +1498,46 @@ export class CrowdRenderer {
     }
     if (!m.death && m.footStrike && m.gait === Gait.March) {
       const offset = m.footStrike * e.radius * 0.42;
-      fx?.actorFx('step', e.x + offset * Math.cos(m.pose.yaw), 0.035, e.z - offset * Math.sin(m.pose.yaw), 0xb09a84);
+      fx?.actorFx('step', m.pose.x + offset * Math.cos(m.pose.yaw), 0.04, m.pose.z - offset * Math.sin(m.pose.yaw), 0xcab8a2);
+    }
+    if (!m.death && m.landingFx) {
+      fx?.actorFx('step', m.pose.x, 0.04, m.pose.z, 0x98b89a);
+    }
+    if (!m.death && m.wispFx) {
+      fx?.actorFx('soul', m.pose.x, m.pose.y + heightOf(e) * 0.4, m.pose.z, e.faction === 'ally' ? 0x72f4ff : 0x8eaaff);
+    }
+    if (!m.death && e.isElite && stars) {
+      const eliteColor = e.assetId === GHOST ? 0x87e7ff : e.assetId === 'enemy-4_troll' ? 0xff7038 : 0xb886ff;
+      fx?.actorFx('soul', m.pose.x + (Math.sin(this.clock * 9.1 + m.clock) * e.radius * 0.5),
+        m.pose.y + heightOf(e) * 0.5, m.pose.z + (Math.cos(this.clock * 7.3 + m.clock) * e.radius * 0.5), eliteColor);
     }
     this.decorate(m);
   }
 
   private decorate(m: Motion) {
     const { e, pose: p } = m;
-    const { x, z, assetId } = e;
+    const { assetId } = e;
     const alpha = (1 - clamp(e.ditherFade, 0, 1)) * (1 - m.death);
     const r = Math.max(0.24, e.radius, heightOf(e) * 0.3);
-    const fade = 1 / (1 + 1.7 * Math.max(0, p.y));
-    this.ground.put(Mark.Shadow, p.x, 0.012, p.z, 1.43 * r * p.sx, 1.29 * r * p.sx, alpha * fade);
+    const fade = 1 / (1 + 1.5 * Math.max(0, p.y));
+    this.ground.put(Mark.Shadow, p.x, 0.012, p.z, 1.48 * r * p.sx, 1.32 * r * p.sx, alpha * fade);
     if (m.death) return;
     if (m.spawnProgress < 1) {
       const gap = 1 - smooth(m.spawnProgress);
-      this.ground.put(e.faction === 'ally' ? Mark.AllyRift : Mark.Rift, x, .023, z, 2.1*r, 1.52*r, gap);
+      this.ground.put(e.faction === 'ally' ? Mark.AllyRift : Mark.Rift, p.x, .023, p.z, 2.1*r, 1.52*r, gap);
     }
     if (e.kind === 'enemy' || e.kind === 'boss') {
       const sigil = !e.isElite ? Mark.Threat : assetId === GHOST ? Mark.Frost :
         assetId === 'enemy-4_troll' ? Mark.Molten : Mark.Void;
-      const span = r * (e.isElite ? 1.85 : 1.64);
-      this.ground.put(sigil, x, 0.026, z, span, span, alpha * (e.isElite || e.animState === 'windup' ? 1 : 0.57));
+      const span = r * (e.isElite ? 1.85 : 1.55);
+      const strength = e.isElite ? 0.65 : e.animState === 'windup' ? 0.48 : 0.20;
+      this.ground.put(sigil, p.x, 0.024, p.z, span, span, alpha * strength);
     }
     if (e.faction !== 'ally' || e.kind === 'pet') return;
     const size = ringRadius(e) / 0.8;
     const style = e.kind === 'colossus' ? Mark.Colossus : assetId === TURRET ? Mark.Pedestal : Mark.Ally;
-    this.ground.put(style, x, 0.033, z, size, size, alpha);
+    const allyAlpha = e.kind === 'player' ? 0.42 : 0.62;
+    this.ground.put(style, p.x, 0.032, p.z, size, size, alpha * allyAlpha);
     if (e.kind === 'minion' && assetId === IMP) {
       const h = e.height;
       this.accents.put(Mark.Ember, p.x, p.y + h * p.sy * 1.13, p.z, h * 0.34,

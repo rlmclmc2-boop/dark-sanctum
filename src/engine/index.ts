@@ -273,8 +273,7 @@ export class V2Renderer implements V2EnginePorts {
     renderer.info.reset();
     this.vfx.render(world, interpolation, this.scene.getPlayfieldRect().height * renderer.getPixelRatio(), dt, renderer);
     this.env.render(world, this.vfx.heatWaves);
-    this.scene.render();
-    this.vfx.renderWarnings(renderer, camera, world.telegraphs);
+    this.scene.render(() => this.vfx!.renderWarnings(renderer, camera, world.telegraphs));
   }
 
   private soundscape(world: WorldSnapshot, changed: boolean) {

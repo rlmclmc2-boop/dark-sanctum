@@ -406,7 +406,9 @@ export class EnemyAI {
         color: 0xd93829, urgent: a.owner.kind === 'boss' || a.due - tick <= 18,
       }));
     };
-    for (const brain of this.brains.values()) if (brain.action && this.units.get(brain.uid)?.alive) append(brain.action);
+    for (const brain of this.brains.values()) {
+      if (brain.action && brain.action.kind !== 'contact' && this.units.get(brain.uid)?.alive) append(brain.action);
+    }
     for (const hazard of this.hazards) append(hazard);
     return result;
   }
