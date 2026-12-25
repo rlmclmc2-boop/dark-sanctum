@@ -1,0 +1,462 @@
+import type {
+  Command, CommandKind, DeepReadonly, FloatingTextEvent, GameCommandDispatch, HudSnapshot,
+  Receipt, SaveDataV2, VolatileRaid, WorldSnapshot,
+} from '../types/game';
+import { CombatModals } from './CombatModals';
+import { HudOverlay } from './HudOverlay';
+import { SanctuaryUI } from './SanctuaryUI';
+import { SpellEditor } from './SpellEditor';
+import { button, el, type Confirmation, type UIContext } from './shared';
+
+/** The HUD is a small, high-frequency stream. Inventory and settings are separate read projections. */
+export interface UIProjection {
+  save: DeepReadonly<SaveDataV2> | null;
+  run?: DeepReadonly<VolatileRaid> | null;
+  pendingRequestId?: string | null;
+}
+export interface UIManagerOptions {
+  root: HTMLElement;
+  commands: GameCommandDispatch;
+  readView?: () => UIProjection;
+  externalMovement?: boolean;
+  project?: Parameters<HudOverlay['setProjector']>[0];
+}
+
+interface Pending {
+  command: Command;
+  phase: HudSnapshot['phase'];
+  candidate?: string;
+  seq?: number;
+  confirmation: Confirmation;
+  accept?: () => void;
+  origin: HTMLElement | null;
+}
+interface Frame { hud: HudSnapshot; view?: UIProjection; world?: WorldSnapshot | null }
+const accepted: Partial<Record<CommandKind, string>> = {
+  settings: '设置已保存', equip: '装备已穿戴', unequip: '装备已卸下', unlockPet: '宠物已解锁', pet: '出征宠物已更新',
+  editLinks: '法阵编排已生效', lock: '装备锁定状态已更新', claimPending: '装备已入仓', buyNode: '星图节点已升级',
+  enhance: '强化成功', salvage: '回收完成', reforge: '重铸完成，已保留锁定词条', gamble: '定向赌博完成',
+  claim: '已领取纪事奖励', bagStore: '已移入安全袋，阵亡后仍保留', bagTake: '已取回装备，安全袋保护已解除',
+  escort: '护送已开始，继续战斗满 10 秒后送达', swap: '已交换装备', recover: '备份已恢复', newSave: '已新建存档',
+};
+const controls = 'button:not(:disabled),select:not(:disabled),input:not(:disabled),[tabindex="0"]';
+const scrollables = '[data-scroll],.ds-work,.ds-pair,.ds-scroll,.ds-summary';
+const stale = '状态已变更，请重新确认';
+
+const hasBadNoticeChar = (text: string) => {
+  if (/[a-zA-Z]{4,}|_/.test(text)) return true;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 183 || code === 8212) return true;
+  }
+  return false;
+};
+const notice = (message: string, fallback: string) =>
+  /[\u3400-\u9fff]/u.test(message) && !hasBadNoticeChar(message) ? message : fallback;
+
+function bookmark(root: HTMLElement) {
+  const current = document.activeElement;
+  const path = current instanceof HTMLElement && root.contains(current) ? current : null;
+  const index = [...root.querySelectorAll(controls)].findIndex(n => n === path);
+  const tab = root.querySelector('[aria-current=page]')?.textContent;
+  const scroll = new Map<string, number>();
+  root.querySelectorAll<HTMLElement>(scrollables).forEach((node, i) => {
+    if (node.scrollTop) scroll.set(node.dataset.scroll || node.className + i, node.scrollTop);
+  });
+  return (preserveFocus = true) => {
+    const samePage = tab === root.querySelector('[aria-current=page]')?.textContent;
+    if (samePage && scroll.size) root.querySelectorAll<HTMLElement>(scrollables).forEach((node, i) => {
+      const y = scroll.get(node.dataset.scroll || node.className + i);
+      if (y) node.scrollTop = y;
+    });
+    if (!path || !preserveFocus) return;
+    const replacement = path.dataset.key
+      ? [...root.querySelectorAll<HTMLElement>('[data-key]')].find(n => n.dataset.key === path.dataset.key)
+      : root.querySelectorAll<HTMLElement>(controls)[index];
+    if (replacement?.tagName === path.tagName) replacement.focus({ preventScroll: true });
+  };
+}
+
+let nextRequest = 0;
+const idPrefix = Date.now().toString(36);
+function requestId() {
+  return 'ui-' + idPrefix + '-' + (++nextRequest);
+}
+
+export class UIManager {
+  private readonly root = el('div', 'ds-ui');
+  private readonly content = el('div', 'ds-views');
+  private readonly prompts = el('div', 'ds-prompts');
+  private readonly toast = el('div', 'ds-toast');
+  private readonly reading = el('div', 'ds-loading');
+  private readonly abort = new AbortController();
+  private readonly seen = new Set<string>();
+  private sanctuary = new SanctuaryUI();
+  private modals = new CombatModals();
+  private spells = new SpellEditor();
+  private overlay?: HudOverlay;
+  private snapshot?: HudSnapshot;
+  private world?: WorldSnapshot;
+  private view: UIProjection = { save: null };
+  private pending?: Pending;
+  private inFlight?: Command;
+  private deferred?: Frame;
+  private waitingRevision?: number;
+  private pendingWrite?: string;
+  private signature = '';
+  private toastTimer?: number;
+  private previousFocus?: () => void;
+  private watcher?: { destroy(): void };
+
+  constructor(private readonly options: UIManagerOptions) {}
+
+  mount() {
+    if (this.overlay) return;
+    this.options.root.append(this.root);
+    this.overlay = new HudOverlay(this.root, action => {
+      if (action === 'bag' || action === 'pause') this.modals.setTab(action === 'bag' ? 'bag' : 'links');
+      this.send(action === 'bag' ? 'pause' : action);
+    }, this.options.externalMovement ? undefined : (x, z) => {
+      if (this.snapshot?.phase === 'combat') this.send('move', { x, z });
+    });
+    this.overlay.setProjector(this.options.project);
+    this.root.append(this.content, this.prompts, this.toast, this.reading);
+    this.reading.setAttribute('role', 'status');
+    this.reading.append('正在校验本地存档');
+    this.toast.hidden = true;
+    this.toast.setAttribute('aria-atomic', 'true');
+    const opts = { signal: this.abort.signal, capture: true };
+    window.addEventListener('keydown', this.keydown, opts);
+    window.addEventListener('popstate', this.back, opts);
+    this.root.addEventListener('click', event => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('[aria-disabled=true]')) {
+        event.stopImmediatePropagation();
+        event.preventDefault();
+      }
+    }, opts);
+  }
+
+  get hud() { return this.overlay; }
+  getActiveBounds() { return this.overlay?.floatingText.getActiveBounds() ?? []; }
+  getBattlefieldRect() { return this.overlay?.getBattlefieldRect(); }
+  renderWorld(world: WorldSnapshot) {
+    this.world = world;
+    this.overlay?.renderWorld(world);
+  }
+  emitFloatingText(event: FloatingTextEvent) { this.overlay?.emitFloatingText(event); }
+  setProjector(project: Parameters<HudOverlay['setProjector']>[0]) { this.overlay?.setProjector(project); }
+
+  update(hud: HudSnapshot, projection?: UIProjection | DeepReadonly<SaveDataV2> | null,
+    run?: DeepReadonly<VolatileRaid> | null, world?: WorldSnapshot | null) {
+    const view = projection === undefined ? undefined : projection && 'save' in projection ? projection : { save: projection, run };
+    const frame = { hud, view, world };
+    // A synchronous dispatch may publish before it returns its receipt.
+    if (this.inFlight) this.deferred = frame;
+    else this.publish(frame);
+  }
+
+  private publish({ hud, view, world }: Frame) {
+    if (!this.overlay) this.mount();
+    const prev = this.snapshot;
+    const changed = prev?.sessionId !== hud.sessionId;
+    if (!changed && prev && hud.revision < prev.revision) return;
+    if (prev?.phase === 'sanctuary' && hud.phase !== 'sanctuary' && this.toast.getAttribute('role') === 'status') {
+      this.dismiss();
+    }
+    if (changed) {
+      this.seen.clear();
+      this.dismiss();
+      this.cancel();
+      this.pendingWrite = this.waitingRevision = undefined;
+      this.sanctuary = new SanctuaryUI();
+      this.modals = new CombatModals();
+      this.spells = new SpellEditor();
+      this.view = { save: null };
+      this.signature = '';
+      this.previousFocus = undefined;
+    }
+    if (changed || hud.raidId !== prev?.raidId || world === null) this.world = undefined;
+    if (world) this.world = world;
+    this.snapshot = hud;
+    if (this.waitingRevision !== undefined && hud.revision >= this.waitingRevision) {
+      this.waitingRevision = undefined;
+      this.content.removeAttribute('aria-busy');
+    }
+    const needsView = changed || prev?.revision !== hud.revision || prev.phase !== hud.phase || prev.raidId !== hud.raidId;
+    const supplied = view ?? (needsView ? this.options.readView?.() : undefined);
+    if (supplied && (!supplied.save || supplied.save.revision === hud.revision)) {
+      this.view = { ...supplied, run: supplied.run?.raidId === hud.raidId ? supplied.run : null };
+    }
+    if (this.pending && !this.matches(this.pending)) {
+      this.cancel();
+      this.report(stale, true);
+    }
+    if (hud.phase === 'committing') {
+      this.pendingWrite = hud.pendingConfirm?.requestId ?? supplied?.pendingRequestId ?? this.pendingWrite;
+    } else this.pendingWrite = undefined;
+    const save = this.view.save?.revision === hud.revision ? this.view.save : null;
+    this.modals.observe(hud, save, this.view.run);
+    this.root.dataset.reducedMotion = String(!!save?.settings.reducedMotion);
+    const sig = [hud.sessionId, hud.raidId, hud.phase, hud.revision, save?.revision, hud.phase === 'combat' ? null : this.view.run?.seq,
+      hud.tutorial.active, hud.tutorial.skipped, hud.tutorial.completed, hud.tutorial.step, !!hud.bossHud,
+      hud.levelUpOffer?.offerId, hud.levelUpOffer?.generation, hud.fullBagOffer?.candidate.uid,
+      hud.recoveryState?.mode, hud.recoveryState?.canRecover, hud.recoveryState?.canCreate, hud.readOnlyReason,
+      this.waitingRevision].join('|');
+    if (this.signature !== sig) {
+      this.signature = sig;
+      this.refresh();
+    }
+    for (const event of hud.toastQueue) {
+      if (this.seen.has(event.id)) continue;
+      this.seen.add(event.id);
+      if (this.seen.size > 128) this.seen.delete(this.seen.values().next().value!);
+      this.report(notice(event.message, event.persistent ? '操作未完成，请重试' : '状态已更新'), event.persistent);
+    }
+    this.overlay?.update(hud, world, save?.settings);
+    if (!view && needsView && !this.reading.hidden && this.waitingRevision === undefined) this.send('inspect');
+  }
+
+  private readonly refresh = () => {
+    const hud = this.snapshot;
+    if (!hud) return;
+    const save = this.view.save?.revision === hud.revision ? this.view.save : null;
+    const run = this.view.run?.raidId === hud.raidId ? this.view.run : null;
+    const ctx: UIContext = {
+      hud, save, run, world: this.world, spells: this.spells, refresh: this.refresh,
+      settings: () => { this.modals.openSettings(); this.refresh(); }, send: this.send,
+    };
+    const restore = bookmark(this.content);
+    const oldDialog = this.content.querySelector('[role=dialog]')?.getAttribute('aria-label');
+    const wasDrawer = this.content.querySelector('.has-drawer [data-source=true]');
+    const needsSave = ['sanctuary', 'paused', 'fullBag', 'result'].includes(hud.phase);
+    const needsRun = hud.phase === 'paused' || hud.phase === 'fullBag';
+    this.reading.hidden = !(needsSave && !save || needsRun && !run);
+    if (!this.reading.hidden) {
+      this.content.inert = true;
+      if (this.overlay) this.overlay.root.inert = true;
+      this.reading.replaceChildren('正在读取最新状态', button('重试', () => this.send('inspect')));
+      return;
+    }
+    const dialog = this.modals.render(ctx);
+    const shell = hud.phase === 'sanctuary' ? this.sanctuary.render(ctx) : null;
+    const tutorial = this.modals.tutorial(ctx);
+    if (shell) {
+      shell.inert = !!dialog;
+      shell.classList.toggle('has-tutorial', !!tutorial);
+    }
+    if (this.overlay) this.overlay.root.inert = !!dialog;
+    this.content.replaceChildren(...[shell, tutorial, dialog].filter((n): n is HTMLElement => !!n));
+    this.content.inert = !!this.pending || this.waitingRevision !== undefined;
+    const panel = dialog?.querySelector<HTMLElement>('[role=dialog]');
+    const label = panel?.getAttribute('aria-label');
+    const drawerSource = shell?.querySelector<HTMLElement>('.has-drawer [data-source=true]');
+    restore(oldDialog === label);
+    if (drawerSource && drawerSource.dataset.key !== wasDrawer?.getAttribute('data-key')) {
+      drawerSource.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    if (label && label !== oldDialog) {
+      this.previousFocus = restore;
+      panel?.focus({ preventScroll: true });
+    } else if (label && document.activeElement === document.body) {
+      // A one-shot control such as tutorial skip can disappear while the dialog stays open.
+      panel?.focus({ preventScroll: true });
+    } else if (oldDialog && !label) {
+      this.previousFocus?.();
+      this.previousFocus = undefined;
+    }
+    this.syncBack();
+  };
+
+  private matches(pending: Pending) {
+    const h = this.snapshot;
+    const c = pending.command;
+    return h && h.phase === pending.phase && h.sessionId === c.sessionId && h.raidId === c.raidId && h.revision === c.revision
+      && pending.seq === this.view.run?.seq && pending.candidate === h.fullBagOffer?.candidate.uid;
+  }
+
+  private readonly send: UIContext['send'] = (kind, payload = {}, confirmation, accept) => {
+    const hud = this.snapshot;
+    if (!hud || this.inFlight || this.pending || this.waitingRevision !== undefined) return;
+    if (hud.phase === 'committing' && kind !== 'retry') return;
+    const request = kind === 'retry' ? this.pendingWrite : requestId();
+    if (!request) {
+      this.report('尚未取得待核对的请求，请稍后重试', true);
+      return;
+    }
+    const command: Command = { sessionId: hud.sessionId, raidId: hud.raidId, revision: hud.revision,
+      kind, requestId: request, payload: structuredClone(payload) };
+    if (!confirmation) { this.dispatch(command, accept); return; }
+    this.pending = { command, phase: hud.phase, confirmation, accept, seq: this.view.run?.seq,
+      candidate: hud.fullBagOffer?.candidate.uid,
+      origin: document.activeElement instanceof HTMLElement ? document.activeElement : null };
+    this.showConfirmation(this.pending);
+  };
+
+  private showConfirmation(pending: Pending) {
+    this.overlay?.clearInput();
+    this.content.inert = true;
+    if (this.overlay) this.overlay.root.inert = true;
+    const { title, lines, confirm } = pending.confirmation;
+    const cancel = button('取消', this.cancel, 'ds-secondary');
+    const submit = button(confirm, () => {
+      if (pending !== this.pending) return;
+      const valid = this.matches(pending);
+      this.cancel();
+      if (!valid) this.report(stale, true);
+      else this.dispatch(pending.command, pending.accept);
+    }, 'ds-primary');
+    const info = el('div', 'ds-scroll', ...lines.map(line => el('p', '', line)));
+    info.id = 'ds-quote';
+    const dialog = el('section', 'ds-confirm', el('h2', '', title), info, el('div', 'ds-row', cancel, submit));
+    dialog.setAttribute('role', 'alertdialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-label', title);
+    dialog.setAttribute('aria-describedby', info.id);
+    this.prompts.replaceChildren(el('div', 'ds-confirm-shade', dialog));
+    cancel.focus({ preventScroll: true });
+    this.syncBack();
+  }
+
+  private readonly cancel = () => {
+    const origin = this.pending?.origin;
+    this.pending = undefined;
+    this.prompts.replaceChildren();
+    this.content.inert = false;
+    if (this.overlay) this.overlay.root.inert = !!this.content.querySelector('[role=dialog]');
+    if (origin?.isConnected) origin.focus({ preventScroll: true });
+    this.syncBack();
+  };
+
+  private dispatch(command: Command, accept?: () => void) {
+    const { kind, requestId: id, revision } = command;
+    this.inFlight = command;
+    let receipt: DeepReadonly<Receipt>;
+    try {
+      receipt = this.options.commands.dispatch(command);
+    } catch {
+      this.deferred = undefined;
+      this.report('操作未确认，请核对最新状态', true);
+      return;
+    } finally { this.inFlight = undefined; }
+    const frame = this.deferred;
+    this.deferred = undefined;
+    if (!receipt || receipt.requestId !== id || this.snapshot?.sessionId !== command.sessionId
+      || !Number.isSafeInteger(receipt.revision) || receipt.revision < revision) {
+      this.report(stale, true);
+      return;
+    }
+    const matchingFrame = frame && frame.hud.sessionId === command.sessionId && frame.hud.revision === receipt.revision;
+    // A backup has its own revision history. Require the restored projection from this dispatch.
+    if (receipt.revision > revision + 1 && !((kind === 'recover' || kind === 'retry')
+      && receipt.ok && matchingFrame && frame.view?.save?.revision === receipt.revision)) {
+      this.report(stale, true);
+      return;
+    }
+    if (frame?.hud.phase === 'committing') this.pendingWrite = id;
+    if (matchingFrame) this.publish(frame);
+    if (!receipt.ok) {
+      if (kind !== 'move') this.report(notice(receipt.reason, '当前状态不可执行该操作'), true);
+      return;
+    }
+    if (receipt.revision > this.snapshot.revision) {
+      this.waitingRevision = receipt.revision;
+      this.content.inert = true;
+      this.content.setAttribute('aria-busy', 'true');
+      this.reading.hidden = false;
+      this.reading.replaceChildren('正在读取最新状态');
+    } else this.content.removeAttribute('aria-busy');
+    if (kind === 'inspect') {
+      const result = receipt.value;
+      if (result && typeof result === 'object') {
+        if ('save' in result) this.update(this.snapshot, result as UIProjection);
+        else if ('version' in result && result.version === 2) this.update(this.snapshot, result as DeepReadonly<SaveDataV2>);
+      }
+      if (!this.reading.hidden) this.report('尚未取得最新状态，请重试', true);
+      return;
+    }
+    accept?.();
+    if (kind === 'move' || kind === 'blink' || kind === 'previewVolume') return;
+    if (accepted[kind]) this.report(notice(receipt.reason, accepted[kind]!), false, true);
+    if (!frame && this.options.readView && !this.waitingRevision) this.update(this.snapshot, this.options.readView());
+    if (!this.waitingRevision && (!frame || accept || frame.hud.phase === 'paused' || frame.hud.phase === 'fullBag')) this.refresh();
+  }
+
+  private dismiss = () => {
+    clearTimeout(this.toastTimer);
+    this.root.classList.remove('has-error');
+    this.toast.hidden = true;
+    this.toast.replaceChildren();
+  };
+
+  private report(message: string, error: boolean, resolved = false) {
+    if (!error && !resolved && !this.toast.hidden && this.toast.getAttribute('role') === 'alert') return;
+    this.dismiss();
+    this.toast.setAttribute('role', error ? 'alert' : 'status');
+    this.toast.setAttribute('aria-live', error ? 'assertive' : 'polite');
+    this.toast.hidden = false;
+    this.root.classList.toggle('has-error', error);
+    this.toast.append(el('span', '', message));
+    if (error) this.toast.append(button('关闭', () => {
+      this.dismiss();
+      this.content.querySelector<HTMLElement>('[role=dialog]')?.focus({ preventScroll: true });
+    }, 'ds-quiet'));
+    else this.toastTimer = window.setTimeout(this.dismiss, 3000);
+  }
+
+  private readonly back = () => {
+    if (this.pending) { this.cancel(); return; }
+    const h = this.snapshot;
+    if (!h) return;
+    if (this.modals.back() || (h.phase === 'sanctuary' && this.sanctuary.back())) this.refresh();
+    else if (h.phase === 'paused') this.send('resume');
+    else if (h.phase === 'fullBag' && h.fullBagOffer) this.send('decline', { uid: h.fullBagOffer.candidate.uid });
+    else if (h.phase === 'combat') this.send('pause');
+  };
+
+  private syncBack() {
+    this.watcher?.destroy();
+    this.watcher = undefined;
+    if (!this.pending && !this.content.querySelector('.has-drawer,[role=dialog]')) return;
+    const Watcher = (window as Window & { CloseWatcher?: new () => EventTarget & { destroy(): void } }).CloseWatcher;
+    if (!Watcher) return;
+    const watcher = new Watcher();
+    watcher.addEventListener('close', this.back, { once: true });
+    this.watcher = watcher;
+  }
+
+  private readonly keydown = (event: KeyboardEvent) => {
+    const dialog = this.root.querySelector<HTMLElement>('[role=alertdialog]') ?? this.content.querySelector<HTMLElement>('[role=dialog]');
+    if (event.key === 'Escape') {
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      if (!event.repeat) this.back();
+      return;
+    }
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ') && (dialog || this.root.contains(event.target as Node))) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+    if (!dialog || event.key !== 'Tab') return;
+    const list = [...dialog.querySelectorAll<HTMLElement>(controls)].filter(n => n.getClientRects().length && !n.closest('[inert]'));
+    const close = this.toast.querySelector('button');
+    if (!this.pending && close) list.push(close);
+    const index = list.indexOf(document.activeElement as HTMLElement);
+    if (!list.length || (event.shiftKey ? index <= 0 : index < 0 || index === list.length - 1)) {
+      event.preventDefault();
+      (event.shiftKey ? list.at(-1) : list[0])?.focus();
+    }
+  };
+
+  destroy() {
+    this.snapshot = undefined;
+    this.abort.abort();
+    this.watcher?.destroy();
+    this.dismiss();
+    this.overlay?.dispose();
+    this.overlay = undefined;
+    this.root.remove();
+  }
+}
+
+

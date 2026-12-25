@@ -1,0 +1,354 @@
+import { CLASS_DEFS } from '../data';
+import {
+  blinkDestination, checkEquipment, collectXp, compileLinks, computeStats, createArenaLayout, createRaidPortalTracker,
+  ensure, planRaidEquipmentChange, resolveEntityHit, rollLevelUpOffer, type AuthorizationState,
+  type Compilation, type RaidEquipmentAction, type RaidPortalProgress, type RaidSimulationFrame,
+} from '../systems';
+import type {
+  CombatEntity, DamageType, EnemyTier, FloatingTextEvent, LevelUpOfferView, ProjectileOwner, RenderEntitySnapshot,
+  RenderVfxEvent, SaveDataV2, SpellLink, StatBonuses, V2EnginePorts, Vec2, VolatileRaid, WorldSnapshot,
+} from '../types/game';
+import { HordeDirector } from './HordeDirector';
+import { RaidLoot, type GroundDrop } from './RaidLoot';
+import { RandomStreams } from './RandomStreams';
+import { SpatialIndex } from './SpatialIndex';
+import { SpellVM } from './SpellVM';
+import type { TutorialDirector } from './TutorialDirector';
+
+const blink = CLASS_DEFS['hero-4'].blink;
+type Damage = NonNullable<ReturnType<typeof resolveEntityHit>>;
+export type RaidPresentation = Pick<V2EnginePorts, 'emitFloatingText' | 'emitVfx'> & {
+  audio?: { playSfx(id: string): void; playUi?(id: string): void };
+};
+
+function actor(uid: string, kind: 'player' | 'pet', hp: number, armor: number): CombatEntity {
+  return { uid, kind, ownerId: 'hero-4', alive: true, faction: 'ally', targetable: kind === 'player',
+    hp, maxHp: hp, armor, radius: kind === 'player' ? 0.38 : 0.22, shield: 0, spawnTick: 0,
+    positionXZ: { x: 0, z: 0 }, targetUid: null, statuses: [], aura: {},
+    resists: { physical: 0, fire: 0, ice: 0, water: 0, lightning: 0, dark: 0, poison: 0, arcane: 0 } };
+}
+
+export class RaidSession {
+  readonly layout;
+  readonly index;
+  readonly player: CombatEntity;
+  readonly loot: RaidLoot;
+  readonly horde: HordeDirector;
+  readonly vm: SpellVM;
+  readonly streams: RandomStreams;
+  readonly bonuses: StatBonuses = {};
+  private readonly pet: CombatEntity;
+  private readonly trackPortal;
+  private readonly flashes = new Map<string, number>();
+  private readonly statsSource;
+  private direction = { x: 0, z: 0 };
+  private lastMoveDir = { x: 0, z: -1 };
+  private pendingBlink?: Vec2;
+  private invulnerableUntil = 0;
+  private veilReady = 0;
+  private shieldUntil = 0;
+  private rechargeAt = 0;
+  private floatSerial = 0;
+  private yaw = 0;
+  private moving = false;
+  private portal: RaidPortalProgress | null = null;
+  private lastPortal = false;
+  private castUntil = 0;
+  stats: ReturnType<typeof computeStats>;
+  offer: LevelUpOfferView | null = null;
+  urgent = true;
+
+  constructor(public save: SaveDataV2, public run: VolatileRaid, private readonly tutorial: TutorialDirector,
+    private readonly engine?: RaidPresentation) {
+    const raid = save.activeRaid!;
+    this.layout = createArenaLayout(raid.arena);
+    this.index = new SpatialIndex(this.layout);
+    this.statsSource = { petId: raid.petId, meta: save.permanent.meta, bonuses: this.bonuses,
+      bringIn: new Set(raid.bringIn.map(b => b.item.uid)) };
+    this.stats = computeStats({ ...this.inputs(), level: run.level });
+    this.player = actor('hero-4', 'player', run.hp, this.stats.combat.armor);
+    this.player.maxHp = this.stats.combat.maxHp;
+    this.player.positionXZ = { ...this.layout.spawn };
+    this.index.upsert(this.player);
+    this.pet = actor(raid.petId, 'pet', 1, 0);
+    this.streams = new RandomStreams(raid.seed);
+    this.loot = new RaidLoot(this.index, this.streams.loot());
+    this.pet.positionXZ = this.loot.petPosition;
+    this.trackPortal = createRaidPortalTracker(save);
+    this.horde = new HordeDirector({
+      layout: this.layout, torment: raid.torment, player: this.player, index: this.index, rng: this.streams.stream('map'),
+      onDrop: (source, position) => {
+        if (!this.loot.drop(this.save, this.run, source, position)) return;
+        if (source.source === 'chest') this.engine?.audio?.playSfx('sfx_chest_open');
+        if (source.playerKill) this.tutorial.record('kill');
+      },
+      onWarning: () => { this.urgent = true; },
+      emitVfx: event => this.engine?.emitVfx(event),
+      onBreak: target => {
+        this.text(target, 'break', 0, 0);
+        this.effect(target.kind === 'part' ? 'boss_part_break' : 'poise_break', target.positionXZ);
+      },
+      hit: (owner, target, raw, type, area) => this.hit(owner, target, raw, type, area),
+      shoot: shot => this.vm.shootEnemy(shot), rain: target => this.vm.acidRain(target),
+    });
+    this.vm = new SpellVM({
+      run: () => this.run, player: this.player, index: this.index, layout: this.layout,
+      stats: () => this.stats.combat, rules: () => this.stats.rules, researched: !!save.permanent.meta.duo,
+      enemies: () => this.horde.entities,
+      tier: unit => unit.kind === 'part' ? 'boss' : (unit as CombatEntity & { tier: EnemyTier }).tier,
+      critRng: this.streams.stream('critical'), triggerRng: this.streams.stream('trigger'),
+      onDamage: (unit, owner, damage, critical, type) => this.damage(unit, owner, damage, critical, type),
+      onHostileHit: (owner, unit, raw, type) => this.horde.ai.projectileLoss(owner, this.hit(owner, unit, raw, type, false)),
+      onPoise: (unit, amount, until) => this.horde.poise(unit, amount, this.run.tick, until),
+      onHeal: amount => this.text(this.player, 'heal', 2, amount),
+      onTriune: unit => this.text(unit, 'triune', 0, 0),
+      onFusion: unit => {
+        this.text(unit, 'fusion', 0, 0);
+        this.urgent = true;
+      },
+      onCast: dir => {
+        this.castUntil = this.run.tick + 9;
+        this.yaw = Math.atan2(dir.x, dir.z);
+        this.effect('cast', this.player.positionXZ);
+      },
+      emitVfx: event => this.engine?.emitVfx(event),
+    });
+  }
+
+  private inputs() {
+    const raid = this.save.activeRaid!;
+    const { selected } = checkEquipment(this.run.equipped, [...this.run.items, ...raid.bringIn.map(e => e.item),
+      ...raid.protected.filter(e => e.reason === 'soul').map(e => e.item)]);
+    return { ...this.statsSource, equipment: selected };
+  }
+
+  private recalculate(compilation?: Compilation) {
+    this.stats = computeStats({ ...this.inputs(), level: this.run.level });
+    const { maxHp, armor } = this.stats.combat;
+    this.run.hp = Math.min(maxHp, this.run.hp);
+    Object.assign(this.player, { maxHp, armor, hp: this.run.hp });
+    this.vm.recompile(compilation);
+  }
+
+  equipment(state: AuthorizationState, action: RaidEquipmentAction) {
+    const plan = planRaidEquipmentChange(state, action);
+    this.run = plan.run;
+    this.recalculate(plan.compilation);
+  }
+
+  edit(links: SpellLink[]) {
+    const owned = [...this.run.links.flatMap(link => link.slots), ...this.run.pool];
+    const compiled = compileLinks(links, this.stats.rules, { capacities: this.run.links.map(l => l.capacity),
+      lockedRootUid: 'starter', owned, previous: this.vm.compiled, stats: this.stats.combat });
+    ensure(compiled.ok, '法阵编排无效');
+    const used = new Set(links.flatMap(l => l.slots.map(m => m.uid)));
+    this.run.links = links;
+    this.run.pool = owned.filter(m => !used.has(m.uid));
+    this.vm.recompile(compiled);
+    this.tutorial.record('links');
+  }
+
+  collectLoose(drop: Exclude<GroundDrop, { kind: 'equipment' }>) {
+    if (this.loot.collectLoose(this.run, drop, base => this.addXp(base)) && drop.kind === 'gold')
+      this.engine?.audio?.playSfx('sfx_gold_collect');
+  }
+
+  addXp(base: number) {
+    const { run, choices } = collectXp(this.run, base, this.stats.utility.xpGain, this.inputs());
+    this.run = run;
+    if (choices.length) this.recalculate();
+  }
+
+  roll(refresh?: 'ban' | 'reroll', index = 0) {
+    const page = rollLevelUpOffer(this.run, this.save.permanent.meta, this.vm.compiled, this.streams.stream('upgrade'),
+      refresh ? { kind: refresh, index, offer: this.offer! } : undefined);
+    this.run = page.run;
+    this.offer = page.offer;
+  }
+
+  choose(index: number) {
+    const offer = this.offer!, choice = offer.choices[index];
+    switch (choice.kind) {
+      case 'stat':
+        this.bonuses[choice.stat] = (this.bonuses[choice.stat] ?? 0) + choice.value;
+        if (choice.stat === 'maxHp') this.run.hp += choice.value;
+        break;
+      case 'duo': this.run.duos.push(choice.id); break;
+      case 'expand': this.run.links[choice.chain].capacity++; break;
+      case 'module': this.run.pool.push({ id: choice.id, uid: 'upgrade:' + offer.offerId }); break;
+    }
+    this.run.pendingChoices.shift();
+    this.offer = null;
+    this.recalculate();
+  }
+
+  private text(target: CombatEntity, kind: FloatingTextEvent['kind'], tier: FloatingTextEvent['tier'],
+    amount: number, type: DamageType | null = null, critical = false, absorbed = 0) {
+    this.engine?.emitFloatingText({ id: this.run.raidId + ':' + ++this.floatSerial, targetUid: target.uid,
+      kind, tier, damageType: type, amount, ...target.positionXZ, y: target.kind === 'boss' ? 4.3 : 1.9,
+      isCrit: critical, isKill: !target.alive, absorbed });
+  }
+
+  private effect(kind: string, at: Vec2, end?: Vec2) {
+    const event: RenderVfxEvent = { kind, ...at, y: 0.1, yaw: this.yaw, radius: 1.4,
+      endX: end?.x ?? null, endZ: end?.z ?? null, element: 'arcane', color: 0xb897ff,
+      scale: 1, duration: 0.32, label: null };
+    this.engine?.emitVfx(event);
+  }
+
+  private damage(unit: CombatEntity, owner: ProjectileOwner, hit: Damage, critical: boolean, type: DamageType) {
+    if (hit.absorbed) this.text(unit, 'shield', 2, hit.absorbed, type, false, hit.absorbed);
+    if (hit.loss) this.text(unit, 'damage', critical ? 1 : 3, hit.loss, type, critical);
+    if (hit.loss || hit.absorbed) {
+      this.flashes.set(unit.uid, this.run.tick + 7);
+      this.urgent = true;
+    }
+    if (hit.killed && unit.faction === 'enemy') this.horde.killed(unit, owner.faction === 'ally', this.run.tick);
+    if (unit === this.player) {
+      this.run.hp = unit.hp;
+      this.run.shield = unit.shield;
+      if (!hit.killed && hit.loss) this.vm.hurt(hit.loss, unit.maxHp);
+    }
+  }
+
+  private hit(owner: ProjectileOwner, target: CombatEntity, raw: number, type: DamageType, area: boolean) {
+    const tick = this.run.tick;
+    if (target === this.player && tick < this.invulnerableUntil) {
+      if (owner.faction === 'enemy' && owner.kind !== 'environment' && raw > 0 &&
+        this.stats.rules.leg_veil && tick >= this.veilReady) {
+        this.run.shield = target.shield = Math.max(target.shield, target.maxHp * 0.18);
+        this.shieldUntil = tick + 180;
+        this.veilReady = tick + 360;
+        this.effect('shield', target.positionXZ);
+        this.urgent = true;
+      }
+      return 0;
+    }
+    const hit = resolveEntityHit(owner, target, raw, type, { area });
+    if (!hit) return 0;
+    Object.assign(target, hit.target);
+    this.damage(target, owner, hit, false, type);
+    return hit.loss;
+  }
+
+  move(x: number, z: number) {
+    const scale = Math.max(1, Math.hypot(x, z));
+    this.direction = { x: x / scale, z: z / scale };
+    if (x || z) this.lastMoveDir = this.direction;
+  }
+
+  queueBlink() {
+    const to = blinkDestination(this.layout, this.player.positionXZ, this.player.radius, this.direction, this.lastMoveDir);
+    ensure(!this.pendingBlink && to, '前方有障碍或闪现尚未完成');
+    this.pendingBlink = to;
+  }
+
+  clearInput() {
+    this.direction = { x: 0, z: 0 };
+    this.pendingBlink = undefined;
+  }
+
+  private movement(tick: number) {
+    const p = this.player;
+    p.statuses = p.statuses.filter(s => s.expiry > tick);
+    if (this.shieldUntil && tick >= this.shieldUntil) this.run.shield = p.shield = this.shieldUntil = 0;
+    if (this.rechargeAt && tick >= this.rechargeAt) {
+      this.rechargeAt = ++this.run.blinkCharges < blink.charges ? tick + blink.rechargeTicks : 0;
+      this.urgent = true;
+    }
+    this.moving = false;
+    if (this.pendingBlink) {
+      const start = p.positionXZ;
+      p.positionXZ = this.pendingBlink;
+      this.pendingBlink = undefined;
+      this.index.upsert(p);
+      this.invulnerableUntil = tick + blink.invulnerableTicks;
+      if (!this.rechargeAt) this.rechargeAt = tick + blink.rechargeTicks;
+      this.run.blinkCharges--;
+      this.vm.blink(start, p.positionXZ);
+      this.effect('blink', start, p.positionXZ);
+      this.tutorial.record('blink');
+      this.urgent = true;
+    }
+    const { x, z } = this.direction;
+    if ((!x && !z) || p.statuses.some(s => s.kind === 'root' || s.kind === 'frozen')) return;
+    const slow = p.statuses.reduce((v, s) => s.kind === 'slow' ? Math.max(s.amount, v) : v, 0);
+    const step = this.stats.combat.moveSpeed * Math.max(0, 1 - slow) / 60;
+    const from = p.positionXZ;
+    const to = this.index.clip(from, { x: from.x + x * step, z: from.z + z * step }, p.radius);
+    this.moving = from.x !== to.x || from.z !== to.z;
+    if (this.moving) this.tutorial.record('move');
+    p.positionXZ = to;
+    this.yaw = Math.atan2(x, z);
+    this.index.upsert(p);
+  }
+
+  combatTick() {
+    const tick = ++this.run.tick;
+    for (const [id, end] of this.flashes) if (end <= tick) this.flashes.delete(id);
+    this.vm.beginTick();
+    this.movement(tick);
+    this.horde.spawn(tick);
+    this.horde.step(tick);
+    this.vm.step();
+    this.horde.finish(tick);
+    this.run.hp = this.player.hp;
+    this.run.shield = this.player.shield;
+    if (!this.player.alive || this.run.hp <= 0) return false;
+    this.vm.finishTick();
+    if (this.run.progress.reactions) this.tutorial.record('reaction');
+    return true;
+  }
+
+  advancePortal() {
+    this.portal = this.trackPortal(this.run.tick, this.player.positionXZ, this.layout.extraction, !this.player.alive);
+    const active = !!this.layout.extraction;
+    if (active !== this.lastPortal) this.urgent = true;
+    this.lastPortal = active;
+    return this.portal?.complete ?? false;
+  }
+
+  simulation(phase: RaidSimulationFrame['phase'], pickup?: Extract<GroundDrop, { kind: 'equipment' }>): RaidSimulationFrame {
+    return { phase, run: this.run, playerDead: !this.player.alive, player: this.player.positionXZ,
+      portal: this.portal, pickup: pickup ?? null, drops: this.loot.history };
+  }
+
+  get cooldowns() {
+    const list = [...this.vm.cooldowns];
+    if (this.rechargeAt) list.push({ uid: 'blink', start: this.rechargeAt - blink.rechargeTicks, end: this.rechargeAt });
+    return list;
+  }
+
+  get portalView() {
+    return this.horde.portal(this.run.tick, this.portal?.heldTicks ?? 0, this.stats.utility.extractionTicks);
+  }
+
+  private ally(unit: CombatEntity, assetId: string, height: number, yaw: number,
+    animState: RenderEntitySnapshot['animState']): RenderEntitySnapshot {
+    const tick = this.run.tick;
+    const flash = Math.max(0, (this.flashes.get(unit.uid) ?? 0) - tick) / 7;
+    return { uid: unit.uid, kind: unit.kind, faction: unit.faction, assetId, height, yaw, radius: unit.radius,
+      x: unit.positionXZ.x, z: unit.positionXZ.z, hpRatio: unit.hp / unit.maxHp, shieldRatio: unit.shield / unit.maxHp,
+      animState: flash ? 'hit' : animState, animPhase: (tick - unit.spawnTick) % 60 / 60,
+      hitFlash: flash, freezeTint: 0, ditherFade: 0, isElite: false, eliteTint: null,
+      bossUid: null, partUid: null, poiseRatio: null };
+  }
+
+  world(): WorldSnapshot {
+    const { tick } = this.run;
+    const entities = this.horde.renderEntities(tick).map(e => {
+      const until = this.flashes.get(e.uid);
+      return until ? { ...e, hitFlash: (until - tick) / 7 } : e;
+    });
+    if (!this.loot.petGone(this.save)) entities.push(this.ally(this.pet, this.pet.uid, 0.9, this.loot.petYaw,
+      this.loot.petMoving ? 'move' : 'idle'));
+    for (const m of this.vm.minions.entities) if (m.alive) entities.push(this.ally(m, m.assetId, m.height, m.yaw, m.animState));
+    return {
+      tick, arena: this.layout.id, torment: this.save.activeRaid!.torment,
+      player: this.ally(this.player, 'hero-4', 1.85, this.yaw, this.moving ? 'move' : tick < this.castUntil ? 'attack' : 'idle'),
+      entities, projectiles: this.vm.projectiles, telegraphs: this.horde.telegraphs(tick),
+      lootDrops: this.loot.snapshots(this.player.positionXZ), portal: this.portalView, bossHud: this.horde.bossHud(),
+      activeEffects: [...this.vm.activeEffects, ...this.horde.chestEffects()], ambientEvent: this.horde.ambientEvent(tick),
+    };
+  }
+}

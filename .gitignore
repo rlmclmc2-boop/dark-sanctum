@@ -1,0 +1,18 @@
+node_modules/
+dist/
+.vite/
+*.local
+.DS_Store
+debug.log
+*.log
+
+# Raw inputs stay local. Publish the optimized runtime tree and its manifest.
+/public/assets/models/
+/public/assets/fonts/
+/public/assets/audio/
+/public/assets/portraits/
+/public/assets/equipment/
+/public/assets/icons/
+/public/assets/manifest.json
+/public/assets/runtime/_scratch/
+/public/assets/runtime/versions/79103abfa41bace2f415/

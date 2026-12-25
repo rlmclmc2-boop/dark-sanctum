@@ -1,0 +1,8 @@
+* text=auto
+public/assets/runtime/** -text
+*.svg binary
+*.glb binary
+*.png binary
+*.ogg binary
+*.m4a binary
+*.ttf binary

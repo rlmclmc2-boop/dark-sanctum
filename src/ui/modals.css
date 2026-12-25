@@ -1,0 +1,369 @@
+/* The dialog layer owns its safe area. Its children use the resulting content box. */
+.ds-dialog-layer {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  z-index: var(--ds-z-modal);
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  padding: calc(var(--ds-sat) + 16px) calc(var(--ds-sar) + 16px)
+           calc(var(--ds-sab) + 16px) calc(var(--ds-sal) + 16px);
+  background: var(--ds-surface-scrim);
+  pointer-events: auto;
+  overscroll-behavior: contain;
+}
+
+.ds-dialog-panel {
+  position: relative;
+  display: grid;
+  grid-template: 56px minmax(0, 1fr) / minmax(0, 1fr);
+  gap: 12px;
+  width: min(100%, 1120px);
+  height: min(100%, 650px);
+  background: linear-gradient(155deg, #3b2e314d, transparent 45%), var(--ds-surface-panel);
+  box-shadow: 0 16px 64px #0009, inset 0 1px var(--ds-border-strong);
+  overflow-wrap: anywhere;
+}
+
+.ds-dialog-head, .ds-dialog-actions, .ds-gear-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding-inline: 20px;
+}
+
+.ds-dialog-head {
+  justify-content: space-between;
+  box-shadow: inset 0 -1px var(--ds-border-subtle);
+}
+
+.ds-dialog-head > h2 { flex: none; }
+.ds-dialog-head > .ds-muted { text-align: end; }
+.ds-pause-head .ds-segments { flex: 1; max-width: 380px; margin-inline-end: auto; }
+.ds-pause-head > button { flex: none; }
+.ds-pause-head > .ds-danger { color: var(--ds-crimson-text); }
+.ds-ui .ds-skip-tutorial {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  white-space: nowrap;
+  color: var(--ds-accent-bronze-hover);
+}
+.ds-dialog-actions, .ds-gear-actions { justify-content: flex-end; }
+.ds-dialog-actions { box-shadow: inset 0 1px var(--ds-border-strong); }
+.ds-dialog-actions > .ds-primary { min-width: 132px; }
+.ds-dialog-body {
+  display: grid;
+  grid-template: minmax(0, 1fr) 64px / minmax(0, 1.15fr) minmax(0, 1fr);
+  column-gap: 16px;
+}
+
+.ds-dialog-body > :nth-child(2) { background-color: var(--ds-surface-sunken); }
+.ds-dialog-body > footer { grid-column: 1/-1; }
+.ds-dialog-column, .ds-upgrade-grid {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scroll-padding-block: 12px;
+}
+.ds-dialog-column { padding: 16px 20px; }
+.ds-dialog-column > * + *, .ds-duo-detail > * + * { margin-top: 8px; }
+.ds-dialog-column > * + .ds-dialog-heading { margin-top: 24px; }
+.ds-dialog-panel .ds-dialog-heading { margin-bottom: 12px; color: var(--ds-accent-bronze-hover); }
+.ds-dialog-panel .ds-duo-detail { margin-top: 12px; }
+.ds-dialog-panel .ds-duo-detail > p { margin-top: 4px; }
+.ds-dialog-panel .ds-duo-detail + .ds-duo-detail { border-top: 1px solid var(--ds-border-subtle); padding-top: 12px; }
+.ds-dialog-upgrade .ds-duo-detail { margin-top: 0; }
+.ds-boon-ready { color: var(--ds-positive); }
+.ds-dialog-notice {
+  width: min(100%, 510px);
+  height: auto;
+  max-height: 100%;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 0;
+}
+.ds-dialog-notice > .ds-dialog-column { padding: 24px; }
+.ds-dialog-notice > .ds-dialog-actions { flex-wrap: wrap; padding-block: 10px; }
+.ds-dialog-notice .ds-dialog-actions:empty { display: none; }
+.ds-readonly {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  color: var(--ds-warning);
+  background: var(--ds-surface-sunken);
+  box-shadow: inset 2px 0 var(--ds-warning);
+}
+
+.ds-dialog-upgrade {
+  grid-template-rows: 56px minmax(148px, 1.6fr) minmax(64px, 1fr) 64px;
+  height: min(100%, 540px);
+}
+.ds-upgrade-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.ds-dialog-panel .ds-upgrade-option {
+  align-self: stretch;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px;
+  background: radial-gradient(ellipse at 50% 10%, #4a353b66, transparent 90%), var(--ds-surface-sunken);
+  box-shadow: inset 0 -1px var(--ds-border-subtle);
+  border-radius: 0;
+}
+.ds-dialog-panel .ds-upgrade-option[aria-pressed=true] {
+  background: radial-gradient(ellipse at 50% 0, #a5793740, transparent 85%), var(--ds-surface-raised);
+  box-shadow: inset 0 0 0 1px var(--ds-border-strong), inset 0 -3px var(--ds-accent-bronze);
+}
+.ds-upgrade-option > strong { font-size: 16px; line-height: 24px; }
+.ds-upgrade-symbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--ds-accent-bronze-hover);
+}
+.ds-upgrade-symbol .ds-icon { width: 40px; height: 40px; stroke-width: 1.25; }
+.ds-dialog-upgrade > .ds-dialog-column { padding-block: 8px; }
+.ds-dialog-upgrade > .ds-dialog-actions > .ds-primary { margin-inline-start: auto; }
+
+.ds-pack-slots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+.ds-pack-slots > span, .ds-dialog-panel .ds-pack-row {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  box-shadow: inset 0 -1px var(--ds-border-subtle);
+  gap: 8px;
+  padding: 8px;
+  width: 100%;
+  text-align: start;
+  justify-content: flex-start;
+}
+.ds-dialog-panel .ds-pack-row { margin-top: 0; }
+.ds-pack-row > .ds-muted { margin-inline-start: auto; white-space: nowrap; flex: none; }
+.ds-pack-row > .ds-icon { color: var(--ds-accent-bronze); }
+.ds-pack-row[aria-pressed=true] { background: #c69c5818; box-shadow: inset 2px 0 var(--ds-accent-bronze); }
+.ds-gear-stats > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding-block: 8px;
+  box-shadow: inset 0 -1px var(--ds-border-subtle);
+}
+.ds-gear-stats > div:not(:has(> span:nth-of-type(3))) { grid-template-columns: 1.2fr 1fr 1fr; }
+.ds-gear-stats > div:first-child { color: var(--ds-text-secondary); }
+.ds-gear-stats span { text-align: end; }
+.ds-gear-actions { flex-wrap: wrap; padding: 8px 0; }
+.ds-ui .ds-close-pack { display: none; }
+
+.ds-dialog-result { width: min(100%, 960px); height: min(100%, 600px); }
+.ds-result-wallet { display: grid; grid-template-columns: 1fr 1fr; }
+.ds-result-wallet dt, .ds-result-wallet dd { padding-block: 10px; border-bottom: 1px solid var(--ds-border-subtle); }
+.ds-result-wallet dd { text-align: end; }
+.ds-result-wallet .ds-icon { color: var(--ds-accent-bronze); margin-inline-end: 8px; }
+.ds-returned-gear {
+  padding-block: 8px;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  display: flex;
+  align-items: center;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+
+.ds-dialog-preferences {
+  width: min(100%, 790px);
+  height: min(100%, 518px);
+  grid-template-rows: 56px minmax(0, 1fr) 64px;
+}
+.ds-dialog-preferences .ds-dialog-body { grid-template-rows: minmax(0, 1fr); }
+.ds-setting-volume, .ds-setting-switch, .ds-volume-preview {
+  display: grid;
+  grid-template-columns: 68px minmax(44px, 1fr) 44px;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.ds-volume-preview { grid-template-columns: auto minmax(44px, 120px); }
+.ds-setting-volume output { text-align: end; }
+.ds-setting-switch { grid-template-columns: 1fr auto; cursor: pointer; }
+.ds-setting-switch > select { width: 104px; }
+.ds-setting-switch > input {
+  appearance: none;
+  position: relative;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.ds-setting-switch > input::before {
+  content: "";
+  width: 40px;
+  height: 22px;
+  border-radius: 11px;
+  background: var(--ds-surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--ds-text-disabled);
+}
+.ds-setting-switch > input::after {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--ds-text-secondary);
+  transform: translateX(-9px);
+  transition: transform var(--ds-dur-fast) var(--ds-ease-out);
+}
+.ds-setting-switch > input:checked::before { background: var(--ds-accent-bronze); box-shadow: none; }
+.ds-setting-switch > input:checked::after { background: var(--ds-bg-void); transform: translateX(9px); }
+
+.ds-tutorial {
+  position: fixed;
+  z-index: var(--ds-z-tutorial);
+  top: calc(var(--ds-sat) + 88px);
+  inset-inline: var(--ds-sal) var(--ds-sar);
+  margin-inline: auto;
+  height: 52px;
+  width: max-content;
+  max-width: min(680px, calc(100% - var(--ds-sal) - var(--ds-sar) - 24px));
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 8px 0 16px;
+  box-shadow: inset 2px 0 var(--ds-accent-bronze);
+  background: rgba(24, 19, 26, .94);
+  pointer-events: none;
+}
+.ds-tutorial > button { flex: none; pointer-events: auto; }
+.ds-tutorial > .ds-quiet { color: var(--ds-accent-bronze-hover); }
+.ds-tutorial-sanctuary { z-index: calc(var(--ds-z-sanctuary) + 1); }
+.ds-tutorial-combat.ds-tutorial-boss { top: calc(var(--ds-sat) + 128px); }
+.ds-tutorial-combat.ds-clear-stick { margin-inline-end: 8px; }
+
+@media (max-width: 899px) and (orientation: portrait), (max-width: 899px) and (min-height: 501px) {
+  .ds-dialog-layer {
+    padding: calc(var(--ds-sat) + 8px) calc(var(--ds-sar) + 12px)
+             calc(var(--ds-sab) + 8px) calc(var(--ds-sal) + 12px);
+  }
+  .ds-dialog-panel { grid-template-rows: 44px minmax(0, 1fr) 64px; gap: 8px; height: 100%; }
+  .ds-dialog-head, .ds-dialog-actions { padding-inline: 8px; gap: 6px; }
+  .ds-pause-head { padding: 0; gap: 4px; }
+  .ds-pause-head > h2 { display: none; }
+  .ds-pause-head > button { padding-inline: 4px; }
+  .ds-dialog-notice { height: auto; grid-template-rows: minmax(0, 1fr) auto; }
+  .ds-dialog-notice > .ds-dialog-column { padding: 16px; }
+  .ds-dialog-body {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    scroll-padding-block: 12px;
+    gap: 12px;
+  }
+  .ds-dialog-body > .ds-dialog-column, .ds-dialog-body > .ds-column {
+    flex: none;
+    padding: 8px;
+    overflow: visible;
+    box-shadow: none;
+  }
+  .ds-dialog-body > footer {
+    position: absolute;
+    inset: auto 0 0;
+    height: 64px;
+    padding: 8px;
+    gap: 6px;
+    background: var(--ds-surface-panel);
+  }
+  .ds-dialog-body > footer > .ds-muted:first-child { margin-inline-end: auto; }
+  .ds-dialog-body > .ds-action .ds-summary { font-size: 13px; line-height: 18px; }
+  .ds-dialog-body.ds-retained-first > :nth-child(2) { order: -1; }
+  .ds-paused-bag { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); overflow: visible; }
+  .ds-paused-bag > .ds-dialog-column { overflow-y: auto; }
+  .ds-paused-bag:not(.ds-pack-expanded) > :nth-child(2) { display: none; }
+  .ds-paused-bag.ds-pack-expanded { grid-template-rows: minmax(0, 1fr) 188px; margin-bottom: -8px; }
+  .ds-ui .ds-close-pack { display: flex; margin-left: auto; }
+  .ds-pack-slots { grid-template-columns: 1fr; }
+  .ds-dialog-upgrade {
+    height: min(100%, 632px);
+    grid-template-rows: 44px minmax(148px, min(308px, 48dvh)) minmax(44px, 1fr) 64px;
+  }
+  .ds-upgrade-grid {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 148px;
+    gap: 12px;
+  }
+  .ds-upgrade-grid[data-count="3"] > :last-child {
+    grid-column: 1/-1;
+    justify-self: center;
+    width: calc((100% - 12px) / 2);
+  }
+  .ds-dialog-panel .ds-upgrade-option { padding: 6px 8px; gap: 6px; }
+  .ds-upgrade-symbol .ds-icon { height: 32px; width: 32px; }
+  .ds-dialog-column { padding: 8px; }
+  .ds-dialog-actions > .ds-primary { min-width: 96px; padding-inline: 10px; }
+  .ds-dialog-actions > .ds-secondary { padding-inline: 6px; }
+  .ds-dialog-actions > button { gap: 4px; }
+  .ds-tutorial {
+    width: auto;
+    max-width: none;
+    margin-inline: 12px;
+    justify-content: space-between;
+    padding: 0 4px 0 10px;
+    gap: 4px;
+  }
+  .ds-tutorial-sanctuary { top: auto; bottom: calc(var(--ds-sab) + 72px); }
+  .ds-tutorial-combat { top: calc(var(--ds-sat) + 84px); height: 48px; }
+  .ds-tutorial-combat.ds-tutorial-boss { top: calc(var(--ds-sat) + 126px); }
+  .ds-tutorial-combat.ds-clear-stick { top: auto; bottom: calc(var(--ds-sab) + 108px); margin-inline-end: 12px; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .ds-dialog-layer {
+    padding: calc(var(--ds-sat) + 8px) var(--ds-sar) calc(var(--ds-sab) + 8px) var(--ds-sal);
+  }
+  .ds-dialog-panel { grid-template-rows: 44px minmax(0, 1fr); gap: 8px; height: min(100%, 353px); width: min(100%, 750px); }
+  .ds-dialog-head, .ds-dialog-actions { padding-inline: 8px; gap: 8px; }
+  .ds-dialog-notice { grid-template-rows: minmax(0, 1fr) auto; height: auto; width: min(100%, 510px); }
+  .ds-dialog-notice > .ds-dialog-column { padding: 12px; }
+  .ds-dialog-body {
+    grid-template: minmax(0, 1fr) 52px / minmax(0, 320fr) minmax(0, 418fr);
+    gap: 0 12px;
+  }
+  .ds-dialog-body > :first-child { grid-row: 1 / 3; }
+  .ds-dialog-body > footer { grid-column: 2; padding: 4px 8px; gap: 8px; }
+  .ds-dialog-body > footer > .ds-muted:first-child { margin-inline-end: auto; }
+  .ds-dialog-column { padding: 8px; }
+  .ds-pack-slots { grid-template-columns: 1fr; }
+  .ds-dialog-preferences { grid-template-rows: 44px minmax(0, 1fr) 52px; }
+  .ds-dialog-preferences .ds-dialog-body > :first-child { grid-row: 1; }
+  .ds-dialog-upgrade { grid-template-rows: 44px minmax(80px, 148px) minmax(44px, 56px) 52px; align-content: center; }
+  .ds-upgrade-grid { gap: 10px; grid-template-rows: 148px; }
+  .ds-dialog-panel .ds-upgrade-option { padding: 6px; gap: 6px; }
+  .ds-upgrade-symbol .ds-icon { width: 32px; height: 32px; }
+  .ds-dialog-upgrade > .ds-dialog-column { padding-block: 5px; }
+  .ds-dialog-upgrade .ds-duo-detail > p:last-child { margin-top: 10px; }
+  .ds-tutorial { height: 44px; gap: 4px; max-width: min(440px, calc(100% - var(--ds-sal) - var(--ds-sar))); }
+  .ds-tutorial-sanctuary { top: calc(var(--ds-sat) + 56px); }
+  .ds-tutorial-combat, .ds-tutorial-combat.ds-tutorial-boss { top: calc(var(--ds-sat) + 68px); }
+}
+@media (max-width: 365px) {
+  .ds-tutorial { margin-inline: 4px; padding-inline: 4px; font-size: 13px; line-height: 18px; }
+  .ds-tutorial > button, .ds-dialog-upgrade .ds-dialog-actions > button { padding-inline: 3px; }
+  .ds-pause-head { gap: 2px; }
+  .ds-pause-head > .ds-danger { width: 44px; padding-inline: 1px; }
+}
+@media (max-width: 479px) and (orientation: portrait) {
+  .ds-dialog-pause:has(.ds-skip-tutorial) { grid-template-rows: 92px minmax(0, 1fr) 64px; }
+  .ds-pause-head:has(.ds-skip-tutorial) { flex-wrap: wrap; }
+  .ds-pause-head:has(.ds-skip-tutorial) > h2 { display: block; margin-inline-end: auto; padding-inline-start: 8px; }
+  .ds-pause-head:has(.ds-skip-tutorial) .ds-segments { order: 1; flex-basis: 100%; max-width: none; }
+}
+
