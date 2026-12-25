@@ -173,7 +173,7 @@ export class SpellLights {
     this.dt = THREE.MathUtils.clamp(dt, 0, .05);
     this.count = 0;
     const [color, intensity, distance] = arenaLantern(arena);
-    this.offer(x, 1.8, z + .65, color, intensity, distance, 0);
+    this.offer(x, 2.45, z + .65, color, intensity, distance, 0);
   }
 
   offer(x: number, y: number, z: number, color: number, intensity: number, distance: number, priority: number) {
@@ -282,8 +282,8 @@ const BLOOM_EXTRACT_FRAG = /* glsl */ `
            + texture2D(tSource, vUv + uTexel * vec2( 1.0,  1.0)).rgb;
     c *= 0.25;
     float lum = max(c.r, max(c.g, c.b));
-    float threshold = 0.85;
-    float knee = 0.35;
+    float threshold = 1.28;
+    float knee = 0.40;
     float soft = clamp(lum - threshold + knee, 0.0, 2.0 * knee);
     soft = (soft * soft) / max(0.0001, 4.0 * knee);
     float contrib = max(soft, lum - threshold) / max(lum, 0.0001);
@@ -520,7 +520,7 @@ export class SceneManager extends PlayfieldProjection {
       this.compositeMat = new THREE.ShaderMaterial({
         uniforms: {
           tScene: { value: null }, tBloom: { value: null },
-          uStrength: { value: 0.62 },
+          uStrength: { value: 0.55 },
         },
         vertexShader: BLOOM_VERT, fragmentShader: BLOOM_COMPOSITE_FRAG,
         depthTest: false, depthWrite: false, toneMapped: true,

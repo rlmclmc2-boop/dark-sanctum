@@ -407,7 +407,9 @@ export class EnemyAI {
       }));
     };
     for (const brain of this.brains.values()) {
-      if (brain.action && brain.action.kind !== 'contact' && this.units.get(brain.uid)?.alive) append(brain.action);
+      if (brain.action && brain.action.kind !== 'contact' && brain.action.kind !== 'projectile' && this.units.get(brain.uid)?.alive) {
+        append(brain.action);
+      }
     }
     for (const hazard of this.hazards) append(hazard);
     return result;

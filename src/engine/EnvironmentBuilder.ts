@@ -5,22 +5,22 @@ const PRESETS = {
   crypt: {
     fog: [0x12131c, 0.0135], sky: [0x9fb4dc, 0x2d2326, 1.08],
     key: [0xc8d8f5, 1.95, -9, 17, 6], rim: [0x6cc4ff, 1.25, 6, 7, -10],
-    torch: [0xff9648, 8.5, 7.5], floor: [0x2a2b34, 0.84, 0.04], wall: 0x3a3842,
+    torch: [0xff9648, 4.6, 7.5], floor: [0x2a2b34, 0.84, 0.04], wall: 0x3a3842,
   },
   marsh: {
     fog: [0x0f191a, 0.0145], sky: [0x8fc9bc, 0x1e2a24, 1.12],
     key: [0xb4e3d4, 1.8, -8, 17, 7], rim: [0x5dd1cc, 1.2, 7, 6, -9],
-    torch: [0xffb961, 8, 7.2], floor: [0x212e2c, 0.44, 0.08], wall: 0x2f3c37,
+    torch: [0xffb961, 4.4, 7.2], floor: [0x212e2c, 0.44, 0.08], wall: 0x2f3c37,
   },
   foundry: {
     fog: [0x171012, 0.013], sky: [0xc4a8a0, 0x361d17, 1.02],
     key: [0xffccb3, 1.9, -9, 17, 5], rim: [0x8aaeff, 1.38, 6, 7, -10],
-    torch: [0xff7a3b, 7.8, 7], floor: [0x242126, 0.62, 0.16], wall: 0x3b2c2a,
+    torch: [0xff7a3b, 4.2, 7], floor: [0x242126, 0.62, 0.16], wall: 0x3b2c2a,
   },
   citadel: {
     fog: [0x130f1c, 0.014], sky: [0xb39cd9, 0x2a1f30, 1.05],
     key: [0xdfd4ff, 1.9, -10, 16, 5], rim: [0xe8b45a, 1.55, 9, 6, -8],
-    torch: [0xffb366, 8.5, 7.5], floor: [0x221d2b, 0.48, 0.14], wall: 0x352d42,
+    torch: [0xffb366, 4.8, 7.5], floor: [0x221d2b, 0.48, 0.14], wall: 0x352d42,
   },
 } as const;
 

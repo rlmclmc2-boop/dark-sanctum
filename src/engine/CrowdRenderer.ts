@@ -203,9 +203,10 @@ class Motion {
     const release = 1 - this.castPulse / 0.26;
     this.cast = reduced || frozen ? 0 : smooth(saturate((release + 0.10) / 0.32)) * (1 - smooth(saturate((release - 0.24) / 0.76)));
     const thrust = this.cast;
-    this.windupGlow = reduced ? 0 : windup;
+    this.windupGlow = windup;
     this.actionPulse = windup > 0 ? -windup : thrust;
     const stride = Math.sin(phase), arc = Math.abs(stride);
+    const rightX = Math.cos(this.yaw), rightZ = -Math.sin(this.yaw);
     this.tailWave = 0;
     p.x = baseX; p.y = 0; p.z = baseZ;
     p.yaw = this.yaw;
@@ -216,79 +217,97 @@ class Motion {
       return;
     }
     let lunge = 0;
+    let sway = 0;
     switch (this.gait) {
       case Gait.Mage:
-        p.roll = -bank * 1.15 * run;
-        p.y = 0.16 * stride * stride * run + (1 - run) * 0.02 * (1 + Math.sin(clock * 2.7));
-        p.pitch = 0.10 * run + 0.08 * thrust;
+        p.roll = 0.14 * stride * run - bank * 1.15 * run;
+        p.y = 0.24 * stride * stride * run + (1 - run) * 0.024 * (1 + Math.sin(clock * 2.7));
+        p.pitch = 0.18 * run + 0.14 * thrust;
         break;
       case Gait.Pet:
-        p.roll = -bank * 0.9 * run;
-        p.y = 0.28 * Math.max(0, stride) * run;
-        p.pitch = 0.22 * Math.cos(phase) * run;
+        p.roll = 0.22 * stride * run - bank * run;
+        p.y = 0.42 * Math.max(0, stride) * run;
+        p.pitch = 0.35 * Math.cos(phase) * run;
         break;
       case Gait.Leap: {
         const cycle = phase / TAU;
-        if (cycle < 0.28) {
-          const coil = Math.sin(cycle / 0.28 * Math.PI);
+        if (cycle < 0.34) {
+          const coil = Math.sin(cycle / 0.34 * Math.PI);
           p.y = 0;
-          p.sy = lerp(1, 0.62, coil * run) + 0.05 * Math.sin(clock * 4) * (1 - run) - windup * 0.26;
-          p.sx = lerp(1, 1.28, coil * run) + windup * 0.14;
-          p.pitch = -0.14 * coil * run + thrust * 0.36;
-          lunge = -0.10 * h * coil * run + thrust * 0.18;
+          p.sy = lerp(1, 0.52, coil * run) + 0.06 * Math.sin(clock * 4) * (1 - run) - windup * 0.28;
+          p.sx = lerp(1, 1.40, coil * run) + windup * 0.20;
+          p.pitch = -0.22 * coil * run + thrust * 0.42;
+          lunge = -0.22 * h * coil * run + thrust * 0.24;
         } else if (cycle < 0.88) {
-          const u = (cycle - 0.28) / 0.60;
+          const u = (cycle - 0.34) / 0.54;
           const leap = 4 * u * (1 - u);
-          p.y = 0.78 * leap * run;
-          p.sy = lerp(1, 1.36, leap * run) - windup * 0.24;
-          p.sx = lerp(1, 0.85, leap * run) + windup * 0.12;
-          p.pitch = run * (u - 0.5) * leap * 0.75 + thrust * 0.36;
-          lunge = thrust * 0.18;
+          p.y = 1.15 * leap * run;
+          p.sy = lerp(1, 1.48, leap * run) - windup * 0.26;
+          p.sx = lerp(1, 0.78, leap * run) + windup * 0.18;
+          p.pitch = run * (u - 0.5) * leap * 0.95 + thrust * 0.42;
+          lunge = 0.12 * leap * run + thrust * 0.24;
         } else {
           const splat = Math.sin((cycle - 0.88) / 0.12 * Math.PI);
           p.y = 0;
-          p.sy = lerp(1, 0.68, splat * run) - windup * 0.24;
-          p.sx = lerp(1, 1.24, splat * run) + windup * 0.12;
-          p.pitch = 0.18 * splat * run + thrust * 0.36;
-          lunge = thrust * 0.18;
+          p.sy = lerp(1, 0.56, splat * run) - windup * 0.26;
+          p.sx = lerp(1, 1.36, splat * run) + windup * 0.18;
+          p.pitch = 0.24 * splat * run + thrust * 0.42;
+          lunge = thrust * 0.24;
         }
         break;
       }
-      case Gait.Sprint:
-        p.pitch = 0.38 * Math.cos(phase) * run + 0.26 * windup + 0.48 * thrust;
-        p.roll = -bank * 1.1 * run;
-        p.y = 0.30 * Math.max(0, stride) * run;
-        p.sy -= 0.18 * windup + 0.12 * thrust;
-        lunge = 0.24 * thrust - 0.11 * windup;
+      case Gait.Sprint: {
+        p.pitch = 0.42 * Math.cos(phase) * run - 0.50 * windup + 0.58 * thrust;
+        p.roll = 0.26 * stride * run - bank * 1.15 * run;
+        p.y = 0.42 * Math.max(0, stride) * run;
+        p.sy = 1 + 0.16 * arc * run - 0.18 * Math.pow(Math.cos(phase), 6) * run;
+        p.sx = 1 / Math.sqrt(Math.max(0.5, p.sy));
+        p.sy *= 1 - 0.26 * windup;
+        p.sx *= 1 + 0.22 * windup;
+        sway = 0.14 * stride * h * run;
+        lunge = 0.16 * Math.sin(2 * phase) * run - 0.16 * windup + 0.42 * thrust;
         break;
+      }
       case Gait.Spirit:
-        p.y = 0.40 + 0.26 * Math.sin(clock * 3.4);
-        p.roll = -bank * 1.8 + 0.13 * Math.sin(clock * 2.9);
-        p.pitch = 0.28 * run - 0.30 * windup + 0.32 * thrust;
+        p.y = 0.45 + 0.32 * Math.sin(clock * 3.6);
+        p.roll = -bank * 1.8 + 0.18 * Math.sin(clock * 3.2);
+        p.pitch = 0.38 * run - 0.44 * windup + 0.46 * thrust;
+        sway = 0.26 * Math.sin(clock * 3.8) * run;
+        lunge = -0.14 * windup + 0.36 * thrust;
         this.tailWave = frozen ? 0 : 1;
         break;
-      case Gait.March:
-        p.roll = 0.26 * stride * run;
-        p.y = 0.18 * run * (1 - Math.pow(arc, 4));
-        p.pitch = 0.12 * run - 0.42 * windup + 0.48 * thrust;
-        p.sx = p.sy = 1 + 0.14 * windup;
-        p.sy -= 0.16 * run * Math.pow(arc, 6) + 0.18 * thrust;
-        lunge = -0.11 * windup + 0.22 * thrust;
-        if (e.animState === 'stagger' && !frozen) { p.pitch = 0.34; p.sy *= 0.84; }
+      case Gait.March: {
+        p.roll = 0.34 * stride * run;
+        p.y = 0.24 * run * (1 - Math.pow(arc, 4));
+        p.pitch = 0.16 * run - 0.50 * windup + 0.58 * thrust;
+        p.sy = 1 + 0.14 * arc * run - 0.18 * Math.pow(Math.cos(phase), 6) * run;
+        p.sx = 1 / Math.sqrt(Math.max(0.5, p.sy));
+        p.sy *= 1 - 0.26 * windup;
+        p.sx *= 1 + 0.22 * windup;
+        sway = 0.14 * stride * h * run;
+        lunge = 0.16 * Math.sin(2 * phase) * run - 0.16 * windup + 0.42 * thrust;
+        if (e.animState === 'stagger' && !frozen) { p.pitch = 0.38; p.sy *= 0.80; }
         break;
-      case Gait.Trot:
-        p.y = 0.22 * run * arc;
-        p.roll = -bank * 1.1 + 0.20 * stride * run;
-        p.pitch = 0.22 * run - 0.36 * windup + 0.44 * thrust;
-        p.yaw += 0.22 * stride * run + 0.28 * windup - 0.26 * thrust;
-        lunge = 0.22 * thrust - 0.08 * windup;
+      }
+      case Gait.Trot: {
+        p.y = 0.36 * run * arc;
+        p.roll = 0.34 * stride * run - bank * 1.15;
+        p.pitch = 0.26 * run - 0.50 * windup + 0.58 * thrust;
+        p.yaw += 0.28 * stride * run + 0.32 * windup - 0.30 * thrust;
+        p.sy = 1 + 0.16 * arc * run - 0.18 * Math.pow(Math.cos(phase), 6) * run;
+        p.sx = 1 / Math.sqrt(Math.max(0.5, p.sy));
+        p.sy *= 1 - 0.26 * windup;
+        p.sx *= 1 + 0.22 * windup;
+        sway = 0.14 * stride * h * run;
+        lunge = -0.14 * windup + 0.42 * thrust;
         break;
+      }
       case Gait.Satellite:
-        p.x += 0.18 * Math.sin(clock * 2.7);
-        p.z += 0.18 * Math.cos(clock * 2.7);
-        p.y = 0.28 + 0.20 * Math.sin(clock * 4.2);
-        p.roll = 0.20 * Math.sin(clock * 3);
-        p.pitch = -0.28 * windup + 0.38 * thrust;
+        p.x += 0.20 * Math.sin(clock * 2.7);
+        p.z += 0.20 * Math.cos(clock * 2.7);
+        p.y = 0.30 + 0.24 * Math.sin(clock * 4.2);
+        p.roll = 0.22 * Math.sin(clock * 3);
+        p.pitch = -0.32 * windup + 0.42 * thrust;
         break;
     }
     const u = this.hitRecoil / 0.18;
@@ -298,8 +317,8 @@ class Motion {
     p.roll -= (this.pushX * cosYaw - this.pushZ * sinYaw) * kick * 0.32;
     p.sx *= 1 + compression * 0.5;
     p.sy *= 1 - compression;
-    p.x += sinYaw * lunge * h + this.pushX * kick * 0.17;
-    p.z += cosYaw * lunge * h + this.pushZ * kick * 0.17;
+    p.x += sinYaw * lunge * h + rightX * sway + this.pushX * kick * 0.17;
+    p.z += cosYaw * lunge * h + rightZ * sway + this.pushZ * kick * 0.17;
     const rise = 1 - smooth(this.spawnProgress);
     p.y -= rise * (p.y + 0.88 * h);
     p.sy *= 1 + 0.12 * Math.sin(this.spawnProgress * Math.PI);
@@ -380,29 +399,29 @@ function surface(source: THREE.Material, asset: V2Asset, state?: THREE.Vector4, 
         float pAct = uPoseAnim.w;
         float lr = clamp(-vBody.z * 2.2, -1.0, 1.0);
         float footMask = 1.0 - smoothstep(0.10, 0.48, h);
-        float torsoMask = smoothstep(0.32, 0.92, h);
+        float torsoMask = smoothstep(0.30, 0.92, h);
         if (pGait < 1.5 || pGait > 3.5) {
-          transformed.x += sin(pCycle) * lr * pRun * footMask * 0.28 * uBodyHeight;
-          transformed.y += max(0.0, cos(pCycle) * lr) * pRun * footMask * 0.16 * uBodyHeight;
-          float twist = -0.24 * sin(pCycle) * pRun * torsoMask;
+          transformed.x += sin(pCycle) * lr * pRun * (footMask * 0.32 + torsoMask * 0.24) * uBodyHeight;
+          transformed.y += max(0.0, cos(pCycle) * lr) * pRun * footMask * 0.20 * uBodyHeight;
+          float twist = -0.42 * sin(pCycle) * pRun * torsoMask;
           float ct = cos(twist), st = sin(twist);
           vec2 xz = vec2(transformed.x * ct - transformed.z * st, transformed.x * st + transformed.z * ct);
           transformed.x = xz.x; transformed.z = xz.y;
-          transformed.x += (0.20 * pRun + 0.035 * sin(uMotion.x * 3.2)) * torsoMask * uBodyHeight;
+          transformed.x += (0.26 * pRun + 0.045 * sin(uMotion.x * 3.2)) * torsoMask * uBodyHeight;
           if (pAct < 0.0) {
-            transformed.x += 0.30 * pAct * torsoMask * uBodyHeight;
-            transformed.y *= 1.0 + 0.18 * pAct;
+            transformed.x += 0.38 * pAct * torsoMask * uBodyHeight;
+            transformed.y *= 1.0 + 0.24 * pAct;
           } else if (pAct > 0.0) {
-            transformed.x += 0.42 * pAct * torsoMask * uBodyHeight;
+            transformed.x += 0.50 * pAct * torsoMask * uBodyHeight;
           }
         } else if (pGait < 2.5) {
-          float wob = 0.09 * sin(h * 10.0 - pCycle * 2.0) * pRun;
+          float wob = 0.14 * sin(h * 10.0 - pCycle * 2.0) * pRun;
           transformed.x += wob * uBodyHeight;
-          transformed.z *= 1.0 + wob * 0.65;
-          if (pAct < 0.0) transformed.y *= 1.0 + 0.16 * pAct;
+          transformed.z *= 1.0 + wob * 0.72;
+          if (pAct < 0.0) transformed.y *= 1.0 + 0.22 * pAct;
         } else {
-          float wave = sin(uMotion.x * 6.4 + h * 8.5) * 0.65 + sin(uMotion.x * 11.2 - h * 5.0) * 0.35;
-          transformed.z += wave * uMotion.y * uBodyHeight * 0.26 * (1.0 - smoothstep(0.0, 0.72, h));
+          float wave = sin(uMotion.x * 6.8 + h * 8.5) * 0.65 + sin(uMotion.x * 11.8 - h * 5.0) * 0.35;
+          transformed.z += wave * uMotion.y * uBodyHeight * 0.38 * (1.0 - smoothstep(0.0, 0.76, h));
         }
       }
     ` : `
@@ -418,29 +437,29 @@ function surface(source: THREE.Material, asset: V2Asset, state?: THREE.Vector4, 
       float pAct = poseAnim.w;
       float lr = clamp(position.x * 2.2, -1.0, 1.0);
       float footMask = 1.0 - smoothstep(0.10, 0.48, h);
-      float torsoMask = smoothstep(0.32, 0.92, h);
+      float torsoMask = smoothstep(0.30, 0.92, h);
       if (pGait < 1.5 || pGait > 3.5) {
-        transformed.z += sin(pCycle) * lr * pRun * footMask * 0.28;
-        transformed.y += max(0.0, cos(pCycle) * lr) * pRun * footMask * 0.16;
-        float twist = -0.24 * sin(pCycle) * pRun * torsoMask;
+        transformed.z += sin(pCycle) * lr * pRun * (footMask * 0.32 + torsoMask * 0.24);
+        transformed.y += max(0.0, cos(pCycle) * lr) * pRun * footMask * 0.20;
+        float twist = -0.42 * sin(pCycle) * pRun * torsoMask;
         float ct = cos(twist), st = sin(twist);
         vec2 xz = vec2(transformed.x * ct - transformed.z * st, transformed.x * st + transformed.z * ct);
         transformed.x = xz.x; transformed.z = xz.y;
-        transformed.z += (0.20 * pRun + 0.035 * sin(animPhase * 3.2 + yaw)) * torsoMask;
+        transformed.z += (0.26 * pRun + 0.045 * sin(animPhase * 3.2 + yaw)) * torsoMask;
         if (pAct < 0.0) {
-          transformed.z += 0.30 * pAct * torsoMask;
-          transformed.y *= 1.0 + 0.18 * pAct;
+          transformed.z += 0.38 * pAct * torsoMask;
+          transformed.y *= 1.0 + 0.24 * pAct;
         } else if (pAct > 0.0) {
-          transformed.z += 0.42 * pAct * torsoMask;
+          transformed.z += 0.50 * pAct * torsoMask;
         }
       } else if (pGait < 2.5) {
-        float wob = 0.09 * sin(h * 10.0 - pCycle * 2.0) * pRun;
+        float wob = 0.14 * sin(h * 10.0 - pCycle * 2.0) * pRun;
         transformed.z += wob;
-        transformed.x *= 1.0 + wob * 0.65;
-        if (pAct < 0.0) transformed.y *= 1.0 + 0.16 * pAct;
+        transformed.x *= 1.0 + wob * 0.72;
+        if (pAct < 0.0) transformed.y *= 1.0 + 0.22 * pAct;
       } else {
-        float wave = sin(animPhase * 6.4 + h * 8.5 + yaw * 0.28) * 0.65 + sin(animPhase * 11.2 - h * 5.0) * 0.35;
-        transformed.x += gait.x * wave * 0.26 * (1.0 - smoothstep(0.0, 0.72, h));
+        float wave = sin(animPhase * 6.8 + h * 8.5 + yaw * 0.28) * 0.65 + sin(animPhase * 11.8 - h * 5.0) * 0.35;
+        transformed.x += gait.x * wave * 0.38 * (1.0 - smoothstep(0.0, 0.76, h));
       }
     `;
     const varying = 'flat varying vec4 vActor; flat varying vec2 vDeath; flat varying float vClock; flat varying float vWindup; varying vec3 vBody;\n';
@@ -735,30 +754,30 @@ class Actor {
         break;
       case 'Chest':
         bone.scale.multiplyScalar(1 + 0.025 * breath);
-        bone.rotateOnAxis(ax, 0.12 * run + 0.045 * breath + 0.14 * cast - 0.15 * recoil);
-        bone.rotateOnAxis(ay, -0.22 * swing + cast * (0.34 + clamp(wrap(m.castYaw - m.pose.yaw), -0.75, 0.75)));
+        bone.rotateOnAxis(ax, 0.16 * run + 0.045 * breath + 0.18 * cast - 0.15 * recoil);
+        bone.rotateOnAxis(ay, -0.34 * swing + cast * (0.40 + clamp(wrap(m.castYaw - m.pose.yaw), -0.75, 0.75)));
         break;
       case 'Neck':
         bone.rotateOnAxis(ax, -0.10 * run - 0.08 * cast);
         break;
       case 'Head':
-        bone.rotateOnAxis(ax, 0.11 * Math.cos(2 * runCycle) * run + 0.14 * cast);
-        bone.rotateOnAxis(az, 0.15 * Math.sin(runCycle) * run - clamp(m.turnRate * 0.028, -0.22, 0.22) * 0.4);
-        bone.rotateOnAxis(ay, 0.18 * Math.sin(clock * 1.4) * (1 - run) - 0.18 * cast + 0.10 * swing);
+        bone.rotateOnAxis(ax, 0.18 * Math.cos(2 * runCycle) * run + 0.26 * cast);
+        bone.rotateOnAxis(az, 0.22 * Math.sin(runCycle) * run - clamp(m.turnRate * 0.028, -0.22, 0.22) * 0.45);
+        bone.rotateOnAxis(ay, 0.20 * Math.sin(clock * 1.4) * (1 - run) - 0.22 * cast + 0.14 * swing);
         break;
       case 'Shoulder_R': case 'Shoulder_L':
-        bone.rotateOnAxis(ax, cast * (staff ? -0.25 : 0.22));
-        bone.rotateOnAxis(az, staff ? 0.16 : -0.10);
+        bone.rotateOnAxis(ax, cast * (staff ? -0.30 : 0.24));
+        bone.rotateOnAxis(az, staff ? 0.22 : -0.12);
         break;
       case 'UpperArm_L': case 'UpperArm_R':
         if (staff) {
-          bone.rotateOnAxis(az, 0.26 + 0.08 * float);
-          bone.rotateOnAxis(ax, -0.35 - 0.65 * leg - 1.15 * cast + 0.08 * float);
-          bone.rotateOnAxis(ay, 0.30 * swing - 0.55 * cast);
+          bone.rotateOnAxis(az, 0.36 + 0.08 * float);
+          bone.rotateOnAxis(ax, -0.45 - 0.72 * leg - 1.25 * cast + 0.08 * float);
+          bone.rotateOnAxis(ay, 0.36 * swing - 0.62 * cast);
         } else {
-          bone.rotateOnAxis(az, -0.22 - 0.06 * float);
-          bone.rotateOnAxis(ax, -0.75 * leg - 0.78 * cast - 0.06 * float);
-          bone.rotateOnAxis(ay, -0.26 * swing + 0.35 * cast);
+          bone.rotateOnAxis(az, -0.26 - 0.06 * float);
+          bone.rotateOnAxis(ax, -0.82 * leg - 0.86 * cast - 0.06 * float);
+          bone.rotateOnAxis(ay, -0.30 * swing + 0.38 * cast);
         }
         break;
       case 'ForeArm_L': case 'ForeArm_R':
@@ -802,8 +821,8 @@ class Actor {
       case 'KneeL': case 'KneeR': bone.rotateOnAxis(ax, -0.88 * Math.max(0, -bound)); break;
       case 'ForeL': case 'ForeR': bone.rotateOnAxis(ax, 0.42 * stride); break;
       case 'HindL': case 'HindR': bone.rotateOnAxis(ax, -0.42 * stride); break;
-      case 'Tail': bone.rotateOnAxis(ay, 0.85 * Math.sin(clock * 7.2)).rotateOnAxis(ax, 0.22 + run * 0.34 + 0.24 * bound); break;
-      case 'TailTip': bone.rotateOnAxis(ay, 0.95 * Math.sin(clock * 7.2 - 1.25)).rotateOnAxis(ax, 0.28 + 0.30 * stride); break;
+      case 'Tail': bone.rotateOnAxis(ay, 1.1 * Math.sin(clock * 9.0)).rotateOnAxis(ax, 0.26 + run * 0.38 + 0.28 * bound); break;
+      case 'TailTip': bone.rotateOnAxis(ay, 1.15 * Math.sin(clock * 9.0 - 1.25)).rotateOnAxis(ax, 0.30 + 0.34 * stride); break;
     }
   }
 
@@ -1511,6 +1530,12 @@ export class CrowdRenderer {
       fx?.actorFx('soul', m.pose.x + (Math.sin(this.clock * 9.1 + m.clock) * e.radius * 0.5),
         m.pose.y + heightOf(e) * 0.5, m.pose.z + (Math.cos(this.clock * 7.3 + m.clock) * e.radius * 0.5), eliteColor);
     }
+    if (!m.death && m.windupGlow > 0.1 && stars && e.faction === 'enemy') {
+      const h = heightOf(e);
+      const sx = m.pose.x + Math.sin(m.pose.yaw) * e.radius;
+      const sz = m.pose.z + Math.cos(m.pose.yaw) * e.radius;
+      fx?.actorFx('soul', sx, m.pose.y + h * 0.55, sz, e.assetId === GHOST ? 0xc07dff : 0xff3b24);
+    }
     this.decorate(m);
   }
 
@@ -1527,11 +1552,15 @@ export class CrowdRenderer {
       this.ground.put(e.faction === 'ally' ? Mark.AllyRift : Mark.Rift, p.x, .023, p.z, 2.1*r, 1.52*r, gap);
     }
     if (e.kind === 'enemy' || e.kind === 'boss') {
+      const winding = e.animState === 'windup';
       const sigil = !e.isElite ? Mark.Threat : assetId === GHOST ? Mark.Frost :
         assetId === 'enemy-4_troll' ? Mark.Molten : Mark.Void;
-      const span = r * (e.isElite ? 1.85 : 1.55);
-      const strength = e.isElite ? 0.65 : e.animState === 'windup' ? 0.48 : 0.20;
+      const span = r * (e.isElite ? (winding ? 2.15 : 1.85) : (winding ? 1.80 : 1.55));
+      const strength = e.isElite ? (winding ? 1.0 : 0.60) : winding ? 0.56 : 0.20;
       this.ground.put(sigil, p.x, 0.024, p.z, span, span, alpha * strength);
+      if (winding && this.reduced) {
+        this.ground.put(Mark.Threat, p.x, 0.028, p.z, r * 2.1, r * 2.1, alpha * 0.72);
+      }
     }
     if (e.faction !== 'ally' || e.kind === 'pet') return;
     const size = ringRadius(e) / 0.8;
