@@ -1,4 +1,4 @@
-import type { ArenaLayout, CombatEntity, Vec2 } from '../types/game';
+import type { ArenaLayout, CombatEntity, RenderEntitySnapshot, Vec2 } from '../types/game';
 import {
   circleContact, createArenaLayout, distanceSquaredXZ, firstObstacle, type GroundDisk,
 } from '../systems/DungeonGenerator';
@@ -34,6 +34,7 @@ export class SpatialIndex {
   private readonly units = new Map<string, Entry>();
   private readonly steering = new Map<string, { pillar: GroundDisk; sign: number }>();
   private generation = 0;
+  readonly movement = new Map<string, NonNullable<RenderEntitySnapshot['moveReason']>>();
 
   constructor(readonly layout: ArenaLayout = createArenaLayout()) {
     layout.pillars.forEach((pillar, i) => {
@@ -184,6 +185,63 @@ export class SpatialIndex {
     return pointAt(from, to, Math.min(1, firstObstacle(this.layout, from, to, radius)));
   }
 
+  slide(from: Vec2, to: Vec2, radius: number): Vec2 {
+    let point = from;
+    let remaining = { x: to.x - from.x, z: to.z - from.z };
+    for (let iteration = 0; iteration < 2; iteration++) {
+      const end = { x: point.x + remaining.x, z: point.z + remaining.z };
+      const [hit] = this.sweep(point, end, radius, () => false);
+      if (!hit) return end;
+      const pillar = hit.uid.startsWith('pillar/') ? this.layout.pillars[Number(hit.uid.slice(7))] : undefined;
+      const dx = pillar ? hit.point.x - pillar.x : hit.uid === 'wall/x' ? -Math.sign(remaining.x) : 0;
+      const dz = pillar ? hit.point.z - pillar.z : hit.uid === 'wall/z' ? -Math.sign(remaining.z) : 0;
+      const length = Math.hypot(dx, dz);
+      if (!length) return point;
+      const nx = dx / length, nz = dz / length;
+      const inward = Math.min(0, remaining.x * nx + remaining.z * nz);
+      remaining = { x: (remaining.x - inward * nx) * (1 - hit.t),
+        z: (remaining.z - inward * nz) * (1 - hit.t) };
+      if (Math.hypot(remaining.x, remaining.z) < 1e-10) return hit.point;
+      // Keep a tangential retry clear of roundoff at the contact boundary.
+      const clearance = 1e-9;
+      point = { x: hit.point.x + nx * clearance, z: hit.point.z + nz * clearance };
+    }
+    return this.clip(point, { x: point.x + remaining.x, z: point.z + remaining.z }, radius);
+  }
+
+  separateEnemies(): void {
+    const bodies = this.all().filter(u => u.kind === 'enemy');
+    const offsets = new Map(bodies.map(u => [u.uid, { x: 0, z: 0 }]));
+    for (const u of bodies) {
+      const offset = offsets.get(u.uid)!;
+      const neighbors = this.collect(bounds(u.positionXZ, u.positionXZ, u.radius)).sort(byId);
+      for (const { entity: other } of neighbors) {
+        if (other?.kind !== 'enemy' || byId(u, other) >= 0) continue;
+        const x = u.positionXZ.x - other.positionXZ.x, z = u.positionXZ.z - other.positionXZ.z;
+        const distance = Math.hypot(x, z);
+        const overlap = 0.85 * (u.radius + other.radius) - distance;
+        if (overlap <= 0) continue;
+        const push = Math.min(0.02, overlap / 2);
+        const dx = (distance ? x / distance : -1) * push, dz = (distance ? z / distance : 0) * push;
+        offset.x += dx;
+        offset.z += dz;
+        const opposite = offsets.get(other.uid)!;
+        opposite.x -= dx;
+        opposite.z -= dz;
+      }
+    }
+    for (const u of bodies) {
+      if (this.movement.get(u.uid) === 'dash') continue;
+      const { x, z } = offsets.get(u.uid)!;
+      const length = Math.hypot(x, z);
+      if (!length) continue;
+      const scale = Math.min(1, 0.02 / length);
+      const from = u.positionXZ;
+      u.positionXZ = this.slide(from, { x: from.x + x * scale, z: from.z + z * scale }, u.radius);
+      this.upsert(u);
+    }
+  }
+
   project(point: Vec2, radius = 0): Vec2 {
     const limit = (n: number) => Math.max(this.layout.min + radius, Math.min(this.layout.max - radius, n));
     let x = limit(point.x), z = limit(point.z);
@@ -199,9 +257,15 @@ export class SpatialIndex {
   /** Steer along a tangent to the first blocking disk, retaining the chosen
    * side until sight clears so a moving target cannot induce left/right jitter. */
   moveToward(entity: CombatEntity, target: Vec2, step: number): void {
-    const { positionXZ: from, radius, uid } = entity;
+    const from = entity.positionXZ;
+    entity.positionXZ = this.steer(entity.uid, from, target, step, entity.radius);
+    if (distanceSquaredXZ(from, entity.positionXZ) > 1e-12) this.movement.set(entity.uid, 'walk');
+    this.upsert(entity);
+  }
+
+  steer(uid: string, from: Vec2, target: Vec2, step: number, radius: number): Vec2 {
     const distance = Math.sqrt(distanceSquaredXZ(from, target));
-    if (!distance || step <= 0) return;
+    if (!distance || step <= 0) return from;
     let first = Infinity, blocker: GroundDisk | null = null;
     for (const pillar of this.layout.pillars) {
       const t = circleContact(from, target, pillar, radius);
@@ -220,7 +284,6 @@ export class SpatialIndex {
       this.steering.delete(uid);
       next = pointAt(from, target, Math.min(1, step / distance));
     }
-    entity.positionXZ = this.clip(from, next, radius);
-    this.upsert(entity);
+    return this.clip(from, next, radius);
   }
 }

@@ -28,13 +28,51 @@ const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle));
 const saturate = (value: number) => clamp(value, 0, 1);
 const smooth = (value: number) => value * value * (3 - 2 * value);
 
+const RAD = Math.PI / 180;
+export const LOCOMOTION_DAMPING = { velocity: 16, start: 22, stop: 28, hips: 12, chest: 18, head: 14, pet: 14, tail: 9 } as const;
+export const MAGE_STRIDE = 2.16;
+export const ENEMY_SHEAR = { foot: 0.08, torso: 0.06, twist: 0.12, lean: 0.08 } as const;
+const fract = (value: number) => value - Math.floor(value);
+
+export function advanceWalkPhase(phase: number, distance: number, stride: number, reason: Entity['moveReason']) {
+  return reason === 'walk' ? fract(phase + distance / stride) : phase;
+}
+
+export function damp(value: number, target: number, lambda: number, dt: number) {
+  return lerp(value, target, -Math.expm1(-lambda * dt));
+}
+
+export function stepYaw(value: number, target: number, maxDegreesPerSecond: number, dt: number, lambda = Infinity) {
+  const limit = maxDegreesPerSecond * RAD * dt;
+  const delta = wrap(target - value);
+  return wrap(value + clamp(lambda === Infinity ? delta : damp(0, delta, lambda, dt), -limit, limit));
+}
+
+export function quinticSwing(u: number) {
+  return u * u * u * (10 + u * (-15 + 6 * u));
+}
+
+export function solveTwoBone(distance: number, upper: number, lower: number) {
+  const reach = clamp(distance, Math.abs(upper - lower) + 1e-6, (upper + lower) * 0.98);
+  const along = (upper * upper - lower * lower + reach * reach) / (2 * reach);
+  return { reach, along, bend: Math.sqrt(Math.max(0, upper * upper - along * along)) };
+}
+
+export function trotOffset(lateralSign: number, hind: boolean) {
+  return (lateralSign > 0) !== hind ? 0 : Math.PI;
+}
+
+const swingLift = (u: number) => 16 * u * u * (1 - u) * (1 - u);
+const mageStride = (speed: number) => clamp(speed / 2.5, 0.40, MAGE_STRIDE);
+const mageStance = (speed: number) => speed >= 5.4 ? 0.18 : Math.min(0.58, 0.389 / mageStride(speed));
+
 interface ActorEffects {
   actorFx(kind: 'step' | 'soul' | 'tear' | 'staff' | 'rift' | 'star',
     x: number, y: number, z: number, color: number, dx?: number, dz?: number): void;
   staffOrb?(x: number, y: number, z: number, cast: number): void;
 }
 
-const enum Gait { Mage, Pet, Leap, Sprint, Spirit, March, Trot, Satellite }
+const enum Gait { Mage, Pet, Leap, Sprint, Spirit, March, Trot, Satellite, Turret }
 
 function gaitCodeOf(gait: Gait, skin: boolean): number {
   if (skin) return -1;
@@ -44,6 +82,7 @@ function gaitCodeOf(gait: Gait, skin: boolean): number {
     case Gait.Leap: return 2;
     case Gait.Spirit: case Gait.Satellite: return 3;
     case Gait.March: return 4;
+    case Gait.Turret: return 5;
     default: return -1;
   }
 }
@@ -58,7 +97,8 @@ function gaitOf(e: Entity) {
     case IMP: return Gait.Leap;
     case 'enemy-1_boar': case 'enemy-wind-hound': return Gait.Sprint;
     case GHOST: return e.kind === 'minion' ? Gait.Trot : Gait.Spirit;
-    case TURRET: case 'enemy-feather-flock': return Gait.Spirit;
+    case TURRET: return Gait.Turret;
+    case 'enemy-feather-flock': return Gait.Spirit;
     case GUARD: case 'enemy-4_troll': case 'enemy-stone-beetles': return Gait.March;
     default: return Gait.Trot;
   }
@@ -74,11 +114,28 @@ class Motion {
   readonly pose = new Pose();
   readonly gait: Gait;
   readonly strideLength: number;
+  private readonly spawnYaw: number;
   speedXZ = 0;
   turnRate = 0;
   runCycle = 0;
   castPulse = 0;
   castYaw = 0;
+  chestAim = 0;
+  headAim = 0;
+  dt = 0;
+  poseHeld = false;
+  resetFeet = false;
+  footX = 0;
+  footZ = 0;
+  travelX = 0;
+  travelZ = 1;
+  recoilPitch = 0;
+  recoilRoll = 0;
+  get walkStride() { return this.gait === Gait.Mage ? mageStride(this.velocity) : this.strideLength; }
+  hitstop = 0;
+  private segmentReason: Entity['moveReason'];
+  private castStart = 0;
+  private attackHold = 0;
   hitRecoil = 0;
   spawnProgress = 0;
   clock = 0;
@@ -86,6 +143,7 @@ class Motion {
   tailWave = 0;
   cast = 0;
   death = 0;
+  absorbing = false;
   burn = 0;
   staffFlash = false;
   footStrike = 0;
@@ -108,16 +166,20 @@ class Motion {
   private wispClock = 0;
 
   constructor(public e: Entity, private tick: number) {
+    this.spawnYaw = e.yaw;
     this.yaw = this.castYaw = this.prevYaw = this.currYaw = e.yaw;
-    this.prevX = this.currX = e.x;
-    this.prevZ = this.currZ = e.z;
+    this.footX = this.prevX = this.currX = e.x;
+    this.footZ = this.prevZ = this.currZ = e.z;
     this.gait = gaitOf(e);
-    this.gaitCode = gaitCodeOf(this.gait, e.kind === 'player' || e.kind === 'pet');
-    this.strideLength = [2.45, 1.95, e.kind === 'minion' ? 2.4 : 1.32, 1.95, 2,
-      Math.min(3.2, heightOf(e) * 0.90), 1.30, 2][this.gait];
+    this.gaitCode = e.kind === 'boss' && e.assetId === 'enemy-7_hydra' ? 6
+      : e.kind === 'boss' && e.assetId === 'enemy-9_twin_dragon' ? 7
+      : gaitCodeOf(this.gait, e.kind === 'player' || e.kind === 'pet');
+    this.strideLength = [MAGE_STRIDE, 0.78, e.kind === 'minion' ? 2.4 : 1.32, 1.95, 2,
+      Math.min(3.2, heightOf(e) * 0.90), 1.30, 2, 1][this.gait];
     this.spawnProgress = e.kind === 'player' || e.kind === 'pet' ? 1 : 0;
     // Decorrelate idle poses without consuming simulation RNG.
     for (let i = 0; i < e.uid.length; i++) this.clock = (this.clock * 31 + e.uid.charCodeAt(i)) % 997;
+    this.runCycle = this.clock / 997 * TAU;
     this.clock *= 0.021;
     this.wispClock = this.clock;
     this.burn = e.faction === 'ally' || e.assetId === 'enemy-wind-hound' ? 2 : e.assetId === GHOST ? 1 : 0;
@@ -135,42 +197,76 @@ class Motion {
   advance(e: Entity, tick: number, dt: number, reduced: boolean, casting?: number, blink = false, interpolation = 1) {
     const prev = this.e;
     const interp = clamp(interpolation, 0, 1);
-    const jumped = blink || Math.hypot(e.x - this.currX, e.z - this.currZ) > 2.5;
     const elapsed = tick - this.tick;
+    const delta = Math.hypot(e.x - this.currX, e.z - this.currZ);
+    const jumped = blink || (elapsed > 0 && (delta > 2.5 || e.moveReason === 'teleport'
+      || e.moveReason === 'spawn' || e.moveReason === 'blink'));
     if (elapsed > 0 || jumped) {
-      const dist = jumped ? 0 : Math.hypot(e.x - this.currX, e.z - this.currZ);
-      this.velocity = jumped ? 0 : Math.min(16, dist * 60 / Math.max(1, elapsed));
-      if (jumped) {
-        this.prevX = this.currX = e.x;
-        this.prevZ = this.currZ = e.z;
-        this.prevYaw = this.currYaw = e.yaw;
-      } else {
-        this.prevX = this.currX;
-        this.prevZ = this.currZ;
-        this.prevYaw = this.currYaw;
-        this.currX = e.x;
-        this.currZ = e.z;
-        this.currYaw = e.yaw;
-      }
+      // Older snapshots describe ordinary travel through their move animation.
+      this.segmentReason = jumped ? 'teleport' : e.moveReason ?? (e.animState === 'move' ? 'walk' : undefined);
+      this.velocity = this.segmentReason === 'walk' ? Math.min(16, delta * 60 / Math.max(1, elapsed)) : 0;
+      this.prevX = jumped ? e.x : this.currX;
+      this.prevZ = jumped ? e.z : this.currZ;
+      this.prevYaw = jumped ? e.yaw : this.currYaw;
+      this.currX = e.x;
+      this.currZ = e.z;
+      this.currYaw = e.yaw;
       this.tick = tick;
     }
     const baseX = lerp(this.prevX, this.currX, interp);
     const baseZ = lerp(this.prevZ, this.currZ, interp);
-    const targetYaw = wrap(this.prevYaw + wrap(this.currYaw - this.prevYaw) * interp);
+    const distance = Math.hypot(baseX - this.footX, baseZ - this.footZ);
+    this.resetFeet = jumped || (this.segmentReason !== 'walk' && distance > 0);
+    const dx = baseX - this.footX, dz = baseZ - this.footZ;
+    this.footX = baseX;
+    this.footZ = baseZ;
+    if (distance > 1e-5 && this.segmentReason === 'walk' && !this.resetFeet) {
+      this.travelX = dx / distance;
+      this.travelZ = dz / distance;
+    }
+
     const frozen = e.freezeTint > 0.5;
-    const smoothSpeed = 1 - Math.exp(-dt * 20);
-    this.speedXZ = lerp(this.speedXZ, this.velocity, smoothSpeed);
-    const turn = wrap(targetYaw - this.yaw) * (1 - Math.exp(-dt * 22));
-    this.yaw = reduced ? targetYaw : this.yaw + turn;
-    this.turnRate = lerp(this.turnRate, dt > 0 ? turn / dt : 0, smoothSpeed);
-    this.clock += frozen || reduced ? 0 : dt;
-    this.run = reduced || frozen ? 0 : saturate(this.speedXZ / (this.gait === Gait.Mage ? 3.0 : 1.05));
+    this.hitstop = Math.max(0, this.hitstop - dt);
+    this.poseHeld = !reduced && (frozen || this.hitstop > 0);
+    const beganAttack = e.animState === 'attack' && prev.animState !== 'attack';
+    if (this.gait === Gait.Mage && (casting !== undefined || beganAttack)) {
+      this.castYaw = casting ?? e.aimYaw ?? e.yaw;
+      this.castStart = this.cast;
+      this.castPulse = 0.280;
+    }
+    if (!this.poseHeld) this.attackHold = Math.max(0, this.attackHold - dt);
+    if (this.gait !== Gait.Mage &&
+      (beganAttack || (e.attackEventId !== undefined && e.attackEventId !== prev.attackEventId))) {
+      this.attackHold = 10 / 60;
+    }
+    this.e = e;
+    if (this.poseHeld) {
+      this.pose.x += dx;
+      this.pose.z += dz;
+      this.footStrike = 0;
+      this.staffFlash = this.landingFx = this.wispFx = false;
+      return;
+    }
+
+    const targetYaw = wrap(this.prevYaw + wrap(this.currYaw - this.prevYaw) * interp);
+    const oldYaw = this.yaw;
+    const maxTurn = Math.abs(wrap(targetYaw - oldYaw)) > Math.PI / 3 ? 540 : 420;
+    this.yaw = stepYaw(oldYaw, targetYaw, maxTurn, dt,
+      this.gait === Gait.Pet ? LOCOMOTION_DAMPING.pet : LOCOMOTION_DAMPING.hips);
+    this.turnRate = damp(this.turnRate, dt > 0 ? wrap(this.yaw - oldYaw) / dt : 0, LOCOMOTION_DAMPING.velocity, dt);
+    const aim = e.aimYaw ?? e.yaw;
+    this.chestAim = stepYaw(this.chestAim, clamp(wrap(aim - this.yaw), -28 * RAD, 28 * RAD), maxTurn, dt, LOCOMOTION_DAMPING.chest);
+    this.headAim = stepYaw(this.headAim, clamp(wrap(aim - this.yaw), -18 * RAD, 18 * RAD), maxTurn, dt, LOCOMOTION_DAMPING.head);
+    this.speedXZ = damp(this.speedXZ, this.velocity, LOCOMOTION_DAMPING.velocity, dt);
+    this.clock += reduced ? 0 : dt;
+    const weight = saturate(this.speedXZ / (this.gait === Gait.Mage ? 5.4 : 1.05));
+    this.run = reduced ? 0 : damp(this.run, weight, this.velocity > 0 ? LOCOMOTION_DAMPING.start : LOCOMOTION_DAMPING.stop, dt);
+    this.dt = dt;
     const strikePhase = this.gait === Gait.March ? Math.PI / 2 : 0;
     const oldStep = Math.floor((this.runCycle + strikePhase) / Math.PI);
-    const oldCycle = this.lastCycle;
-    // Advance smoothly on every render frame using smoothed speed so high-refresh displays never stutter.
-    if (!frozen && !reduced && dt > 0) this.runCycle += TAU * this.speedXZ * dt / this.strideLength;
-    this.runCycle %= TAU;
+    const oldCycle = this.runCycle / TAU;
+    if (!reduced && !this.resetFeet && dt > 0)
+      this.runCycle = TAU * advanceWalkPhase(oldCycle, distance, this.walkStride, this.segmentReason);
     this.lastCycle = this.runCycle / TAU;
     const step = Math.floor((this.runCycle + strikePhase) / Math.PI);
     this.footStrike = step === oldStep || this.run < 0.15 ? 0 : step % 2 ? -1 : 1;
@@ -179,32 +275,35 @@ class Motion {
     const oldWisp = Math.floor(this.wispClock * 6);
     this.wispClock += reduced || frozen ? 0 : dt;
     this.wispFx = !reduced && !frozen && this.gait === Gait.Spirit && this.run > 0.15 && Math.floor(this.wispClock * 6) !== oldWisp;
-    // Pulse at ignition and again at peak extension on the moving socket.
-    this.staffFlash = !reduced && e.kind === 'player' && this.castPulse > 0.20 && this.castPulse - dt <= 0.20;
+    this.staffFlash = !reduced && e.kind === 'player' && this.castPulse >= 0.165 && this.castPulse - dt < 0.165;
     this.castPulse = Math.max(0, this.castPulse - dt);
     this.hitRecoil = Math.max(0, this.hitRecoil - dt);
-    if (casting !== undefined || (e.animState === 'attack' && prev.animState !== 'attack' && this.castPulse < 0.18)) {
-      this.castYaw = casting ?? e.yaw;
-      this.castPulse = 0.26;
-      this.staffFlash = !reduced && e.kind === 'player';
-    }
     if (e.hitFlash > prev.hitFlash && this.hitRecoil < 0.12) this.recoil(0, 0);
     this.spawnProgress = reduced ? 1 : Math.min(1, this.spawnProgress + dt / 0.30);
     this.e = e;
-    this.animate(reduced, frozen, baseX, baseZ);
+    this.animate(reduced, baseX, baseZ, dt);
   }
 
-  private animate(reduced: boolean, frozen: boolean, baseX: number, baseZ: number) {
+  private animate(reduced: boolean, baseX: number, baseZ: number, dt: number) {
     const { e, pose: p, run, runCycle: phase, clock } = this;
     const h = heightOf(e);
     const sinYaw = Math.sin(this.yaw), cosYaw = Math.cos(this.yaw);
-    const bank = clamp(this.turnRate * 0.028, -0.22, 0.22);
+    const bank = clamp(this.turnRate * 0.012, -4 * RAD, 4 * RAD);
     const windup = e.animState === 'windup' ? smooth(saturate(e.animPhase)) : 0;
-    const release = 1 - this.castPulse / 0.26;
-    this.cast = reduced || frozen ? 0 : smooth(saturate((release + 0.10) / 0.32)) * (1 - smooth(saturate((release - 0.24) / 0.76)));
-    const thrust = this.cast;
+    const age = 0.280 - this.castPulse;
+    this.cast = reduced ? 0 : age < 0.055
+      ? lerp(this.castStart, -0.18, quinticSwing(age / 0.055))
+      : age < 0.115 ? lerp(-0.18, 1, quinticSwing((age - 0.055) / 0.060))
+      : age < 0.145 ? 1 : 1 - quinticSwing(saturate((age - 0.145) / 0.135));
+    const target = windup > 0 ? -windup : this.attackHold > 0 ? 1 : 0;
     this.windupGlow = windup;
-    this.actionPulse = windup > 0 ? -windup : thrust;
+    // Slew at a fixed rate so a full windup-to-strike reversal spans 100 ms.
+    if (e.kind === 'minion' && e.attackEventId !== undefined && this.attackHold > 0 && this.actionPulse >= 0) {
+      this.actionPulse = 1;
+    } else {
+      this.actionPulse += clamp(target - this.actionPulse, -20 * dt, 20 * dt);
+    }
+    const thrust = this.actionPulse;
     const stride = Math.sin(phase), arc = Math.abs(stride);
     const rightX = Math.cos(this.yaw), rightZ = -Math.sin(this.yaw);
     this.tailWave = 0;
@@ -212,6 +311,10 @@ class Motion {
     p.yaw = this.yaw;
     p.pitch = p.roll = 0;
     p.sx = p.sy = 1;
+    if (this.gait === Gait.Turret) {
+      p.yaw = this.spawnYaw;
+      this.tailWave = wrap(this.yaw + this.chestAim - p.yaw);
+    }
     if (reduced) {
       if (this.gait === Gait.Spirit) p.y = 0.36;
       return;
@@ -219,87 +322,59 @@ class Motion {
     let lunge = 0;
     let sway = 0;
     switch (this.gait) {
-      case Gait.Mage:
-        p.roll = 0.14 * stride * run - bank * 1.15 * run;
-        p.y = 0.24 * stride * stride * run + (1 - run) * 0.024 * (1 + Math.sin(clock * 2.7));
-        p.pitch = 0.18 * run + 0.14 * thrust;
+      case Gait.Mage: {
+        const stance = Math.min(0.499, mageStance(this.speedXZ));
+        const cycle = phase / TAU;
+        const flight = fract(cycle * 2);
+        const u = saturate((flight - 2 * stance) / (1 - 2 * stance));
+        p.roll = -bank * run;
+        p.y = lerp(0.018, 0.035, run) * run * swingLift(u);
         break;
+      }
       case Gait.Pet:
-        p.roll = 0.22 * stride * run - bank * run;
-        p.y = 0.42 * Math.max(0, stride) * run;
-        p.pitch = 0.35 * Math.cos(phase) * run;
+        p.y = 0.018 * stride * stride * run;
+        p.pitch = 0.08 * Math.cos(phase) * run;
         break;
       case Gait.Leap: {
         const cycle = phase / TAU;
-        if (cycle < 0.34) {
-          const coil = Math.sin(cycle / 0.34 * Math.PI);
-          p.y = 0;
-          p.sy = lerp(1, 0.52, coil * run) + 0.06 * Math.sin(clock * 4) * (1 - run) - windup * 0.28;
-          p.sx = lerp(1, 1.40, coil * run) + windup * 0.20;
-          p.pitch = -0.22 * coil * run + thrust * 0.42;
-          lunge = -0.22 * h * coil * run + thrust * 0.24;
-        } else if (cycle < 0.88) {
-          const u = (cycle - 0.34) / 0.54;
-          const leap = 4 * u * (1 - u);
-          p.y = 1.15 * leap * run;
-          p.sy = lerp(1, 1.48, leap * run) - windup * 0.26;
-          p.sx = lerp(1, 0.78, leap * run) + windup * 0.18;
-          p.pitch = run * (u - 0.5) * leap * 0.95 + thrust * 0.42;
-          lunge = 0.12 * leap * run + thrust * 0.24;
-        } else {
-          const splat = Math.sin((cycle - 0.88) / 0.12 * Math.PI);
-          p.y = 0;
-          p.sy = lerp(1, 0.56, splat * run) - windup * 0.26;
-          p.sx = lerp(1, 1.36, splat * run) + windup * 0.18;
-          p.pitch = 0.24 * splat * run + thrust * 0.42;
-          lunge = thrust * 0.24;
-        }
+        const leap = swingLift(saturate((cycle - 0.34) / 0.54));
+        const coil = swingLift(saturate(cycle / 0.34)) + swingLift(saturate((cycle - 0.88) / 0.12));
+        p.y = Math.min(0.38, h * 0.38) * leap * run;
+        p.sy = clamp(1 + (0.18 * leap - 0.22 * coil) * run + 0.08 * thrust, 0.78, 1.18);
+        p.sx = 1 / Math.sqrt(p.sy);
+        p.pitch = 0.10 * thrust;
+        lunge = 0.04 * thrust;
         break;
       }
-      case Gait.Sprint: {
-        p.pitch = 0.42 * Math.cos(phase) * run - 0.50 * windup + 0.58 * thrust;
-        p.roll = 0.26 * stride * run - bank * 1.15 * run;
-        p.y = 0.42 * Math.max(0, stride) * run;
-        p.sy = 1 + 0.16 * arc * run - 0.18 * Math.pow(Math.cos(phase), 6) * run;
-        p.sx = 1 / Math.sqrt(Math.max(0.5, p.sy));
-        p.sy *= 1 - 0.26 * windup;
-        p.sx *= 1 + 0.22 * windup;
-        sway = 0.14 * stride * h * run;
-        lunge = 0.16 * Math.sin(2 * phase) * run - 0.16 * windup + 0.42 * thrust;
+      case Gait.Sprint:
+      case Gait.Trot:
+        p.pitch = clamp(0.08 * Math.cos(phase) * run + 0.09 * thrust, -0.14, 0.14);
+        p.roll = clamp(0.08 * stride * run - bank, -0.10, 0.10);
+        p.y = 0.14 * arc * arc * run;
+        sway = 0.023 * stride * h * run;
+        lunge = 0.07 * thrust;
         break;
-      }
+      case Gait.Turret: break;
       case Gait.Spirit:
         p.y = 0.45 + 0.32 * Math.sin(clock * 3.6);
         p.roll = -bank * 1.8 + 0.18 * Math.sin(clock * 3.2);
         p.pitch = 0.38 * run - 0.44 * windup + 0.46 * thrust;
         sway = 0.26 * Math.sin(clock * 3.8) * run;
         lunge = -0.14 * windup + 0.36 * thrust;
-        this.tailWave = frozen ? 0 : 1;
+        this.tailWave = 1;
         break;
       case Gait.March: {
-        p.roll = 0.34 * stride * run;
-        p.y = 0.24 * run * (1 - Math.pow(arc, 4));
-        p.pitch = 0.16 * run - 0.50 * windup + 0.58 * thrust;
-        p.sy = 1 + 0.14 * arc * run - 0.18 * Math.pow(Math.cos(phase), 6) * run;
-        p.sx = 1 / Math.sqrt(Math.max(0.5, p.sy));
-        p.sy *= 1 - 0.26 * windup;
-        p.sx *= 1 + 0.22 * windup;
-        sway = 0.14 * stride * h * run;
-        lunge = 0.16 * Math.sin(2 * phase) * run - 0.16 * windup + 0.42 * thrust;
-        if (e.animState === 'stagger' && !frozen) { p.pitch = 0.38; p.sy *= 0.80; }
-        break;
-      }
-      case Gait.Trot: {
-        p.y = 0.36 * run * arc;
-        p.roll = 0.34 * stride * run - bank * 1.15;
-        p.pitch = 0.26 * run - 0.50 * windup + 0.58 * thrust;
-        p.yaw += 0.28 * stride * run + 0.32 * windup - 0.30 * thrust;
-        p.sy = 1 + 0.16 * arc * run - 0.18 * Math.pow(Math.cos(phase), 6) * run;
-        p.sx = 1 / Math.sqrt(Math.max(0.5, p.sy));
-        p.sy *= 1 - 0.26 * windup;
-        p.sx *= 1 + 0.22 * windup;
-        sway = 0.14 * stride * h * run;
-        lunge = -0.14 * windup + 0.42 * thrust;
+        p.roll = 0.09 * stride * run;
+        p.pitch = 0.07 * thrust;
+        p.y = 0.06 * run * (1 - arc * arc);
+        sway = 0.04 * stride * h * run;
+        lunge = 0.075 * thrust;
+        if (e.kind === 'boss') switch (e.assetId) {
+          case GOLEM: p.y = 0.06 * run * Math.pow(arc, 6); break;
+          case 'enemy-7_hydra': p.roll = 0.047 * Math.sin(clock * 2.4); break;
+          case 'enemy-8_omega': p.y = 0.038 + 0.018 * Math.sin(clock * 5); p.roll *= 0.35; break;
+          case 'enemy-9_twin_dragon': p.pitch += 0.045 * Math.sin(clock * 3.3); p.y = 0.03 * (1 + Math.sin(clock * 3.3)); break;
+        }
         break;
       }
       case Gait.Satellite:
@@ -311,14 +386,21 @@ class Motion {
         break;
     }
     const u = this.hitRecoil / 0.18;
-    const kick = Math.sin(u * 2.72) * u * 1.56;
-    const compression = kick * 0.19 * Math.cos((1 - u) * Math.PI * 1.45);
-    p.pitch += (this.pushX * sinYaw + this.pushZ * cosYaw) * kick * 0.32;
-    p.roll -= (this.pushX * cosYaw - this.pushZ * sinYaw) * kick * 0.32;
-    p.sx *= 1 + compression * 0.5;
-    p.sy *= 1 - compression;
-    p.x += sinYaw * lunge * h + rightX * sway + this.pushX * kick * 0.17;
-    p.z += cosYaw * lunge * h + rightZ * sway + this.pushZ * kick * 0.17;
+    const kick = swingLift(u);
+    this.recoilPitch = (this.pushX * sinYaw + this.pushZ * cosYaw) * kick * 0.025;
+    this.recoilRoll = -(this.pushX * cosYaw - this.pushZ * sinYaw) * kick * 0.025;
+    if (this.gait !== Gait.Mage && this.gait !== Gait.Pet && this.gait !== Gait.Turret) {
+      p.pitch += this.recoilPitch;
+      p.roll += this.recoilRoll;
+      const cap = this.gait === Gait.March ? 0.09 : 0.10;
+      p.roll = clamp(p.roll, -cap, cap);
+      if (this.gait === Gait.Sprint || this.gait === Gait.Trot) p.pitch = clamp(p.pitch, -0.14, 0.14);
+      const x = sinYaw * lunge + rightX * sway + this.pushX * kick * 0.065;
+      const z = cosYaw * lunge + rightZ * sway + this.pushZ * kick * 0.065;
+      const ratio = Math.max(1, Math.hypot(x, z) / 0.14);
+      p.x += x / ratio;
+      p.z += z / ratio;
+    }
     const rise = 1 - smooth(this.spawnProgress);
     p.y -= rise * (p.y + 0.88 * h);
     p.sy *= 1 + 0.12 * Math.sin(this.spawnProgress * Math.PI);
@@ -371,7 +453,7 @@ function surface(source: THREE.Material, asset: V2Asset, state?: THREE.Vector4, 
   mat.metalness = asset.pbr?.metallicFactor ?? (source.metalness < 1 ? source.metalness : 0.02);
   mat.roughness = THREE.MathUtils.clamp(asset.pbr?.roughnessFactor ?? source.roughness ?? 0.72, 0.25, 1);
   mat.envMapIntensity = 0.65;
-  mat.customProgramCacheKey = () => state ? 'ds_actor_pose_v4' : 'ds_enemy_instances_v4';
+  mat.customProgramCacheKey = () => state ? 'ds_actor_pose_v5' : 'ds_enemy_instances_v5';
   mat.onBeforeCompile = shader => {
     if (state) {
       shader.uniforms.uActor = { value: state };
@@ -398,30 +480,36 @@ function surface(source: THREE.Material, asset: V2Asset, state?: THREE.Vector4, 
         float pGait = uPoseAnim.z;
         float pAct = uPoseAnim.w;
         float lr = clamp(-vBody.z * 2.2, -1.0, 1.0);
-        float footMask = 1.0 - smoothstep(0.10, 0.48, h);
+        float footMask = smoothstep(0.18, 0.28, h) * (1.0 - smoothstep(0.28, 0.48, h));
         float torsoMask = smoothstep(0.30, 0.92, h);
-        if (pGait < 1.5 || pGait > 3.5) {
-          transformed.x += sin(pCycle) * lr * pRun * (footMask * 0.32 + torsoMask * 0.24) * uBodyHeight;
-          transformed.y += max(0.0, cos(pCycle) * lr) * pRun * footMask * 0.20 * uBodyHeight;
-          float twist = -0.42 * sin(pCycle) * pRun * torsoMask;
+        if (pGait > 4.5 && pGait < 5.5) {
+          float turn = uMotion.y * smoothstep(0.49, 0.67, h);
+          float ct = cos(turn), st = sin(turn);
+          transformed.xz = mat2(ct, -st, st, ct) * transformed.xz;
+        } else if (pGait < 1.5 || pGait > 3.5) {
+          transformed.x += sin(pCycle) * lr * pRun * (footMask * ${ENEMY_SHEAR.foot} + torsoMask * ${ENEMY_SHEAR.torso}) * uBodyHeight;
+          transformed.y += max(0.0, cos(pCycle) * lr) * pRun * footMask * 0.035 * uBodyHeight;
+          float twist = -${ENEMY_SHEAR.twist} * sin(pCycle) * pRun * torsoMask;
           float ct = cos(twist), st = sin(twist);
           vec2 xz = vec2(transformed.x * ct - transformed.z * st, transformed.x * st + transformed.z * ct);
           transformed.x = xz.x; transformed.z = xz.y;
-          transformed.x += (0.26 * pRun + 0.045 * sin(uMotion.x * 3.2)) * torsoMask * uBodyHeight;
-          if (pAct < 0.0) {
-            transformed.x += 0.38 * pAct * torsoMask * uBodyHeight;
-            transformed.y *= 1.0 + 0.24 * pAct;
-          } else if (pAct > 0.0) {
-            transformed.x += 0.50 * pAct * torsoMask * uBodyHeight;
+          transformed.x += clamp(0.045 * pRun + 0.055 * pAct, -${ENEMY_SHEAR.lean}, ${ENEMY_SHEAR.lean}) * torsoMask * uBodyHeight;
+          if (pGait > 6.5) {
+            // Weight the broad wing silhouette while keeping the torso stable.
+            float wing = smoothstep(.21,.56,abs(vBody.z)) * smoothstep(.35,.73,h);
+            transformed.y += .022 * sin(uMotion.x * 3.3) * wing * uBodyHeight;
+          } else if (pGait > 5.5) {
+            float neck = smoothstep(.51,.86,h);
+            transformed.z += .028 * sin(uMotion.x * 2.4 - 3.3 * h + lr) * neck * uBodyHeight;
           }
         } else if (pGait < 2.5) {
-          float wob = 0.14 * sin(h * 10.0 - pCycle * 2.0) * pRun;
+          float wob = 0.035 * sin(h * 10.0 - pCycle * 2.0) * pRun * smoothstep(0.18, 0.40, h);
           transformed.x += wob * uBodyHeight;
           transformed.z *= 1.0 + wob * 0.72;
-          if (pAct < 0.0) transformed.y *= 1.0 + 0.22 * pAct;
+          if (pAct < 0.0) transformed.y *= 1.0 + 0.05 * pAct * smoothstep(0.18, 0.40, h);
         } else {
           float wave = sin(uMotion.x * 6.8 + h * 8.5) * 0.65 + sin(uMotion.x * 11.8 - h * 5.0) * 0.35;
-          transformed.z += wave * uMotion.y * uBodyHeight * 0.38 * (1.0 - smoothstep(0.0, 0.76, h));
+          transformed.z += wave * uMotion.y * uBodyHeight * 0.095 * (1.0 - smoothstep(0.0, 0.76, h));
         }
       }
     ` : `
@@ -436,30 +524,24 @@ function surface(source: THREE.Material, asset: V2Asset, state?: THREE.Vector4, 
       float pGait = poseAnim.z;
       float pAct = poseAnim.w;
       float lr = clamp(position.x * 2.2, -1.0, 1.0);
-      float footMask = 1.0 - smoothstep(0.10, 0.48, h);
+      float footMask = smoothstep(0.18, 0.28, h) * (1.0 - smoothstep(0.28, 0.48, h));
       float torsoMask = smoothstep(0.30, 0.92, h);
       if (pGait < 1.5 || pGait > 3.5) {
-        transformed.z += sin(pCycle) * lr * pRun * (footMask * 0.32 + torsoMask * 0.24);
-        transformed.y += max(0.0, cos(pCycle) * lr) * pRun * footMask * 0.20;
-        float twist = -0.42 * sin(pCycle) * pRun * torsoMask;
+        transformed.z += sin(pCycle) * lr * pRun * (footMask * ${ENEMY_SHEAR.foot} + torsoMask * ${ENEMY_SHEAR.torso});
+        transformed.y += max(0.0, cos(pCycle) * lr) * pRun * footMask * 0.035;
+        float twist = -${ENEMY_SHEAR.twist} * sin(pCycle) * pRun * torsoMask;
         float ct = cos(twist), st = sin(twist);
         vec2 xz = vec2(transformed.x * ct - transformed.z * st, transformed.x * st + transformed.z * ct);
         transformed.x = xz.x; transformed.z = xz.y;
-        transformed.z += (0.26 * pRun + 0.045 * sin(animPhase * 3.2 + yaw)) * torsoMask;
-        if (pAct < 0.0) {
-          transformed.z += 0.38 * pAct * torsoMask;
-          transformed.y *= 1.0 + 0.24 * pAct;
-        } else if (pAct > 0.0) {
-          transformed.z += 0.50 * pAct * torsoMask;
-        }
+        transformed.z += clamp(0.045 * pRun + 0.055 * pAct, -${ENEMY_SHEAR.lean}, ${ENEMY_SHEAR.lean}) * torsoMask;
       } else if (pGait < 2.5) {
-        float wob = 0.14 * sin(h * 10.0 - pCycle * 2.0) * pRun;
+        float wob = 0.035 * sin(h * 10.0 - pCycle * 2.0) * pRun * smoothstep(0.18, 0.40, h);
         transformed.z += wob;
         transformed.x *= 1.0 + wob * 0.72;
-        if (pAct < 0.0) transformed.y *= 1.0 + 0.22 * pAct;
+        if (pAct < 0.0) transformed.y *= 1.0 + 0.05 * pAct * smoothstep(0.18, 0.40, h);
       } else {
         float wave = sin(animPhase * 6.8 + h * 8.5 + yaw * 0.28) * 0.65 + sin(animPhase * 11.8 - h * 5.0) * 0.35;
-        transformed.x += gait.x * wave * 0.38 * (1.0 - smoothstep(0.0, 0.76, h));
+        transformed.x += gait.x * wave * 0.095 * (1.0 - smoothstep(0.0, 0.76, h));
       }
     `;
     const varying = 'flat varying vec4 vActor; flat varying vec2 vDeath; flat varying float vClock; flat varying float vWindup; varying vec3 vBody;\n';
@@ -611,10 +693,16 @@ class EnemyBatch {
     for (const buffer of this.buffers) upload(buffer, this.mesh.count);
     this.mesh.computeBoundingBox();
     this.mesh.computeBoundingSphere();
-    // The spirit's lower silhouette extends beyond the CPU-side bounds.
+    // The shader changes upper silhouettes beyond the rigid contact band.
     if (this.mesh.count) {
-      this.mesh.boundingBox!.expandByScalar(0.36);
-      this.mesh.boundingSphere!.radius += 0.36;
+      let padding = 0;
+      const matrices = this.mesh.instanceMatrix.array;
+      for (let i = 0; i < this.mesh.count; i++) {
+        const at = 16 * i;
+        padding = Math.max(padding, 0.32 * Math.hypot(matrices[at], matrices[at + 1], matrices[at + 2]));
+      }
+      this.mesh.boundingBox!.expandByScalar(padding);
+      this.mesh.boundingSphere!.radius += padding;
     }
   }
 
@@ -648,8 +736,71 @@ function supportVertices(model: THREE.Group, foot: number, height: number) {
 
 type Joint = {
   bone: THREE.Bone; bind: THREE.Quaternion; position: THREE.Vector3; scale: THREE.Vector3;
+  worldBind: THREE.Quaternion; rest: THREE.Vector3;
   ax: THREE.Vector3; ay: THREE.Vector3; az: THREE.Vector3;
 };
+
+type SkinVertex = { mesh: THREE.SkinnedMesh; index: number; y: number };
+type FootChain = {
+  upper: Joint; lower: Joint; end: Joint;
+  side: number; offset: number; pole: THREE.Vector3;
+  sole: SkinVertex[];
+  anchor: THREE.Vector3; from: THREE.Vector3; to: THREE.Vector3;
+  phase?: number;
+  planted: boolean;
+};
+
+// Scratch storage is shared by the serial renderer.
+const hip = new THREE.Vector3(), knee = new THREE.Vector3(), ankle = new THREE.Vector3();
+const axis = new THREE.Vector3(), pole = new THREE.Vector3(), desiredKnee = new THREE.Vector3();
+const target = new THREE.Vector3(), rest = new THREE.Vector3(), direction = new THREE.Vector3();
+const rotation = new THREE.Quaternion(), parentRotation = new THREE.Quaternion();
+const desiredRotation = new THREE.Quaternion(), yawRotation = new THREE.Quaternion();
+const vertical = new THREE.Vector3(0, 1, 0);
+const bendPlane = new THREE.Vector3();
+const wristRotation = new THREE.Quaternion();
+const shoulderBase = new THREE.Quaternion();
+const staffVector = new THREE.Vector3(), staffGoal = new THREE.Vector3();
+const worldX = new THREE.Vector3(1, 0, 0);
+const jointEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+function orientJoint(joint: Joint, world: THREE.Quaternion) {
+  joint.bone.parent!.getWorldQuaternion(parentRotation).invert();
+  joint.bone.quaternion.copy(parentRotation.multiply(world));
+  joint.bone.updateWorldMatrix(false, true);
+}
+
+function aimSegment(joint: Joint, current: THREE.Vector3, desired: THREE.Vector3) {
+  rotation.setFromUnitVectors(current.normalize(), desired.normalize());
+  joint.bone.getWorldQuaternion(desiredRotation).premultiply(rotation);
+  orientJoint(joint, desiredRotation);
+}
+
+function solveChain(upper: Joint, lower: Joint, end: Joint, goal: THREE.Vector3, bendPlane: THREE.Vector3) {
+  const a = upper.bone.getWorldPosition(hip), b = lower.bone.getWorldPosition(knee), c = end.bone.getWorldPosition(ankle);
+  const upperLength = a.distanceTo(b), lowerLength = b.distanceTo(c);
+  if (Math.min(upperLength, lowerLength) < 1e-5) return;
+  axis.subVectors(goal, a);
+  const distance = axis.length();
+  if (distance < 1e-5) axis.subVectors(c, a);
+  axis.normalize();
+  const { reach, along, bend } = solveTwoBone(distance, upperLength, lowerLength);
+  pole.copy(bendPlane).addScaledVector(axis, -bendPlane.dot(axis));
+  if (pole.lengthSq() < 1e-8) pole.crossVectors(axis, worldX);
+  if (pole.lengthSq() < 1e-8) pole.crossVectors(axis, vertical);
+  desiredKnee.copy(a).addScaledVector(axis, along).addScaledVector(pole.normalize(), bend);
+  aimSegment(upper, direction.subVectors(b, a), point.subVectors(desiredKnee, a));
+  c.copy(end.bone.getWorldPosition(ankle));
+  b.copy(lower.bone.getWorldPosition(knee));
+  aimSegment(lower, direction.subVectors(c, b), point.copy(a).addScaledVector(axis, reach).sub(b));
+}
+
+function minVertexHeight(vertices: SkinVertex[]) {
+  let y = Infinity;
+  for (const { mesh, index } of vertices)
+    y = Math.min(y, mesh.getVertexPosition(index, point).applyMatrix4(mesh.matrixWorld).y);
+  return y;
+}
 
 // The runtime mage and six pets carry bind poses but no animation clips.
 class Actor {
@@ -660,7 +811,14 @@ class Actor {
   private readonly poseAnim = new THREE.Vector4(0, 0, -1, 0);
   private readonly materials: THREE.Material[] = [];
   private readonly bones: Joint[] = [];
-  readonly soles: { mesh: THREE.SkinnedMesh; indices: number[] }[] = [];
+  private readonly feet: FootChain[] = [];
+  private readonly clearance: SkinVertex[] = [];
+  private readonly staffVertices: SkinVertex[] = [];
+  private head?: Joint;
+  private staffArm?: [Joint, Joint, Joint];
+  private posed = false;
+  private tail = 0;
+  readonly soles: { mesh: THREE.SkinnedMesh }[] = [];
   private readonly foot: number;
   private readonly height: number;
   private readonly support?: Float32Array;
@@ -685,12 +843,14 @@ class Actor {
     };
     let tipHeight = -Infinity;
     const rootQuatInv = clone.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const bindVertices = new Map<string, SkinVertex[]>();
     const bindQuat = new THREE.Quaternion();
     clone.traverse(node => {
       if (node instanceof THREE.Bone) {
         node.getWorldQuaternion(bindQuat).premultiply(rootQuatInv).invert();
         this.bones.push({
           bone: node, bind: node.quaternion.clone(),
+          worldBind: bindQuat.clone().invert(), rest: node.getWorldPosition(new THREE.Vector3()),
           position: node.position.clone(), scale: node.scale.clone(),
           ax: new THREE.Vector3(1, 0, 0).applyQuaternion(bindQuat),
           ay: new THREE.Vector3(0, 1, 0).applyQuaternion(bindQuat),
@@ -700,130 +860,222 @@ class Actor {
       if (!(node instanceof THREE.Mesh)) return;
       node.material = Array.isArray(node.material) ? node.material.map(own) : own(node.material);
       if (!(node instanceof THREE.SkinnedMesh)) return;
-      const indices: number[] = [];
       const { position, skinIndex, skinWeight } = node.geometry.attributes;
       for (let i = 0; i < position.count; i++) {
+        let dominant = 0;
+        for (let j = 1; j < 4; j++)
+          if (skinWeight.getComponent(i, j) > skinWeight.getComponent(i, dominant)) dominant = j;
+        const bone = node.skeleton.bones[skinIndex.getComponent(i, dominant)].name;
+        if (!/^(Foot_[LR]|Fore[LR]|Hind[LR]|Head|Hand_L)$/.test(bone)) continue;
         node.getVertexPosition(i, point).applyMatrix4(node.matrixWorld);
-        if (point.y <= this.foot + this.height * 0.14) indices.push(i);
-        if (kind !== 'player' || point.y <= tipHeight) continue;
-        // The production mage has the weapon rigidly weighted to Hand_L. Read
-        // the weights so the socket also follows a re-export with mirrored names.
-        for (let j = 0; j < 4; j++) {
-          if (skinWeight.getComponent(i, j) < 0.5) continue;
-          const hand = node.skeleton.bones[skinIndex.getComponent(i, j)].name;
-          if (hand !== 'Hand_L' && hand !== 'Hand_R') continue;
-          this.staffHand = hand;
-          this.staffTip = { mesh: node, index: i };
+        const sample = { mesh: node, index: i, y: point.y };
+        let cluster = bindVertices.get(bone);
+        if (!cluster) bindVertices.set(bone, cluster = []);
+        cluster.push(sample);
+        if (kind === 'player' && bone === 'Hand_L' && point.y > tipHeight) {
+          this.staffTip = sample;
           tipHeight = point.y;
         }
       }
-      this.soles.push({ mesh: node, indices });
+      this.soles.push({ mesh: node });
     });
+    const find = (name: string) => this.bones.find(joint => joint.bone.name === name);
+    this.head = find('Head');
+    if (kind === 'player') {
+      const headVertices = bindVertices.get('Head') ?? [];
+      const headBottom = headVertices.reduce((bottom, v) => Math.min(bottom, v.y), Infinity);
+      this.clearance.push(...headVertices.filter(v => v.y <= headBottom + this.height * 0.08));
+      this.staffVertices.push(...bindVertices.get(this.staffHand) ?? []);
+      const upper = find('UpperArm_L'), lower = find('ForeArm_L'), hand = find('Hand_L');
+      if (upper && lower && hand) this.staffArm = [upper, lower, hand];
+    }
+    for (const end of this.bones) {
+      const name = end.bone.name;
+      if (!/^(Foot_[LR]|Fore[LR]|Hind[LR])$/.test(name)) continue;
+      const lower = this.bones.find(joint => joint.bone === end.bone.parent);
+      const upper = this.bones.find(joint => joint.bone === lower?.bone.parent);
+      const vertices = bindVertices.get(name);
+      if (!upper || !lower || !vertices?.length) continue;
+      const bottom = vertices.reduce((y, v) => Math.min(y, v.y), Infinity);
+      const side = Math.sign(end.rest.x);
+      const chainAxis = new THREE.Vector3().subVectors(end.rest, upper.rest).normalize();
+      const bend = new THREE.Vector3().subVectors(lower.rest, upper.rest);
+      bend.addScaledVector(chainAxis, -bend.dot(chainAxis));
+      if (bend.lengthSq() < 1e-8) bend.set(0, 0, 1);
+      this.feet.push({
+        upper, lower, end, side, pole: bend.normalize(),
+        offset: kind === 'pet' ? trotOffset(side, name.startsWith('Hind')) : side < 0 ? 0 : Math.PI,
+        sole: vertices.filter(v => v.y <= bottom + this.height * 0.025),
+        anchor: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), planted: false,
+      });
+    }
     this.attackSocket.name = kind + '/attack';
     this.body.add(clone);
     this.body.rotation.y = skin ? 0 : STATIC_FORWARD;
     this.root.add(this.body, this.attackSocket);
   }
 
-  private mage(j: Joint, m: Motion, side: number) {
+  private mage(j: Joint, m: Motion) {
     const { bone, ax, ay, az } = j;
-    const { run, runCycle, cast, clock, castPulse } = m;
-    const breath = Math.sin(clock * 2.7);
-    const swing = Math.cos(runCycle) * run;
-    const leg = swing * side;
-    const recovery = Math.max(0, -side * Math.sin(runCycle)) * run;
-    const staff = this.staffHand.endsWith(side > 0 ? 'L' : 'R');
-    const float = Math.sin(clock * 2.1 + 0.4) * (1 - run);
-    const release = 1 - castPulse / 0.26;
-    const recoil = Math.sin(Math.PI * saturate((release - 0.32) / 0.68));
+    const { run, runCycle, cast, clock } = m;
+    const c = Math.cos(runCycle);
+    const swing = c * run;
+    const staff = bone.name.endsWith('_L');
     switch (bone.name) {
-      case 'Hips':
-        bone.rotateOnAxis(ay, 0.18 * swing).rotateOnAxis(az, 0.08 * leg);
+      case 'Hips': {
+        const stance = this.feet.find(f => fract((runCycle + f.offset) / TAU) < mageStance(m.speedXZ));
+        bone.position.addScaledVector(this.parentAxis(j, ax), 0.022 * (stance?.side ?? 0) * run);
+        bone.position.addScaledVector(this.parentAxis(j, ay), -(0.052 + 0.035 * run));
+        bone.rotateOnAxis(ay, 5 * RAD * swing).rotateOnAxis(az, -2.5 * RAD * swing);
         break;
-      case 'Thigh_L': case 'Thigh_R':
-        bone.rotateOnAxis(ax, -0.95 * leg);
-        break;
-      case 'Shin_L': case 'Shin_R':
-        bone.rotateOnAxis(ax, 1.15 * recovery);
-        break;
-      case 'Foot_L': case 'Foot_R':
-        bone.rotateOnAxis(ax, 0.45 * leg - 0.45 * recovery);
-        break;
+      }
       case 'Spine':
-        bone.rotateOnAxis(ax, 0.16 * run + 0.10 * cast - 0.08 * recoil).rotateOnAxis(ay, -0.24 * swing);
+        bone.rotateOnAxis(ax, 4 * RAD * run).rotateOnAxis(ay, -4 * RAD * swing);
         break;
       case 'Chest':
-        bone.scale.multiplyScalar(1 + 0.025 * breath);
-        bone.rotateOnAxis(ax, 0.16 * run + 0.045 * breath + 0.18 * cast - 0.15 * recoil);
-        bone.rotateOnAxis(ay, -0.34 * swing + cast * (0.40 + clamp(wrap(m.castYaw - m.pose.yaw), -0.75, 0.75)));
-        break;
-      case 'Neck':
-        bone.rotateOnAxis(ax, -0.10 * run - 0.08 * cast);
-        break;
-      case 'Head':
-        bone.rotateOnAxis(ax, 0.18 * Math.cos(2 * runCycle) * run + 0.26 * cast);
-        bone.rotateOnAxis(az, 0.22 * Math.sin(runCycle) * run - clamp(m.turnRate * 0.028, -0.22, 0.22) * 0.45);
-        bone.rotateOnAxis(ay, 0.20 * Math.sin(clock * 1.4) * (1 - run) - 0.22 * cast + 0.14 * swing);
+        bone.position.addScaledVector(this.parentAxis(j, ay), 0.005 * Math.sin(TAU * 0.28 * clock));
+        bone.rotateOnAxis(ax, RAD * (3 * run + 4 * Math.max(0, cast)) + m.recoilPitch).rotateOnAxis(az, m.recoilRoll);
+        bone.rotateOnAxis(ay, clamp(m.chestAim - 7 * RAD * swing, -28 * RAD, 28 * RAD));
         break;
       case 'Shoulder_R': case 'Shoulder_L':
-        bone.rotateOnAxis(ax, cast * (staff ? -0.30 : 0.24));
-        bone.rotateOnAxis(az, staff ? 0.22 : -0.12);
+        bone.rotateOnAxis(az, RAD * (staff ? 5 : -5));
         break;
       case 'UpperArm_L': case 'UpperArm_R':
-        if (staff) {
-          bone.rotateOnAxis(az, 0.36 + 0.08 * float);
-          bone.rotateOnAxis(ax, -0.45 - 0.72 * leg - 1.25 * cast + 0.08 * float);
-          bone.rotateOnAxis(ay, 0.36 * swing - 0.62 * cast);
-        } else {
-          bone.rotateOnAxis(az, -0.26 - 0.06 * float);
-          bone.rotateOnAxis(ax, -0.82 * leg - 0.86 * cast - 0.06 * float);
-          bone.rotateOnAxis(ay, -0.30 * swing + 0.38 * cast);
-        }
+        bone.rotateOnAxis(az, RAD * (staff ? 9 : -11));
+        bone.rotateOnAxis(ax, RAD * (staff ? -16 + 9 * swing : -5 - 24 * swing));
         break;
       case 'ForeArm_L': case 'ForeArm_R':
-        if (staff) {
-          bone.rotateOnAxis(ax, -0.28 + 0.22 * run - 0.45 * cast + 0.14 * recoil);
-        } else {
-          bone.rotateOnAxis(ax, -0.25 - 0.22 * run - 0.38 * cast);
-        }
+        bone.rotateOnAxis(ax, RAD * (staff ? -12 + 4 * swing : -18 - 9 * swing));
         break;
       case 'Hand_L': case 'Hand_R':
-        bone.rotateOnAxis(ax, (staff ? 0.18 : -0.10) * float - 0.26 * cast + 0.18 * leg);
+        bone.rotateOnAxis(ax, RAD * (staff ? 3 : -6) * swing);
         break;
     }
   }
 
-  private pet(j: Joint, m: Motion, side: number) {
+  private parentAxis(j: Joint, local: THREE.Vector3) {
+    return direction.copy(local).applyQuaternion(j.bind);
+  }
+
+  private pet(j: Joint, m: Motion) {
     const { bone, ax, ay, az } = j;
-    const { runCycle, clock, run } = m;
-    const stride = run * Math.sin(runCycle + side * 0.22);
-    const bound = run * Math.cos(runCycle);
-    const breath = Math.sin(clock * 3.8);
+    const wave = Math.sin(m.runCycle) * m.run;
     switch (bone.name) {
-      case 'Body': bone.rotateOnAxis(ax, 0.36 * bound); break;
-      case 'Chest':
-        bone.scale.multiplyScalar(1 + 0.032 * breath);
-        bone.rotateOnAxis(ax, 0.045 * breath + 0.14 * stride);
+      case 'Body':
+        bone.position.addScaledVector(this.parentAxis(j, ay), -0.041 * m.run);
+        bone.rotateOnAxis(ay, 0.22 * wave).rotateOnAxis(ax, 0.015 + m.recoilPitch).rotateOnAxis(az, m.recoilRoll);
         break;
-      case 'Neck': bone.rotateOnAxis(ax, -0.18 * bound); break;
-      case 'Head':
-        bone.rotateOnAxis(az, 0.14 * Math.sin(clock * 2.1));
-        bone.rotateOnAxis(ay, 0.22 * Math.sin(clock * 1.55) * (1 - run));
-        break;
-      case 'EarL': case 'EarR': {
-        const flick = Math.pow(Math.max(0, Math.sin(2.9 * clock + side * 0.35)), 12);
-        bone.rotateOnAxis(az, side * (0.42 * flick + 0.20 * bound)).rotateOnAxis(ax, 0.22 * stride);
-        break;
-      }
-      case 'ShoulderL': case 'ShoulderR': bone.rotateOnAxis(ax, -0.92 * stride); break;
-      case 'HipL': case 'HipR': bone.rotateOnAxis(ax, 0.92 * stride); break;
-      case 'ElbowL': case 'ElbowR': bone.rotateOnAxis(ax, 0.85 * Math.max(0, bound)); break;
-      case 'KneeL': case 'KneeR': bone.rotateOnAxis(ax, -0.88 * Math.max(0, -bound)); break;
-      case 'ForeL': case 'ForeR': bone.rotateOnAxis(ax, 0.42 * stride); break;
-      case 'HindL': case 'HindR': bone.rotateOnAxis(ax, -0.42 * stride); break;
-      case 'Tail': bone.rotateOnAxis(ay, 1.1 * Math.sin(clock * 9.0)).rotateOnAxis(ax, 0.26 + run * 0.38 + 0.28 * bound); break;
-      case 'TailTip': bone.rotateOnAxis(ay, 1.15 * Math.sin(clock * 9.0 - 1.25)).rotateOnAxis(ax, 0.30 + 0.34 * stride); break;
+      case 'Chest': bone.rotateOnAxis(ay, -0.18 * wave); break;
+      case 'Head': bone.rotateOnAxis(ay, 0.14 * Math.sin(m.runCycle + 0.6) * m.run); break;
+      case 'Tail': bone.rotateOnAxis(ay, 0.46 * Math.sin(this.tail)); break;
+      case 'TailTip': bone.rotateOnAxis(ay, 0.56 * Math.sin(this.tail - 1.1)); break;
     }
+  }
+
+  private plant(f: FootChain, m: Motion, factor: number, fx?: ActorEffects) {
+    const cycle = fract((m.runCycle + f.offset) / TAU);
+    const mage = this.kind === 'player';
+    const stance = mage ? mageStance(m.speedXZ) : 0.27;
+    const grounded = cycle < stance;
+    const idle = m.run < 0.025;
+    const fresh = f.phase === undefined || m.resetFeet || idle;
+    const enteringStance = grounded && !f.planted;
+    rest.set(f.end.rest.x * factor, 0, f.end.rest.z * factor).applyQuaternion(yawRotation);
+    rest.x += m.footX; rest.z += m.footZ;
+    const lead = (mage ? 0.1945 : 0.095) * m.run;
+    direction.set(m.travelX, 0, m.travelZ);
+    if (fresh) {
+      const offset = grounded && !idle ? lead - cycle * m.walkStride : 0;
+      f.anchor.copy(rest).addScaledVector(direction, offset);
+      f.from.copy(f.anchor);
+      f.to.copy(f.anchor);
+    } else if (enteringStance) {
+      f.anchor.copy(f.to);
+      if (mage && m.run > 0.2) fx?.actorFx('step', f.anchor.x, 0.04, f.anchor.z, 0xcab8a2);
+    }
+    if (!grounded && !idle) {
+      if (f.planted) f.from.copy(f.anchor);
+      // On straight travel this prediction is invariant under frame subdivision.
+      // During a turn, refresh it until touchdown, then keep that endpoint fixed.
+      f.to.copy(rest).addScaledVector(direction, (1 - cycle) * m.walkStride + lead);
+    }
+    f.planted = grounded;
+    f.phase = idle ? undefined : cycle;
+    const u = saturate((cycle - stance) / (1 - stance));
+    target.copy(grounded ? f.anchor : f.from);
+    if (!grounded) target.lerp(f.to, quinticSwing(u));
+    if (m.run < 0.25) target.lerp(rest, 1 - saturate(m.run / 0.25));
+    const lift = (mage ? lerp(0.085, 0.115, m.run) : 0.045) * swingLift(u) * m.run;
+    desiredRotation.copy(yawRotation).multiply(f.end.worldBind);
+    orientJoint(f.end, desiredRotation);
+    const bottom = minVertexHeight(f.sole);
+    target.y = f.end.bone.getWorldPosition(ankle).y - bottom + lift;
+    // Retarget within the bind-pose hinge plane and restore the foot's level sole.
+    bendPlane.copy(f.pole).applyQuaternion(yawRotation);
+    solveChain(f.upper, f.lower, f.end, target, bendPlane);
+    desiredRotation.copy(yawRotation).multiply(f.end.worldBind);
+    orientJoint(f.end, desiredRotation);
+  }
+
+  private stabilizeHead(m: Motion) {
+    const head = this.head;
+    if (!head) return;
+    const pitch = (3 + 3 * m.run + 1.5 * Math.cos(2 * m.runCycle - 0.35) * m.run) * RAD;
+    const roll = 2 * RAD * Math.sin(m.runCycle) * m.run;
+    desiredRotation.setFromEuler(jointEuler.set(pitch, m.pose.yaw + m.headAim, roll)).multiply(head.worldBind);
+    orientJoint(head, desiredRotation);
+    const correction = Math.max(0, 0.08 - minVertexHeight(this.clearance));
+    if (correction) this.offsetJoint(head, 0, correction, 0);
+  }
+
+  private offsetJoint(joint: Joint, x: number, y: number, z: number) {
+    const parent = joint.bone.parent!;
+    joint.bone.getWorldPosition(point).add(direction.set(x, y, z));
+    joint.bone.position.copy(parent.worldToLocal(point));
+    joint.bone.updateWorldMatrix(false, true);
+  }
+
+  private clearStaff(m: Motion) {
+    const tip = this.staffTip;
+    const arm = this.staffArm;
+    if (!tip || !arm) return;
+    const [upper, lower, hand] = arm;
+    const aim = m.pose.yaw + m.chestAim;
+    const forward = m.cast > 0 ? 0.15 * m.cast : 0.09 * m.cast;
+    if (Math.abs(forward) > 1e-4) {
+      upper.bone.getWorldPosition(hip);
+      lower.bone.getWorldPosition(knee);
+      hand.bone.getWorldPosition(ankle);
+      axis.subVectors(ankle, hip).normalize();
+      bendPlane.subVectors(knee, hip).addScaledVector(axis, -direction.subVectors(knee, hip).dot(axis));
+      target.copy(ankle).add(direction.set(forward * Math.sin(aim), 0, forward * Math.cos(aim)));
+      wristRotation.copy(hand.bone.getWorldQuaternion(rotation));
+      shoulderBase.copy(upper.bone.quaternion);
+      solveChain(upper, lower, hand, target, bendPlane);
+      const angle = shoulderBase.angleTo(upper.bone.quaternion);
+      if (angle > 32 * RAD) {
+        upper.bone.quaternion.slerp(shoulderBase, 1 - 32 * RAD / angle);
+        upper.bone.updateWorldMatrix(false, true);
+      }
+      orientJoint(hand, wristRotation);
+    }
+    if (m.run > 0.25) {
+      hand.bone.getWorldPosition(ankle);
+      staffVector.copy(tip.mesh.getVertexPosition(tip.index, point).applyMatrix4(tip.mesh.matrixWorld)).sub(ankle);
+      const tipHeight = ankle.y + staffVector.y;
+      const length = staffVector.length();
+      if (length > 0.01 && (tipHeight < 0.90 || tipHeight > 1.25)) {
+        const y = clamp(clamp(tipHeight, 0.90, 1.25) - ankle.y, -length, length);
+        staffGoal.copy(staffVector).setY(0);
+        if (staffGoal.lengthSq() < 1e-8) staffGoal.set(Math.sin(aim), 0, Math.cos(aim));
+        staffGoal.setLength(Math.sqrt(Math.max(0, length * length - y * y))).setY(y);
+        rotation.setFromUnitVectors(staffVector.normalize(), staffGoal.normalize());
+        hand.bone.getWorldQuaternion(desiredRotation).premultiply(rotation);
+        orientJoint(hand, desiredRotation);
+      }
+    }
+    const lift = 0.08 - minVertexHeight(this.staffVertices);
+    if (lift > 0) this.offsetJoint(hand, 0, lift, 0);
   }
 
   update(m: Motion, reduced: boolean, fx?: ActorEffects) {
@@ -843,44 +1095,32 @@ class Actor {
       this.root.position.y += contactOffset(this.support, p, h);
       return;
     }
-    for (const joint of this.bones) {
-      joint.bone.quaternion.copy(joint.bind);
-      joint.bone.position.copy(joint.position);
-      joint.bone.scale.copy(joint.scale);
-      if (reduced) continue;
-      const side = joint.bone.name.endsWith('L') ? 1 : -1;
-      if (this.kind === 'player') this.mage(joint, m, side);
-      else this.pet(joint, m, side);
-    }
-    // Solve contact in world metres after skinning. Preserve the deliberate
-    // flight arc (p.y) instead of re-pinning both feet on every frame.
-    this.root.updateMatrixWorld(true);
-    let bottom = Infinity;
-    for (const { mesh, indices } of this.soles) {
-      for (const i of indices) {
-        mesh.getVertexPosition(i, point).applyMatrix4(mesh.matrixWorld);
-        bottom = Math.min(bottom, point.y);
+    if (!m.poseHeld || !this.posed) {
+      this.posed = true;
+      this.tail = reduced ? 0 : damp(this.tail, m.clock * 7.2, LOCOMOTION_DAMPING.tail, m.dt);
+      for (const joint of this.bones) {
+        joint.bone.quaternion.copy(joint.bind);
+        joint.bone.position.copy(joint.position);
+        joint.bone.scale.copy(joint.scale);
+        if (this.kind === 'player') this.mage(joint, m);
+        else this.pet(joint, m);
       }
-    }
-    const correction = Number.isFinite(bottom) ? p.y - bottom : 0;
-    this.root.position.y += correction;
-    if (m.footStrike && fx) {
+      this.root.updateMatrixWorld(true);
+      yawRotation.setFromAxisAngle(vertical, p.yaw);
+      for (const foot of this.feet) this.plant(foot, m, factor, fx);
       if (this.kind === 'player') {
-        const joint = this.bones.find(({ bone }) => bone.name === (m.footStrike > 0 ? 'Foot_L' : 'Foot_R'));
-        if (joint) {
-          point.setFromMatrixPosition(joint.bone.matrixWorld);
-          fx.actorFx('step', point.x, 0.04, point.z, 0xcab8a2);
-        }
-      } else if (this.kind === 'pet') {
-        fx.actorFx('step', p.x, 0.035, p.z, 0xcab8a2);
+        this.stabilizeHead(m);
+        this.clearStaff(m);
       }
+    } else {
+      for (const foot of this.feet) foot.phase = undefined;
+      this.root.updateMatrixWorld(true);
     }
     if (this.kind === 'player' && this.staffTip && fx) {
       const { mesh, index } = this.staffTip;
       mesh.getVertexPosition(index, point).applyMatrix4(mesh.matrixWorld);
-      const sx = point.x, sy = point.y + correction, sz = point.z;
-      fx.staffOrb?.(sx, sy, sz, m.cast);
-      if (m.staffFlash) fx.actorFx('staff', sx, sy, sz, 0xffdf86, Math.sin(m.castYaw), Math.cos(m.castYaw));
+      fx.staffOrb?.(point.x, point.y, point.z, Math.max(0, m.cast));
+      if (m.staffFlash) fx.actorFx('staff', point.x, point.y, point.z, 0xffdf86, Math.sin(m.castYaw), Math.cos(m.castYaw));
     }
   }
 
@@ -969,10 +1209,15 @@ class GhostTrail {
 }
 
 const SPRITES = ['vfx_tex_arcane_rune', 'vfx_tex_fire_ember'] as const;
-const enum Mark { Shadow, Ally, Colossus, Pedestal, Frost, Molten, Void, Threat, Ember, Rift, AllyRift }
+const enum Mark { Shadow, Ally, Colossus, Pedestal, Frost, Molten, Void, Threat, Ember, Rift, AllyRift, Smear, Aim, Ice, Fire, Arcane, Shield, Fury, Blood }
 
 // Two braided strands behind each shoulder. Centerlines live in world space,
 // so the shoulders occlude the rear pass of each helix as the giant turns.
+const AFFIX_MARKS: Readonly<Record<string, Mark>> = {
+  frozen: Mark.Ice, molten: Mark.Fire, arcane: Mark.Arcane,
+  shielded: Mark.Shield, berserk: Mark.Fury, vampiric: Mark.Blood,
+};
+
 class ShoulderThreads {
   private readonly mesh: THREE.InstancedMesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   constructor(scene: THREE.Scene) {
@@ -1138,6 +1383,27 @@ class Marks {
             float wispRim = wisp(r - 0.64 - 0.08 * (smoke - 0.5), 0.17) * (0.35 + 0.65 * smoke);
             rgb = mix(vec3(0.06, 0.01, 0.015), vec3(0.58, 0.05, 0.03), smoothstep(0.25, 0.85, smoke + wispRim * 0.5));
             alpha = (smear * 0.55 + wispRim * 0.45) * (1.0 - smoothstep(0.62, 0.98, r));
+          } else if (mode > 10.5) {
+            if (mode < 11.5) {
+              rgb = vec3(.74,.28,.11);
+              alpha = exp(-6.0 * p.x * p.x - 2.0 * p.y * p.y) * (.55 + .45 * smoke);
+            } else if (mode < 12.5) {
+              rgb = cyan;
+              float arrow = abs(abs(p.x) - (.47 + .48 * p.y));
+              alpha = wisp(arrow, .09 + aa) * (1.-smoothstep(.05,.19,p.y));
+            } else {
+              vec2 q = abs(p);
+              float hexagon = max(q.x, dot(q, vec2(.5,.866)));
+              float star = r + .18 * cos(5. * a);
+              float shape = mode < 13.5 ? hexagon : mode < 14.5 ? max(q.x,q.y)
+                : mode < 15.5 ? q.x+q.y : mode < 16.5 ? r : mode < 17.5 ? star
+                : max(q.x * .89 - p.y * .51, p.y);
+              float edge = mode > 17.5 ? .42 : .61;
+              alpha = wisp(shape-edge,.07+aa) + .24 * (1.-smoothstep(edge-.18,edge,shape));
+              rgb = mode < 13.5 ? vec3(.36,.79,1.0) : mode < 14.5 ? vec3(1.0,.37,.12)
+                : mode < 15.5 ? vec3(.75,.37,1.0) : mode < 16.5 ? vec3(.40,1.0,.45)
+                : mode < 17.5 ? vec3(1.0,.82,.20) : vec3(.95,.13,.29);
+            }
           } else if (mode > 8.5) {
             float fold = p.y + .093*sin(8.*p.x+1.7*clock) + .039*sin(19.*p.x-clock);
             float aperture = .26*(1.-p.x*p.x)*vMark.y;
@@ -1168,11 +1434,11 @@ class Marks {
     scene.add(this.mesh);
   }
 
-  put(mode: Mark, x: number, y: number, z: number, w: number, h: number, opacity: number) {
+  put(mode: Mark, x: number, y: number, z: number, w: number, h: number, opacity: number, yaw = 0) {
     const i = this.mesh.count;
     if (i >= this.code.count) return;
     if (mode === Mark.Ember) transform.makeScale(w, h, 1);
-    else transform.makeRotationX(-Math.PI / 2).scale(scale.set(w, h, 1));
+    else transform.makeRotationFromEuler(angles.set(-Math.PI / 2, yaw, 0, 'YXZ')).scale(scale.set(w, h, 1));
     transform.setPosition(x, y, z);
     this.mesh.setMatrixAt(i, transform);
     this.code.setXY(i, mode, opacity);
@@ -1200,11 +1466,13 @@ class Remains {
   motion?: Motion;
   private readonly start = new Pose();
   age = 0;
+  private absorption?: { x: number; z: number };
 
-  begin(m: Motion) {
+  begin(m: Motion, absorption?: { x: number; z: number }) {
     this.motion = m;
     Object.assign(this.start, m.pose);
     this.age = 0;
+    this.absorption = absorption;
     m.staffFlash = false;
     m.tailWave = 0;
     if (m.e.freezeTint > 0) m.burn = 1;
@@ -1215,6 +1483,16 @@ class Remains {
     const { pose: p, e } = m;
     const { start: a, age } = this;
     this.age += dt;
+    if (this.absorption) {
+      const t = quinticSwing(saturate(this.age / 0.145));
+      m.absorbing = true;
+      p.x = lerp(a.x, this.absorption.x, t);
+      p.z = lerp(a.z, this.absorption.z, t);
+      p.y = a.y + 0.35 * t;
+      p.sx = a.sx * (1 - t);
+      p.sy = a.sy * (1 - t);
+      return this.age < 0.145;
+    }
     const t = m.death = saturate(this.age / 0.42);
     const impact = saturate(t / 0.71);
     const fall = smooth(impact);
@@ -1266,6 +1544,12 @@ export class CrowdRenderer {
   private clock = 0;
   private nextCorpse = 0;
   private pendingCast?: number;
+  private playerFoot?: { x: number; z: number };
+  private readonly consumed = new Map<string, { x: number; z: number }>();
+  private readonly awaitingFusion: string[] = [];
+  private readonly dash = new Map<string, { x: number; z: number; endX: number; endZ: number; age: number }>();
+  private firing = new Set<string>();
+  private activeFiring = new Set<string>();
   private pendingBlink?: RenderVfxEvent;
   private epoch = 0;
   private disposed = false;
@@ -1278,23 +1562,40 @@ export class CrowdRenderer {
     private readonly onError: (error: Error) => void,
     private readonly warmup: () => void,
   ) {
-    this.ground = new Marks(scene, false, 3 * 112 + CORPSES);
+    this.ground = new Marks(scene, false, 3 * 112 + CORPSES + 64);
     this.accents = new Marks(scene, true, 96);
     this.threads = new ShoulderThreads(scene);
   }
 
   setReducedMotion(reduced: boolean) { this.reduced = reduced; }
 
+  getPlayerFootPosition(): Readonly<{ x: number; z: number }> | undefined { return this.playerFoot; }
+
   emit(event: RenderVfxEvent) {
     if (this.disposed || this.reduced) return;
+    if (event.kind === 'fusion_consume') {
+      for (const uid of event.targetUids ?? (event.label ? [event.label] : [])) {
+        this.consumed.set(uid, { x: event.endX ?? event.x, z: event.endZ ?? event.z });
+        if (event.endX === null && event.endZ === null) this.awaitingFusion.push(uid);
+      }
+    }
+    if (event.kind === 'astral_colossus_fusion') {
+      for (const uid of this.awaitingFusion) this.consumed.set(uid, { x: event.x, z: event.z });
+      this.awaitingFusion.length = 0;
+    }
     if (event.kind === 'cast') this.pendingCast = event.yaw;
     if (event.kind === 'blink') this.pendingBlink = event;
   }
 
   hit(event: FloatingTextEvent) {
-    if (this.disposed || this.reduced || (event.kind !== 'damage' && event.kind !== 'shield')) return;
+    if (this.disposed || this.reduced || (event.kind !== 'damage' && event.kind !== 'shield' && event.kind !== 'break')) return;
     const m = this.motion.get(event.targetUid);
     if (!m) return;
+    m.hitstop = Math.max(m.hitstop, event.kind === 'break' ? 0.070 : event.isCrit ? 0.030 : event.tier <= 1 ? 0.040 : 0);
+    if (event.sourceX !== undefined && event.sourceZ !== undefined) {
+      m.recoil(event.x - event.sourceX, event.z - event.sourceZ, event.damageType);
+      return;
+    }
     // Shots may already have been consumed by the simulation. Use their last
     // incoming segment, then the closest opposing actor for a melee impact.
     let dx = 0, dz = 0, nearest = Infinity;
@@ -1421,6 +1722,7 @@ export class CrowdRenderer {
     this.ground.mesh.count = this.accents.mesh.count = 0;
     this.threads.begin(this.clock);
     this.ghosts?.update(dt, this.reduced);
+    this.activeFiring.clear();
 
     for (const corpse of this.corpses) {
       if (!corpse.motion) continue;
@@ -1439,8 +1741,9 @@ export class CrowdRenderer {
         const corpse = this.corpses[this.nextCorpse];
         this.nextCorpse = (this.nextCorpse + 1) % CORPSES;
         if (corpse.motion) this.releaseActor(corpse.motion.e.uid);
-        corpse.begin(m);
+        corpse.begin(m, this.consumed.get(uid));
       } else this.releaseActor(uid);
+      this.consumed.delete(uid);
     }
 
     for (const shot of world.projectiles) {
@@ -1466,11 +1769,29 @@ export class CrowdRenderer {
       const dz = blink?.endZ != null ? blink.endZ - blink.z : e.z - m.e.z;
       const jumped = hero && Math.hypot(dx, dz) > 2.5;
       if (jumped && !this.reduced) this.ghosts?.cast(blink?.x ?? m.e.x, blink?.z ?? m.e.z, dx, dz, fx);
+      if (!this.reduced && e.assetId === 'enemy-1_boar' && e.moveReason === 'dash' && Math.hypot(dx, dz) > 0.05)
+        this.dash.set(e.uid, { x: m.e.x, z: m.e.z, endX: e.x, endZ: e.z, age: 0 });
       m.advance(e, world.tick, dt, this.reduced, hero ? this.pendingCast : undefined, jumped || !!blink, interpolation);
+      if (hero) this.playerFoot = { x: m.footX, z: m.footZ };
       this.draw(m, stars, fx);
     }
     this.pendingBlink = this.pendingCast = undefined;
     this.live.clear();
+    [this.firing, this.activeFiring] = [this.activeFiring, this.firing];
+    for (const [uid, dash] of this.dash) {
+      if (this.reduced || dash.age >= 8 / 60) {
+        this.dash.delete(uid);
+        continue;
+      }
+      const dx = dash.endX - dash.x, dz = dash.endZ - dash.z;
+      const yaw = Math.atan2(dx, dz), length = Math.hypot(dx, dz);
+      const opacity = 0.60 * (1 - quinticSwing(dash.age / (8 / 60)));
+      for (let i = 0; i < 5; i++) {
+        const u = (i + 0.5) / 5;
+        this.ground.put(Mark.Smear, dash.x + u * dx, 0.035, dash.z + u * dz, 0.68, 0.45 * length, opacity * u, yaw);
+      }
+      dash.age += dt;
+    }
 
     for (const corpse of this.corpses) {
       if (!corpse.motion) continue;
@@ -1513,24 +1834,22 @@ export class CrowdRenderer {
         this.dirty = true;
       }
       actor.update(m, this.reduced, fx);
-      if (e.kind === 'colossus' && !m.death) this.threads.put(m.pose, actor.root.position.y, stars, fx);
+      if (e.kind === 'colossus' && !m.death && !m.absorbing) {
+        this.threads.put(m.pose, actor.root.position.y, stars, fx);
+        this.drawAttackers(m, actor.root.position.y, fx);
+      }
     }
-    if (!m.death && m.footStrike && m.gait === Gait.March) {
+    if (!m.death && !m.absorbing && m.footStrike && m.gait === Gait.March) {
       const offset = m.footStrike * e.radius * 0.42;
       fx?.actorFx('step', m.pose.x + offset * Math.cos(m.pose.yaw), 0.04, m.pose.z - offset * Math.sin(m.pose.yaw), 0xcab8a2);
     }
-    if (!m.death && m.landingFx) {
+    if (!m.death && !m.absorbing && m.landingFx) {
       fx?.actorFx('step', m.pose.x, 0.04, m.pose.z, 0x98b89a);
     }
-    if (!m.death && m.wispFx) {
+    if (!m.death && !m.absorbing && m.wispFx) {
       fx?.actorFx('soul', m.pose.x, m.pose.y + heightOf(e) * 0.4, m.pose.z, e.faction === 'ally' ? 0x72f4ff : 0x8eaaff);
     }
-    if (!m.death && e.isElite && stars) {
-      const eliteColor = e.assetId === GHOST ? 0x87e7ff : e.assetId === 'enemy-4_troll' ? 0xff7038 : 0xb886ff;
-      fx?.actorFx('soul', m.pose.x + (Math.sin(this.clock * 9.1 + m.clock) * e.radius * 0.5),
-        m.pose.y + heightOf(e) * 0.5, m.pose.z + (Math.cos(this.clock * 7.3 + m.clock) * e.radius * 0.5), eliteColor);
-    }
-    if (!m.death && m.windupGlow > 0.1 && stars && e.faction === 'enemy') {
+    if (!m.death && !m.absorbing && m.windupGlow > 0.1 && stars && e.faction === 'enemy') {
       const h = heightOf(e);
       const sx = m.pose.x + Math.sin(m.pose.yaw) * e.radius;
       const sz = m.pose.z + Math.cos(m.pose.yaw) * e.radius;
@@ -1539,7 +1858,24 @@ export class CrowdRenderer {
     this.decorate(m);
   }
 
+  private drawAttackers(m: Motion, rootY: number, fx?: ActorEffects) {
+    const { e, pose: p } = m;
+    for (const [i, aim] of (e.attackerAims ?? []).entries()) {
+      const mount = p.yaw + i * Math.PI / 2;
+      const x = p.x + 0.95 * Math.sin(mount), z = p.z + 0.95 * Math.cos(mount);
+      const dx = Math.sin(aim.yaw), dz = Math.cos(aim.yaw);
+      this.ground.put(Mark.Aim, x + 0.45 * dx, 0.045, z + 0.45 * dz, 0.32, 0.90,
+        aim.firing ? 0.90 : 0.48, aim.yaw);
+      if (aim.firing) {
+        this.activeFiring.add(aim.uid);
+        if (!this.reduced && !this.firing.has(aim.uid))
+          fx?.actorFx('staff', x + 0.45 * dx, rootY + 1.59, z + 0.45 * dz, 0x7edfff, dx, dz);
+      }
+    }
+  }
+
   private decorate(m: Motion) {
+    if (m.absorbing) return;
     const { e, pose: p } = m;
     const { assetId } = e;
     const alpha = (1 - clamp(e.ditherFade, 0, 1)) * (1 - m.death);
@@ -1553,11 +1889,16 @@ export class CrowdRenderer {
     }
     if (e.kind === 'enemy' || e.kind === 'boss') {
       const winding = e.animState === 'windup';
-      const sigil = !e.isElite ? Mark.Threat : assetId === GHOST ? Mark.Frost :
-        assetId === 'enemy-4_troll' ? Mark.Molten : Mark.Void;
+      const affixes = e.eliteAffixes ?? [];
+      for (let i = 0; i < Math.min(3, affixes.length); i++) {
+        const mode = AFFIX_MARKS[affixes[i]];
+        if (mode === undefined) continue;
+        const a = (i - (affixes.length - 1) / 2) * 0.72;
+        this.ground.put(mode, p.x + Math.sin(a) * r, 0.037, p.z + Math.cos(a) * r, 0.48, 0.48, alpha);
+      }
       const span = r * (e.isElite ? (winding ? 2.15 : 1.85) : (winding ? 1.80 : 1.55));
       const strength = e.isElite ? (winding ? 1.0 : 0.60) : winding ? 0.56 : 0.20;
-      this.ground.put(sigil, p.x, 0.024, p.z, span, span, alpha * strength);
+      this.ground.put(Mark.Threat, p.x, 0.024, p.z, span, span, alpha * strength);
       if (winding && this.reduced) {
         this.ground.put(Mark.Threat, p.x, 0.028, p.z, r * 2.1, r * 2.1, alpha * 0.72);
       }
@@ -1587,6 +1928,12 @@ export class CrowdRenderer {
     this.clock = this.nextCorpse = 0;
     this.pendingCast = this.pendingBlink = undefined;
     this.motion.clear();
+    this.playerFoot = undefined;
+    this.consumed.clear();
+    this.awaitingFusion.length = 0;
+    this.dash.clear();
+    this.firing.clear();
+    this.activeFiring.clear();
     this.previousShots.clear();
     this.threads.begin(0);
     this.ghosts?.dispose();

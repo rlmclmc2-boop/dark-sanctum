@@ -10,6 +10,7 @@ import {
 } from '../systems/DungeonGenerator';
 import { encounterStats, normalWaveTicks } from '../systems/StatCalculator';
 import type { RaidDropSource } from '../systems/RaidTransitions';
+import { effect } from './CombatEngine';
 import { EnemyAI, type EliteAffix, type EnemyAIOptions, type EnemyTemplate, type EnemyUnit } from './EnemyAI';
 
 export interface HordeDirectorOptions extends EnemyAIOptions {
@@ -71,7 +72,7 @@ export class HordeDirector {
     this.ai.remove(uid);
   }
 
-  private spawnUnit(templateId: EnemyTemplate | BossId, tier: EnemyTier, tick: number, bossSerial?: number, replace?: string) {
+  private spawnUnit(templateId: EnemyTemplate | BossId, tier: EnemyTier, tick: number, bossSerial?: number, replace?: string, affixDelay = 0) {
     const { player, rng, torment } = this.ports;
     const boss = tier === 'boss' ? BOSS_DEFS[templateId as BossId] : undefined;
     const def = boss ?? ENEMY_DEFS[templateId as EnemyTemplate];
@@ -84,7 +85,7 @@ export class HordeDirector {
       uid, kind: boss ? 'boss' : 'enemy', tier, templateId, faction: 'enemy', ownerId: uid,
       positionXZ: { x: point.x, z: point.z }, targetable: true, alive: true, radius: def.radius,
       ...stats, hp: stats.maxHp, shield: 0, resists: { ...zeroResists }, aura: {}, statuses: [],
-      targetUid: null, spawnTick: tick, affixes: [], bossSerial,
+      targetUid: null, spawnTick: tick, affixes: [], bossSerial, affixDelay,
       yaw: Math.atan2(player.positionXZ.x - point.x, player.positionXZ.z - point.z),
     };
     if (tier === 'elite') {
@@ -102,14 +103,7 @@ export class HordeDirector {
     }
     this.add(unit);
     if (boss) {
-      // Single-asset bosses reuse the same geometry on opposite sides.
-      // Each attachment still owns its own HP, auras, statuses, and death.
-      const first = boss.parts[0];
-      const parts = boss.parts.length > 1 ? boss.parts : [
-        { ...first, name: '左' + first.name, offset: { ...first.offset, x: -Math.abs(first.offset.x) } },
-        { ...first, name: '右' + first.name, offset: { ...first.offset, x: Math.abs(first.offset.x) } },
-      ];
-      parts.forEach((part, i) => {
+      boss.parts.forEach((part, i) => {
         const partUid = uid + '/part/' + i, hp = unit.maxHp * part.hpRatio;
         this.add({
           ...unit, uid: partUid, partUid, part, kind: 'part', tier: 'part', bossUid: uid, poise: undefined,
@@ -151,7 +145,7 @@ export class HordeDirector {
     let free = plan.elites - plan.displaced.length, replaced = 0;
     for (let i = 0; i < plan.elites; i++) {
       const replace = free ? undefined : plan.displaced[replaced];
-      if (!this.spawnUnit(this.pick(eliteTemplates), 'elite', tick, undefined, replace)) continue;
+      if (!this.spawnUnit(this.pick(eliteTemplates), 'elite', tick, undefined, replace, 0)) continue;
       if (free) free--;
       else replaced++;
     }
@@ -201,6 +195,7 @@ export class HordeDirector {
     if (tick > 0 && tick % magma.intervalTicks === 0) this.startEruption(tick);
     if (this.eruptionTick !== tick) return;
     this.craters.forEach((p, i) => {
+      this.ports.emitVfx?.({ ...effect('magma_erupt', p, magma.radius, magma.damageType), duration: 0.20 });
       const owner: ProjectileOwner = {
         faction: 'neutral', kind: 'environment', casterId: 'foundry', ownerId: 'foundry',
         sourceId: 'eruption/' + tick + '/' + i,
@@ -208,7 +203,7 @@ export class HordeDirector {
       for (const u of this.ports.index.circle(p, magma.radius, target => target.faction !== 'neutral')) {
         if (!u.alive) continue;
         const ratio = u.kind === 'boss' || u.kind === 'part' ? magma.bossHpRatio : magma.hpRatio;
-        this.ports.hit(owner, u, u.maxHp * ratio, magma.damageType, true);
+        this.ports.hit(owner, u, u.maxHp * ratio, magma.damageType, true, p, '熔岩喷发');
       }
     });
     this.craters = [];
@@ -289,7 +284,7 @@ export class HordeDirector {
   telegraphs(tick: number): RenderTelegraphSnapshot[] {
     const result = this.ai.telegraphs(tick);
     this.craters.forEach((p, i) => result.push({
-      id: 'magma/' + this.eruptionTick + '/' + i, shape: 'circle', x: p.x, z: p.z, radius: magma.radius,
+      id: 'magma/' + this.eruptionTick + '/' + i, shape: 'circle', sourceKind: 'eruption', x: p.x, z: p.z, radius: magma.radius,
       innerRadius: 0, angleDeg: 360, length: 0, yaw: 0, color: 0xd93829, urgent: true,
       progress: 1 - (this.eruptionTick - tick) / magma.windupTicks,
     }));

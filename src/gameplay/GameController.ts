@@ -1,11 +1,11 @@
 import {
-  authorizeCommand, bagUsed, createFreshSave, computeStats, ensure, FixedStepClock, RecentRequestIds, startRaid, xpNext,
+  authorizeCommand, bagUsed, createFreshSave, computeStats, ensure, FixedStepClock, RecentRequestIds, raidRecap, startRaid, unslottedModules, xpNext,
   type AuthorizationState, type RaidEquipmentAction, type SanctuaryRequest,
 } from '../systems';
 import { ARENAS, ENEMY_DEFS, isSpecial } from '../data';
 import type {
-  ArenaId, Command, CommandKind, DeepReadonly, GameCommandDispatch, GameSettings, HudSnapshot, Receipt,
-  RecoveryState, SaveDataV2, SessionPhase, SpellLink, Torment, V2EnginePorts, Vec2, VolatileRaid, WorldSnapshot,
+  ArenaId, Command, CommandKind, DeepReadonly, GameCommandDispatch, GameSettings, HudSnapshot, RaidRecap, Receipt,
+  RecoveryState, SaveDataV2, SessionPhase, Settlement, SpellLink, Torment, V2EnginePorts, Vec2, VolatileRaid, WorldSnapshot,
 } from '../types/game';
 import { BootSession } from './BootSession';
 import { InputController, type InputOptions } from './InputController';
@@ -15,7 +15,12 @@ import type { GroundDrop } from './RaidLoot';
 import { TutorialDirector, type TutorialVisit } from './TutorialDirector';
 
 type ItemDrop = Extract<GroundDrop, { kind: 'equipment' }>;
-type View = { save: DeepReadonly<SaveDataV2> | null; run: DeepReadonly<VolatileRaid> | null; pendingRequestId: string | null };
+type View = {
+  save: DeepReadonly<SaveDataV2> | null;
+  settlement: DeepReadonly<Settlement> | null;
+  run: DeepReadonly<VolatileRaid> | null;
+  pendingRequestId: string | null;
+};
 type Notice = { id: string; message: string; persistent: boolean };
 
 export interface GameControllerOptions {
@@ -55,6 +60,7 @@ export class GameController implements GameCommandDispatch {
   private releasing?: Promise<void>;
   private readonly notices: Notice[] = [];
   private lastHudTime = -Infinity;
+  private recap?: { raidId: string; value: RaidRecap };
   private frameTime = 0;
   private needsView = true;
   private lastFrame?: number;
@@ -132,7 +138,12 @@ export class GameController implements GameCommandDispatch {
     const reply = (ok: boolean, reason = '', value?: unknown): Receipt => ({
       requestId: command?.requestId ?? '', revision: this.save?.revision ?? 0, ok, reason, value,
     });
-    if (this.disposed || this.away || this.graphicsPause || !command || !authorizeCommand(this.authorization(command.kind), command))
+    if (this.disposed || this.away || this.graphicsPause || !command)
+      return reply(false, '请求已过期或当前状态不允许');
+    const authorization = this.authorization(command.kind);
+    const noCharge = command.kind === 'blink' && authorization.run?.blinkCharges === 0;
+    if (!authorizeCommand(authorization, command) &&
+        !(noCharge && authorizeCommand({ ...authorization, run: { ...authorization.run!, blinkCharges: 1 } }, command)))
       return reply(false, '请求已过期或当前状态不允许');
     // Locally generated pointer events are ordered. Remember one cursor instead of retaining every motion.
     if (command.kind !== 'retry' && command.kind !== 'inspect' && command.kind !== 'previewVolume') {
@@ -158,6 +169,7 @@ export class GameController implements GameCommandDispatch {
       return result ? reply(true, soulSwap ? '已魂绑 本件尚未撤出' : '', cmd.kind === 'inspect' ? this.readView() : undefined)
         : reply(false, this.store.reason || '操作未完成，请重试');
     } catch (error) {
+      if (command.kind === 'blink' && this.raid?.urgent) this.publish();
       if (!(error instanceof RangeError)) {
         this.options.onError?.(error);
         if (!this.options.onError) throw error;
@@ -345,8 +357,11 @@ export class GameController implements GameCommandDispatch {
     const raid = this.raid!;
     this.needsView = true;
     this.publish();
+    const before = this.save!;
     const result = this.store.commitRaidSettlement(raid.run.raidId, outcome, outcome === 'abandoned');
     return this.write(!!result, () => {
+      const recap = raidRecap(before, this.save!, raid.run);
+      if (recap) this.recap = { raidId: raid.run.raidId, value: recap };
       if (this.save!.lastSettlement?.outcome === 'extracted') this.tutorial.record('extract');
       this.options.engine?.setSession?.(this.sessionId);
       this.raid = undefined;
@@ -384,7 +399,7 @@ export class GameController implements GameCommandDispatch {
         }
       } else raid.run = raid.loot.acceptOrdinary(this.save!, raid.run, drop);
     }
-    const pet = raid.loot.petContact(raid.player.positionXZ, this.save!, raid.run, raid.stats.utility);
+    const pet = raid.loot.petContact(raid.player.positionXZ, this.save!, raid.run, raid.stats.utility, raid.bodyYaw);
     if (pet?.kind === 'equipment') raid.run = raid.loot.acceptOrdinary(this.save!, raid.run, pet);
     else if (pet) raid.collectLoose(pet);
     if (raid.run.escort?.dueTick === raid.run.tick) {
@@ -447,8 +462,17 @@ export class GameController implements GameCommandDispatch {
       this.publish(world);
   }
 
+  private get lastRecap() {
+    const receipt = this.save?.lastSettlement;
+    return receipt?.recap ?? (this.recap?.raidId === receipt?.raidId ? this.recap?.value : undefined);
+  }
+
   readView(): View {
-    return { save: structuredClone(this.save), run: this.raid ? structuredClone(this.raid.run) : null,
+    const save = structuredClone(this.save);
+    const recap = this.lastRecap;
+    const receipt = save?.lastSettlement;
+    const settlement = receipt && recap ? { ...receipt, recap: structuredClone(recap) } : receipt ?? null;
+    return { save, settlement, run: this.raid ? structuredClone(this.raid.run) : null,
       pendingRequestId: this.store.pendingRequestId };
   }
 
@@ -469,12 +493,16 @@ export class GameController implements GameCommandDispatch {
       equipment: p.stash.filter(i => Object.values(equipped).includes(i.uid)), bringIn: new Set(Object.values(equipped)) });
     const tick = run?.tick ?? 0;
     const result = this.state === 'result' ? save.lastSettlement : null;
+    const unslotted = unslottedModules(run);
     return {
       sessionId: this.sessionId, raidId: active?.raidId ?? null, revision: save.revision, phase: this.state, tick,
       hp: run?.hp ?? stats.combat.maxHp, shield: run?.shield ?? 0, level: run?.level ?? 1,
       xp: run?.xp ?? 0, xpNext: xpNext(run?.level ?? 1), blinkCharges: run?.blinkCharges ?? 2,
       stats: { ...stats.combat }, utility: { ...stats.utility }, currency: { ...(run?.currency ?? p.currency) },
       equipped: { ...equipped }, links: structuredClone(run?.links ?? p.starter), tutorial: structuredClone(save.tutorial),
+      unslottedPoolCount: unslotted.count, unslottedCategories: unslotted.categories,
+      blinkRejectedTick: raid?.blinkRejectedTick, blinkRejectReason: raid?.blinkRejectReason,
+      lastRecap: structuredClone(this.lastRecap),
       cooldowns: raid?.cooldowns ?? [], arena: active?.arena ?? result?.arena ?? 'crypt',
       torment: active?.torment ?? result?.torment ?? 1, kills: run?.progress.kills ?? 0, elapsedSeconds: tick / 60,
       bagCount: active && run ? bagUsed(active, run) : 0, bagCapacity: stats.utility.bagCapacity,

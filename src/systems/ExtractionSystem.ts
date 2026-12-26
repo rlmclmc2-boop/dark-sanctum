@@ -1,6 +1,8 @@
 import type {
-  ActiveRaidState, ArenaId, EquipmentItem, RaidOutcome, SaveDataV2, Torment, VolatileRaid,
+  ActiveRaidState, ArenaId, EquipmentItem, RaidOutcome, RaidRecap, SaveDataV2, Torment, VolatileRaid,
 } from '../types/game';
+import { ACHIEVEMENTS } from '../data/achievements';
+import { MODULE_BY_ID } from '../data/mageModules';
 import { ARENAS, TORMENTS } from '../data/enemies';
 import { isSpecial, isValidItem } from '../data/items';
 import { PET_DEFS } from '../data/pets';
@@ -174,6 +176,43 @@ export function changeProtection(state: RaidTransition, action: ProtectionAction
     raid.volatileCheckpoint = { tick: run.tick, carried: bagUsed(raid,run), escortUids: [...(run.escort?.uids ?? [])] };
   }
   return { save, run, persistent, displaced };
+}
+
+export function unslottedModules(run?: VolatileRaid) {
+  const categories = { core: 0, summon: 0, trigger: 0, modifier: 0 };
+  let count = 0;
+  if (run) {
+    const slotted = new Set(run.links.flatMap(link => link.slots.map(module => module.uid)));
+    for (const module of run.pool) {
+      if (slotted.has(module.uid)) continue;
+      categories[MODULE_BY_ID[module.id].kind]++;
+      count++;
+    }
+  }
+  return { count, categories };
+}
+
+// Presentation metadata belongs to the live run and has no effect on settlement eligibility.
+const deathCauses = new WeakMap<VolatileRaid, string>();
+export function recordRaidDeathCause(run: VolatileRaid, cause: string) {
+  deathCauses.set(run, cause);
+}
+
+/** Project the recap from a confirmed settlement and the run that produced it. */
+export function raidRecap(before: SaveDataV2, after: SaveDataV2, run: VolatileRaid): RaidRecap | undefined {
+  const receipt = after.lastSettlement;
+  if (receipt?.raidId !== run.raidId) return;
+  const earned = after.permanent.achievements.earned;
+  return {
+    durationSeconds: run.tick / 60,
+    kills: run.progress.kills,
+    causeOfDeath: receipt.outcome === 'death' ? deathCauses.get(run) ?? '未知来源' : null,
+    secondsToFirstWindow: Math.max(0, ARENAS[receipt.arena].bossIntervalTicks - run.tick) / 60,
+    unslottedModules: unslottedModules(run).count,
+    newlyEarnedAchievements: ACHIEVEMENTS
+      .filter(({ id }) => earned.includes(id) && !before.permanent.achievements.earned.includes(id))
+      .map(({ id, name, reward }) => ({ id, name, embers: reward.embers })),
+  };
 }
 
 export interface SettlementInput {

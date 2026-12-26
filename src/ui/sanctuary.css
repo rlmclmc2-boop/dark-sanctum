@@ -259,3 +259,34 @@
   .ds-filters, .ds-stash-grid { gap: 4px; }
 }
 
+
+.ds-route-extraction { color: var(--ds-text-primary); font-variant-numeric: tabular-nums; }
+.ds-claim-notice { color: var(--ds-positive); }
+.ds-journal-scope { display: block; font-size: 13px; color: var(--ds-text-secondary); }
+.ds-forge-summary { display: none; }
+
+@media (max-width: 899px) and (orientation: portrait) {
+  .ds-forge-summary {
+    display: grid;
+    gap: 4px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--ds-border-strong);
+  }
+  .ds-forge-summary > .ds-row { flex-wrap: wrap; }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .ds-shell .ds-portrait { height: 92px; }
+  .ds-hero-pane {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    align-items: start;
+    gap: 6px 12px;
+  }
+  .ds-hero-pane .ds-portrait { grid-area: 1 / 1; }
+  .ds-hero-pane .ds-mage-name { grid-area: 2 / 1; margin: 0; }
+  .ds-hero-pane .ds-gear-slots { grid-area: 1 / 2 / 3; }
+  .ds-hero-pane .ds-gear-image { width: 28px; height: 28px; }
+  .ds-hero-pane .ds-capacity { grid-column: 1 / -1; margin-top: 2px; gap: 4px; }
+}

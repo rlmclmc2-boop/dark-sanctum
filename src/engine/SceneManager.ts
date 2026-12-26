@@ -282,14 +282,14 @@ const BLOOM_EXTRACT_FRAG = /* glsl */ `
            + texture2D(tSource, vUv + uTexel * vec2( 1.0,  1.0)).rgb;
     c *= 0.25;
     float lum = max(c.r, max(c.g, c.b));
-    float threshold = 1.28;
-    float knee = 0.40;
+    float threshold = 1.55;
+    float knee = 0.30;
     float soft = clamp(lum - threshold + knee, 0.0, 2.0 * knee);
     soft = (soft * soft) / max(0.0001, 4.0 * knee);
     float contrib = max(soft, lum - threshold) / max(lum, 0.0001);
     vec3 outCol = c * contrib;
     float outLum = max(outCol.r, max(outCol.g, outCol.b));
-    if (outLum > 6.0) outCol *= 6.0 / outLum;
+    if (outLum > 4.0) outCol *= 4.0 / outLum;
     gl_FragColor = vec4(outCol, 1.0);
   }
 `;
@@ -520,7 +520,7 @@ export class SceneManager extends PlayfieldProjection {
       this.compositeMat = new THREE.ShaderMaterial({
         uniforms: {
           tScene: { value: null }, tBloom: { value: null },
-          uStrength: { value: 0.55 },
+          uStrength: { value: 0.38 },
         },
         vertexShader: BLOOM_VERT, fragmentShader: BLOOM_COMPOSITE_FRAG,
         depthTest: false, depthWrite: false, toneMapped: true,

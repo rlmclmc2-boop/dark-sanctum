@@ -227,6 +227,14 @@ export interface VolatileRaid {
   progress: RaidProgress;
 }
 export type RaidOutcome = 'extracted' | 'death' | 'abandoned' | 'interrupted';
+export type RaidRecap = DeepReadonly<{
+  durationSeconds: number;
+  kills: number;
+  causeOfDeath: string | null;
+  secondsToFirstWindow: number;
+  unslottedModules: number;
+  newlyEarnedAchievements: { id: number; name: string; embers: number }[];
+}>;
 export interface Settlement {
   raidId: string;
   outcome: RaidOutcome;
@@ -236,6 +244,7 @@ export interface Settlement {
   lost: string[];
   currency: Currency;
   unlocked: Torment;
+  recap?: RaidRecap;
 }
 export type DeepReadonly<T> = T extends object ? { readonly [K in keyof T]: DeepReadonly<T[K]> } : T;
 export type LegacyHistory = DeepReadonly<{
@@ -305,6 +314,11 @@ export type RenderEntitySnapshot = DeepReadonly<{
   animState: 'idle' | 'move' | 'windup' | 'attack' | 'hit' | 'stagger' | 'death';
   animPhase: number; hitFlash: number; freezeTint: number; ditherFade: number;
   isElite: boolean; eliteTint: number | null; bossUid: string | null; partUid: string | null; poiseRatio: number | null;
+  aimYaw?: number;
+  moveReason?: 'walk' | 'blink' | 'dash' | 'knockback' | 'spawn' | 'teleport';
+  eliteAffixes?: readonly string[];
+  attackEventId?: number;
+  attackerAims?: readonly { uid: string; yaw: number; firing: boolean }[];
 }>;
 export type RenderProjectileSnapshot = DeepReadonly<{
   uid: string; kind: ProjectileOwner['kind']; element: DamageType | null;
@@ -313,6 +327,7 @@ export type RenderProjectileSnapshot = DeepReadonly<{
 export type RenderTelegraphSnapshot = DeepReadonly<{
   id: string; shape: 'circle' | 'ring' | 'line' | 'cone'; x: number; z: number; yaw: number;
   radius: number; innerRadius: number; length: number; angleDeg: number; progress: number; color: number; urgent: boolean;
+  sourceKind?: 'contact' | 'projectile' | 'charge' | 'slam' | 'eruption' | 'boss' | 'affix';
 }>;
 export type RenderLootDropSnapshot = DeepReadonly<{
   uid: string; x: number; z: number; rarity: Rarity | null;
@@ -326,11 +341,15 @@ export type RenderVfxEvent = DeepReadonly<{
   kind: string; x: number; y: number; z: number; yaw: number; radius: number;
   endX: number | null; endZ: number | null; element: DamageType | null; color: number;
   scale: number; duration: number; label: string | null;
+  targetUids?: readonly string[];
 }>;
 export type FloatingTextEvent = DeepReadonly<{
   id: string; tier: 0 | 1 | 2 | 3; kind: 'damage' | 'heal' | 'shield' | 'break' | 'fusion' | 'triune';
   damageType: DamageType | null; amount: number; x: number; y: number; z: number; targetUid: string;
   isCrit: boolean; isKill: boolean; absorbed: number;
+  recipeLabel?: string;
+  sourceX?: number;
+  sourceZ?: number;
 }>;
 export type BossHudSnapshot = DeepReadonly<{
   uid: string; bossId: BossId; name: string; hpRatio: number; poiseRatio: number;
@@ -357,6 +376,11 @@ export type HudSnapshot = DeepReadonly<{
   levelUpOffer: LevelUpOfferView | null; fullBagOffer: FullBagOfferView | null;
   toastQueue: { id: string; message: string; persistent: boolean }[];
   readOnlyReason: string | null; recoveryState: RecoveryState | null; pendingConfirm: PendingConfirmation | null;
+  unslottedPoolCount?: number;
+  unslottedCategories?: Readonly<Record<'core' | 'summon' | 'trigger' | 'modifier', number>>;
+  blinkRejectedTick?: number;
+  blinkRejectReason?: 'no_charge' | 'blocked';
+  lastRecap?: RaidRecap;
 }>;
 export interface GameCommandDispatch {
   dispatch(command: DeepReadonly<Command>): DeepReadonly<Receipt>;

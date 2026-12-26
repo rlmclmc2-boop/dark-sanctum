@@ -17,7 +17,7 @@ export interface SpellVMOptions extends CombatPorts {
   stats: () => CombatStats;
   enemies: () => readonly CombatEntity[];
   triggerRng: () => number;
-  onHostileHit: (owner: ProjectileOwner, unit: CombatEntity, raw: number, type: DamageType) => void;
+  onHostileHit: (owner: ProjectileOwner, unit: CombatEntity, raw: number, type: DamageType, source: Vec2, cause?: string) => void;
   onFusion?: (unit: CombatEntity) => void;
   onCast?: (dir: Vec2) => void;
 }
@@ -57,6 +57,7 @@ const advance = (p: Vec2, v: Vec2, distance: number): Vec2 => ({
   x: p.x + v.x * distance, z: p.z + v.z * distance,
 });
 const maskOf = (id: DuoId) => 1 << DUO_BOONS.findIndex(card => card.id === id);
+type HostileShot = CombatProjectile & { sourcePoint?: Vec2; cause?: string };
 const scaleRadius = (radius: number, stats: CombatStats, seg: BoundSegment) =>
   radius * Math.sqrt(1 + stats.areaBonus) * Math.max(0.2, 1 + seg.radiusBonus);
 const identity = (cast: CastIdentity): CastIdentity => {
@@ -113,6 +114,9 @@ export class SpellVM {
     const o = this.opts;
     return { run: o.run(), stats: o.stats(), rules: o.rules(), layout: o.layout, player: o.player,
       enemies: o.enemies(), spatial: o.index,
+      onFusionConsume: unit => o.emitVfx?.({
+        ...effect('fusion_consume', unit.positionXZ, unit.radius, 'arcane'), label: unit.uid,
+      }),
       onFusion: unit => {
         o.emitVfx?.(effect('astral_colossus_fusion', unit.positionXZ, 3.6, 'arcane'));
         o.onFusion?.(unit);
@@ -263,7 +267,8 @@ export class SpellVM {
       : def.shape === 'orbit' ? def.orbitRadius! + radius : def.range;
     const visible = def.kind === 'core' && (def.shape === 'projectile' || def.shape === 'arc');
     const targets = this.combat.targets(origin, range)
-      .filter(unit => !visible || this.opts.index.visible(origin, unit.positionXZ));
+      .filter(unit => !visible || this.opts.index.visible(origin, unit.positionXZ,
+        def.shape === 'projectile' ? this.projectileRadius(seg, stats) : 0));
     if (def.kind === 'core' && def.targeting === 'densest') {
       const count = new Map(targets.map(t => [t.uid, this.combat.targets(t.positionXZ, radius).length]));
       targets.sort((a, b) => count.get(b.uid)! - count.get(a.uid)!);
@@ -337,7 +342,7 @@ export class SpellVM {
     if (def.kind === 'summon') {
       return this.minions.summon(this.minionContext(), seg, cast, origin, multiplier, binding) > 0;
     }
-    const attack = echo ?? this.snapshot(seg, cast, multiplier, 'player', binding);
+    const attack = { ...(echo ?? this.snapshot(seg, cast, multiplier, 'player', binding)), origin: { ...origin } };
     if (autoTarget && !echo && attack.rules.leg_eclipse) attack.ignoreArmor = ++this.eclipse % 3 === 0;
     const radius = scaleRadius(def.radius ?? 0, attack.stats, seg);
     const directed = def.shape === 'arc' || def.shape === 'projectile';
@@ -409,7 +414,7 @@ export class SpellVM {
 
   private minionAttack(info: MinionAttack) {
     const { segment, cast, origin, target, multiplier, kind, attacks, micro } = info;
-    const attack = this.snapshot(segment, cast, multiplier, kind, micro ? undefined : info.binding);
+    const attack = { ...this.snapshot(segment, cast, multiplier, kind, micro ? undefined : info.binding), origin };
     attack.minionStrike = { ordinal: attacks, listened: false };
     const dir = direction(origin, target.positionXZ);
     if (segment.spell.projectileSpeed) this.volley(attack, segment, origin, dir);
@@ -648,11 +653,16 @@ export class SpellVM {
     }
   }
 
+  private projectileRadius(seg: BoundSegment, stats: CombatStats) {
+    const def = seg.spell;
+    return def.kind === 'summon' ? def.projectileRadius!
+      : def.radius ? def.projectileRadius! * Math.sqrt(1 + stats.areaBonus)
+      : scaleRadius(def.projectileRadius!, stats, seg);
+  }
+
   private volley(attack: Attack, seg: BoundSegment, origin: Vec2, dir: Vec2) {
     const def = seg.spell;
-    const radius = def.kind === 'summon' ? def.projectileRadius!
-      : def.radius ? def.projectileRadius! * Math.sqrt(1 + attack.stats.areaBonus)
-      : scaleRadius(def.projectileRadius!, attack.stats, seg);
+    const radius = this.projectileRadius(seg, attack.stats);
     const explosion = def.id === 'core_ember' ? scaleRadius(def.radius!, attack.stats, seg) : 0;
     const wave = new Set<string>();
     for (let i = 0; i < seg.count; i++) {
@@ -674,7 +684,7 @@ export class SpellVM {
       impact: { rawDamage: raw * attack.attenuation, damageType, explosionRadius } }, { ...data, attack });
   }
 
-  shootEnemy(shot: CombatProjectile) {
+  shootEnemy(shot: HostileShot) {
     if (shot.owner.faction !== 'enemy' || shot.ended || !this.queue.openRoot(shot.cast.rootCastId)) return false;
     const ok = this.insertShot(shot);
     this.queue.release(shot.cast.rootCastId);
@@ -742,7 +752,8 @@ export class SpellVM {
       const target = hit.entity;
       shot.visited.push(target.uid);
       if (hostile) {
-        this.opts.onHostileHit(shot.owner, target, shot.impact.rawDamage, shot.impact.damageType);
+        this.opts.onHostileHit(shot.owner, target, shot.impact.rawDamage, shot.impact.damageType, (shot as HostileShot).sourcePoint ?? from,
+          (shot as HostileShot).cause);
       } else if (data) {
         const { attack, wave, effectId } = data;
         const radius = shot.impact.explosionRadius ?? 0;
@@ -754,7 +765,7 @@ export class SpellVM {
       if (shot.pierceCount > 0) shot.pierceCount--;
       else if (shot.chainCount > 0) {
         const next = this.combat.targets(shot.positionXZ, 5.5).find(unit => !shot.visited.includes(unit.uid)
-          && this.opts.index.visible(shot.positionXZ, unit.positionXZ));
+          && this.opts.index.visible(shot.positionXZ, unit.positionXZ, shot.radius));
         if (!next) return this.terminate(shot);
         shot.chainCount--;
         shot.direction = direction(shot.positionXZ, next.positionXZ, shot.direction);

@@ -22,12 +22,15 @@ export interface MinionContext {
   retain?: (root: string) => void;
   release?: (root: string) => void;
   admitMicro?: (cast: CastIdentity) => boolean;
+  onFusionConsume?: (entity: MinionEntity) => void;
   onFusion?: (entity: MinionEntity) => void;
 }
 
 interface Attacker extends SummonAttacker {
   segment: BoundSegment;
   binding?: TriggerBinding;
+  aimYaw?: number;
+  firingUntil?: number;
 }
 
 export interface MinionEntity extends CombatEntity {
@@ -40,6 +43,7 @@ export interface MinionEntity extends CombatEntity {
   height: number;
   yaw: number;
   animState: 'idle' | 'move' | 'attack';
+  attackEventId: number;
 }
 
 export interface MinionAttack {
@@ -160,7 +164,7 @@ export class MinionSystem {
       positionXZ, radius, hp, maxHp, alive: true, targetable: true, armor: 0, shield: 0,
       resists: { physical: 0, arcane: 0, fire: 0, water: 0, ice: 0, lightning: 0, poison: 0, dark: 0 },
       aura: {}, statuses: [], targetUid: null, spawnTick: ctx.run.tick, micro: model === 'micro',
-      attackers, cost, assetId, height, yaw: Math.PI, animState: 'idle',
+      attackers, cost, assetId, height, yaw: Math.PI, animState: 'idle', attackEventId: 0,
     };
     this.entities.push(unit);
     ctx.spatial.upsert(unit);
@@ -331,6 +335,9 @@ export class MinionSystem {
         const shot = nextSummonAttack(a, tick, segment.minionSpeed + speedBonus, true);
         if (!shot) continue;
         e.animState = 'attack';
+        e.attackEventId++;
+        a.aimYaw = Math.atan2(target.positionXZ.x - e.positionXZ.x, target.positionXZ.z - e.positionXZ.z);
+        a.firingUntil = tick + 8;
         const attacks = a.attacks + 1;
         if (shot.attacker) Object.assign(a, shot.attacker);
         emit({ cast: shot.cast, segment, binding: a.binding, origin: { ...e.positionXZ }, target,
@@ -374,7 +381,10 @@ export class MinionSystem {
     if (result.state !== 'fused') return;
     const selected = channel.members.map(uid => this.entities.find(e => e.uid === uid)!);
     const attackers = selected.map(e => e.attackers[0]);
-    for (const e of selected) this.remove(ctx, e, 'fused');
+    for (const e of selected) {
+      ctx.onFusionConsume?.(e);
+      this.remove(ctx, e, 'fused');
+    }
     const { positionXZ, hp, maxHp, cost } = result.colossus;
     const body = this.register(ctx, positionXZ, hp, maxHp, attackers, 'colossus', cost);
     ctx.onFusion?.(body);

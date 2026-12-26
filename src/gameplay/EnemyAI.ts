@@ -22,6 +22,7 @@ export interface EnemyUnit extends CombatEntity {
   moveSpeed: number;
   yaw: number;
   affixes: EliteAffix[];
+  affixDelay?: number;
 }
 
 export interface EnemyAIOptions {
@@ -31,8 +32,8 @@ export interface EnemyAIOptions {
   onBreak?: (target: CombatEntity) => void;
   emitVfx?: (event: RenderVfxEvent) => void;
   /** Returns health lost, excluding absorption and overkill. Mitigation is applied once by resolveEntityHit. */
-  hit: (owner: ProjectileOwner, target: CombatEntity, raw: number, type: DamageType, area: boolean) => number;
-  shoot: (shot: CombatProjectile) => void;
+  hit: (owner: ProjectileOwner, target: CombatEntity, raw: number, type: DamageType, area: boolean, source?: Vec2, cause?: string) => number;
+  shoot: (shot: CombatProjectile & { sourcePoint?: Vec2; cause?: string }) => void;
 }
 
 type Shape = Omit<RenderTelegraphSnapshot, 'id' | 'progress' | 'urgent' | 'color'>;
@@ -188,7 +189,7 @@ export class EnemyAI {
       brain.shieldUntil = 0;
       u.shield = 0;
     }
-    if (!age) return;
+    if (age <= 0) return;
     for (const name of u.affixes) {
       const def = affixes[name];
       if (!('intervalTicks' in def) || age % def.intervalTicks) continue;
@@ -236,10 +237,11 @@ export class EnemyAI {
       }
     } else if (tick >= b.ready[0]) {
       const def = ENEMY_DEFS[u.templateId as EnemyTemplate], pattern = def.behavior;
+      const faceYaw = aim(p, target.positionXZ);
       const base: Action = {
         ...common, name: def.name, index: 0, type: def.damageType, raw: u.damage,
         cooldown: berserk ? Math.ceil(def.cooldownTicks / (1 + affixes.berserk.attackSpeedBonus)) : def.cooldownTicks,
-        due: tick + def.windupTicks, kind: 'contact', shapes: [circle(p, def.attackRange)],
+        due: tick + def.windupTicks, kind: 'contact', shapes: [{ ...circle(p, def.attackRange), yaw: faceYaw }],
       };
       if (pattern.kind === 'charge') {
         const end = this.index.clip(p, along(p, u.yaw, pattern.distance), u.radius);
@@ -272,7 +274,7 @@ export class EnemyAI {
     if (kind === 'projectile') {
       const shotId = 'enemy/' + id;
       this.ports.shoot({
-        uid: shotId, owner: { ...owner, sourceId: shotId }, serial: 0,
+        uid: shotId, sourcePoint: from, cause: action.name, owner: { ...owner, sourceId: shotId }, serial: 0,
         cast: { rootCastId: id, castId: id, ownerId: owner.ownerId, casterId: owner.casterId,
           sourceId: shotId, chainId: owner.casterId, segmentId: id, depth: 0, originFlags: {} },
         impact: { rawDamage: raw, damageType: type }, direction: direction(start.yaw),
@@ -284,6 +286,7 @@ export class EnemyAI {
     if (kind === 'charge' && caster?.alive) {
       caster.positionXZ = this.index.clip(from, along(from, start.yaw, start.length), caster.radius);
       this.index.upsert(caster);
+      this.index.movement.set(caster.uid, 'dash');
     }
     if (owner.kind === 'boss' && start.shape === 'cone') {
       this.ports.emitVfx?.({ ...effect('boss_breath', from, start.radius, type,
@@ -295,7 +298,7 @@ export class EnemyAI {
         if (seen.has(unit.uid) || (kind === 'contact' && unit.uid !== action.targetUid)) continue;
         if (kind === 'contact' && !this.index.visible(from, unit.positionXZ)) continue;
         seen.add(unit.uid);
-        const loss = this.ports.hit(owner, unit, raw, type, kind !== 'contact');
+        const loss = this.ports.hit(owner, unit, raw, type, kind !== 'contact', from, action.name || undefined);
         if (kind === 'root' && unit.alive && loss > 0)
           unit.statuses.push({ kind: 'root', amount: 1, expiry: tick + affixes.frozen.rootTicks });
         if (caster?.alive && caster.affixes.includes('vampiric'))
@@ -360,6 +363,7 @@ export class EnemyAI {
       }
       if (u.kind === 'boss') this.moveParts(u);
     }
+    this.index.separateEnemies();
     for (let i = 0; i < this.hazards.length;) {
       const hazard = this.hazards[i];
       if (tick < hazard.due) { i++; continue; }
@@ -400,18 +404,19 @@ export class EnemyAI {
 
   telegraphs(tick: number): RenderTelegraphSnapshot[] {
     const result: RenderTelegraphSnapshot[] = [];
-    const append = (a: Action) => {
+    const append = (a: Action, sourceKind: RenderTelegraphSnapshot['sourceKind']) => {
       a.shapes.forEach((shape, i) => result.push({
-        ...shape, id: a.id + '/' + i, progress: Math.min(1, Math.max(0, (tick - a.start) / (a.due - a.start))),
+        ...shape, sourceKind, id: a.id + '/' + i, progress: Math.min(1, Math.max(0, (tick - a.start) / (a.due - a.start))),
         color: 0xd93829, urgent: a.owner.kind === 'boss' || a.due - tick <= 18,
       }));
     };
     for (const brain of this.brains.values()) {
-      if (brain.action && brain.action.kind !== 'contact' && brain.action.kind !== 'projectile' && this.units.get(brain.uid)?.alive) {
-        append(brain.action);
-      }
+      const action = brain.action;
+      if (!action || !this.units.get(brain.uid)?.alive) continue;
+      append(action, action.owner.kind === 'boss' ? 'boss' : action.kind === 'area' ? 'slam' :
+        action.kind === 'root' ? 'affix' : action.kind);
     }
-    for (const hazard of this.hazards) append(hazard);
+    for (const hazard of this.hazards) append(hazard, 'affix');
     return result;
   }
 
@@ -432,6 +437,8 @@ export class EnemyAI {
         animPhase: b.action ? (tick - b.action.start) / (b.action.due - b.action.start) : ((tick - u.spawnTick) % 60) / 60,
         hitFlash: loaded(u, tick, 'hit') ? 1 : 0, freezeTint: frozen ? 1 : 0, ditherFade: 0, isElite,
         eliteTint: 'tint' in def ? Number.parseInt(def.tint.slice(1), 16) : null,
+        eliteAffixes: isElite ? [...u.affixes] : undefined,
+        moveReason: u.spawnTick === tick ? 'spawn' : this.index.movement.get(u.bossUid ?? u.uid),
         bossUid: u.bossUid ?? null, partUid: u.partUid ?? null,
         poiseRatio: u.poise === undefined ? null : u.poise / BOSS_POISE.max,
       });

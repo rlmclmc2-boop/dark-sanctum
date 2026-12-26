@@ -3,14 +3,14 @@ import type {
   MetaNodeId, PermanentState, PetId, Rarity, StatKey, Torment,
 } from '../types/game';
 import {
-  ACHIEVEMENTS, AFFIX_POOL, ARENAS, BOSS_DEFS, BOSS_ORDER, CLASS_DEFS, ENHANCE_COSTS, EQUIP_SLOTS, GAMBLE_COST, GAMBLE_WEIGHTS,
+  ACHIEVEMENTS, ARENAS, BOSS_DEFS, BOSS_ORDER, CLASS_DEFS, ENHANCE_COSTS, EQUIP_SLOTS, GAMBLE_COST, GAMBLE_WEIGHTS,
   LEGENDARIES, MAX_ENHANCE_LEVEL, MAX_STASH_SIZE, META_NODES, PET_DEFS, RARITIES, RARITY_META,
   REFORGE_COSTS, TORMENTS, VISUAL_SLOTS, getSalvageYield, isSpecial, nodeCost, slotFor,
 } from '../data';
 import { itemBonuses } from '../systems/StatCalculator';
 import { createArenaLayout } from '../systems/DungeonGenerator';
 import {
-  assetImage, button, el, header, heroPortrait, icon, itemFlags, itemName, rarityName, segments, slotName, statName,
+  assetImage, button, el, formatStat, header, heroPortrait, icon, itemFlags, itemName, rarityName, segments, slotName, statName,
   type UIContext,
 } from './shared';
 
@@ -83,8 +83,7 @@ function balances(wallet: Currency, price: Wallet, credit = false): string[] {
     ...coins.filter(k => price[k]).map(k => `${currencyNames[k]}　${wallet[k]} → ${wallet[k] + (credit ? 1 : -1) * price[k]!}`)];
 }
 function metric(key: StatKey, value: number) {
-  const percent = AFFIX_POOL.find(d => d.stat === key)?.kind === 'ratio';
-  return String(Number((value * (percent ? 100 : 1)).toFixed(3))) + (percent ? '%' : key === 'moveSpeed' ? ' 米/秒' : '');
+  return formatStat(key, value) + (key === 'moveSpeed' ? '\u00a0米/秒' : '');
 }
 function descriptor(item: Item) {
   return `${itemName(item)}　${slotName(item.slot)}　${rarityName(item.rarity)}　等级 ${item.iLvl}　+${item.rank}`;
@@ -164,7 +163,7 @@ function starQuote(p: Permanent, id: MetaNodeId) {
   const need = def.tier === 'forbidden' ? '解锁折磨 III' : def.tier === 'paragon' ? '在折磨 VI 成功撤离' : '';
   const unlocked = def.tier === 'beginner' || (def.tier === 'forbidden' ? p.highestTorment >= 3
     : p.achievements.extracted.some(e => e.torment === 6));
-  const reason = price ? [!unlocked && '需先' + need, gap(p.currency, price)].filter(Boolean).join('。') : '已满级';
+  const reason = price ? [!unlocked && '前置未解锁，需先' + need, gap(p.currency, price) && '余额不足，' + gap(p.currency, price)].filter(Boolean).join('。') : '已满级';
   const rank = def.tier === 'paragon' ? `${level} 级` : `${level}/${def.costs.length} 级`;
   const effect = starValue(id, level) + (price ? ' → ' + starValue(id, level + 1) : '');
   return { def, level, price, reason, rank, effect, unlocked, need };
@@ -208,6 +207,9 @@ export class SanctuaryUI {
   private filter = 0;
   private journalFilter = 0;
   private journalId?: number;
+  private claimed?: { name: string; embers: number; crystals: number };
+
+  get activeTab() { return this.tab; }
 
   back(): boolean {
     if (!this.drawer) return false;
@@ -219,7 +221,14 @@ export class SanctuaryUI {
   render(ctx: UIContext): HTMLElement {
     const p = ctx.save?.permanent;
     if (!p) return el('main', 'ds-shell', '正在读取圣所');
-    const nav = header(pages, this.tab, index => {
+    const claimable = ACHIEVEMENTS.filter(entry => progress(p, entry).label === '可领取');
+    const titles = pages.map((name, i) => i === 4 && claimable.length ? name + '\u00a0' + claimable.length : name);
+    const nav = header(titles, this.tab, index => {
+      if (index === 4 && this.tab !== 4) {
+        this.journalFilter = 0;
+        this.journalId = claimable[0]?.id;
+        this.claimed = undefined;
+      }
       this.tab = index;
       this.drawer = false;
       ctx.refresh();
@@ -306,7 +315,7 @@ export class SanctuaryUI {
       if (item === selected) row.dataset.source = 'true';
       row.append(gearImage(item), el('span', '', el('strong', '', itemName(item), ' +', item.rank),
         el('span', 'ds-muted', '　', rarityName(item.rarity), '　', slotName(item.slot)), itemFlags(item)),
-        el('span', '', wearing ? '已穿戴' : `${RARITY_META[item.rarity].souls} 魂`));
+        el('span', '', wearing ? '已携入' : `可携入　${RARITY_META[item.rarity].souls} 魂`));
       stash.append(row);
       if (item === selected && this.drawer) stash.append(this.equipDetail(ctx, p, item, worn, 'ds-carry-detail'));
     }
@@ -353,21 +362,12 @@ export class SanctuaryUI {
   }
 
   private routePreview(p: Permanent) {
-    const arena = ARENAS[this.arena];
     const next = TORMENTS[Math.min(this.torment + 1, 6) as Torment];
-    const advancing = this.torment === p.highestTorment && this.torment < 6;
-    const ordinal = advancing ? next.requiredBoss : 1;
+    const ordinal = this.torment === p.highestTorment && this.torment < 6 ? next.requiredBoss : 1;
     const boss = BOSS_DEFS[BOSS_ORDER[ordinal - 1]];
-    const time = arena.bossIntervalTicks / 60;
-    const countdown = `${Math.floor(time / 60)}:${String(time % 60).padStart(2, '0')}`;
-    const channel = (240 + (p.meta.extraction ?? 0) * META_NODES.extraction.bonus.extractionTicks) / 60;
-    return el('div', 'ds-route-preview ds-' + this.arena, el('h2', 'ds-line', arena.name,
-      el('span', 'ds-muted', '首个撤离窗 ', countdown)),
-    arenaDiagram(this.arena),
-    el('div', 'ds-briefing', assetImage('portrait-' + boss.id, boss.name),
-      el('div', '', el('strong', '', boss.name), el('p', '', !advancing ? '首位首领' :
-        `击败首轮第 ${ordinal} 位首领并撤离，解锁折磨 ${roman[this.torment + 1]}。`),
-      el('p', 'ds-muted', `撤离窗开放 40 秒，入圈坚守 ${channel} 秒。`))));
+    return el('div', 'ds-route-preview ds-' + this.arena, el('h2', '', '战场预览'),
+      arenaDiagram(this.arena), el('div', 'ds-briefing', assetImage('portrait-' + boss.id, boss.name),
+        el('div', '', el('strong', '', boss.name), el('p', '', '首轮第 ' + ordinal + ' 位首领'))));
   }
 
   private routeOptions(ctx: UIContext, p: Permanent, required: string, soul: string) {
@@ -388,7 +388,17 @@ export class SanctuaryUI {
       if (locked) choice.prepend(icon('lock'));
     });
     const d = TORMENTS[this.torment];
-    options.append(el('h2', '', '战场'), arena, el('p', 'ds-muted', arenaNotes[this.arena]),
+    const field = ARENAS[this.arena];
+    const time = field.bossIntervalTicks / 60;
+    const countdown = `${Math.floor(time / 60)}:${String(time % 60).padStart(2, '0')}`;
+    const channel = (240 + (p.meta.extraction ?? 0) * META_NODES.extraction.bonus.extractionTicks) / 60;
+    const nextTier = this.torment < 6 && TORMENTS[(this.torment + 1) as Torment];
+    options.append(el('h2', '', field.name), arena,
+      el('p', 'ds-route-extraction', countdown, ' 开启撤离门，坚守 ', el('span', 'ds-nowrap', channel, ' 秒'), '即可撤离'),
+      ...(nextTier && this.torment === p.highestTorment ? [el('p', 'ds-muted',
+        (nextTier.requiredBoss === 1 ? '击败首领' : '击败第 ' + nextTier.requiredBoss + ' 位首领') +
+        '并撤离解锁折磨 ' + roman[this.torment + 1])] : []),
+      el('p', 'ds-muted', arenaNotes[this.arena]),
       el('h2', '', '折磨'), tier,
       el('p', required ? 'ds-danger' : 'ds-muted', required || `敌人生命 ×${d.hp}　伤害 ×${d.damage}　装备等级 ${d.minLevel} 至 ${d.maxLevel}`));
     const petId = this.petPreview ?? p.selectedPetId;
@@ -493,6 +503,15 @@ export class SanctuaryUI {
     detail.dataset.scroll = 'chronicle-detail-' + (selected?.id ?? 0);
     list.append(el('h2', 'ds-line', '纪事', el('span', 'ds-muted',
       `已领取 ${p.achievements.claimed.length}/${ACHIEVEMENTS.length}`)), filter);
+    if (this.claimed) {
+      const affordable = starGroups.flat().map(id => starQuote(p, id)).filter(quote => quote.price && !quote.reason);
+      const reward = this.claimed;
+      const notice = el('p', 'ds-claim-notice', '已领取 ', reward.name, '　', amount(reward));
+      notice.setAttribute('role', 'status');
+      list.append(notice);
+      if (affordable.length) list.append(el('p', 'ds-muted', '星图可升级：',
+        affordable.slice(0, 3).map(quote => quote.def.name).join('、')));
+    }
     for (const entry of entries) {
       const status = progress(p, entry);
       const row = selectButton('', 'journal-' + entry.id, entry === selected, () => {
@@ -501,7 +520,7 @@ export class SanctuaryUI {
         ctx.refresh();
       }, 'ds-list-pick ds-journal-entry');
       if (entry === selected) row.dataset.source = 'true';
-      row.append(el('span', '', entry.name), el('span', 'ds-muted', status.fraction),
+      row.append(el('span', '', entry.name, entry.metric === 'kills' && el('small', 'ds-journal-scope', '仅统计成功撤离')), el('span', 'ds-muted', status.fraction),
         el('span', status.label === '可领取' ? 'ds-ready' : '', status.label));
       list.append(row);
     }
@@ -514,7 +533,7 @@ export class SanctuaryUI {
     const reward = selected.reward;
     const note = ['reactions', 'peakReaction', 'peakAmplified', 'peakMinions', 'bosses', 'fusions'].includes(selected.metric)
       ? '须在同一局完成并成功撤离。未达标的单局进度不跨局保留。'
-      : selected.metric === 'kills' ? '仅累计成功撤离的战果。' : '达成后可在圣所领取一次。';
+      : selected.metric === 'kills' ? '仅统计成功撤离。' : '达成后可在圣所领取一次。';
     detail.append(el('h2', '', selected.name), el('p', '', '进度 ', fraction, '　', label), el('p', 'ds-muted', note),
       el('h3', 'ds-tier-heading', '永久账户奖励'),
       el('div', 'ds-rewards', icon('embers'), `${reward.embers} 余烬`, icon('crystals'), `${reward.crystals} 结晶`));
@@ -522,7 +541,10 @@ export class SanctuaryUI {
     const footer = action(`${reward.embers} 余烬　${reward.crystals} 结晶`, label === '已领取' ? label : '领取奖励',
       () => ctx.send('claim', { id: selected.id }, { title: '领取纪事奖励', confirm: '确认领取',
         lines: [selected.name, ...balances(p.currency, reward, true), '每项奖励仅能领取一次。'] },
-      () => { if (this.journalFilter === 1) this.drawer = false; }), reason);
+      () => {
+        this.claimed = { name: selected.name, embers: reward.embers, crystals: reward.crystals };
+        if (this.journalFilter === 1) this.drawer = false;
+      }), reason);
     return { work, footer };
   }
 
@@ -610,12 +632,20 @@ export class SanctuaryUI {
       detail.append(el('p', 'ds-muted', empty));
       return { work, footer: action(empty, ['回收', '强化', '重铸'][this.forgeMode], () => {}, empty) };
     }
-    const lock = keyed(button(selected.locked ? '解除锁定' : '锁定装备', () =>
+    const lockButton = (suffix = '') => keyed(button(selected.locked ? '解除锁定' : '锁定装备', () =>
       ctx.send('lock', { uid: selected.uid, locked: !selected.locked }, selected.locked ? {
         title: '解除装备锁定', confirm: '确认解锁', lines: [descriptor(selected), '解锁后可以回收、强化或重铸该装备。'],
-      } : undefined), 'ds-quiet'), 'lock-' + selected.uid);
+      } : undefined), 'ds-quiet'), 'lock-' + selected.uid + suffix);
     detail.append(comparison(selected, this.forgeMode === 1 && selected.rank < MAX_ENHANCE_LEVEL),
-      el('div', 'ds-line', el('span', 'ds-muted', equippedSlot(p, selected) ? '已穿戴' : '存放在仓库'), lock));
+      el('div', 'ds-line', el('span', 'ds-muted', equippedSlot(p, selected) ? '已穿戴' : '存放在仓库'), lockButton()));
+    if (!this.drawer) list.append(el('div', 'ds-forge-summary',
+      el('strong', '', itemName(selected)), el('span', 'ds-muted', rarityName(selected.rarity),
+        selected.unextracted && '　未撤出　回收一成'),
+      el('div', 'ds-row', lockButton('-summary'), keyed(button('查看详情', () => {
+        this.forgeUid = selected.uid;
+        this.drawer = true;
+        ctx.refresh();
+      }, 'ds-secondary'), 'forge-open-detail'))));
     if (!this.forgeMode) return { work, footer: this.salvage(ctx, p, detail, [selected]) };
     return { work, footer: this.modify(ctx, p, detail, selected) };
   }

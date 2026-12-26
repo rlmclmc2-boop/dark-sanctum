@@ -448,7 +448,7 @@ class Audit:
         self.stats["reloadChecked"] = True
 
     def clear_upgrade(self):
-        confirm = self.page.get_by_role("button", name="确认选择", exact=True)
+        confirm = self.page.get_by_role("dialog", name="升级选择", exact=True).locator("button.ds-primary")
         for _ in range(3):
             if confirm.count() > 0 and confirm.first.is_visible():
                 confirm.first.click()
@@ -542,8 +542,25 @@ class Audit:
 
     def switch_arena(self, arena, name):
         self.stage = self.trace.phase = "switch_" + arena
-        self.clear_upgrade()
-        self.button("暂停").click()
+        pause = self.page.locator(".ds-hud-pause")
+        for attempt in range(4):
+            self.clear_upgrade()
+            dlg = self.page.locator(".ds-dialog-layer [role=dialog]")
+            if dlg.count() > 0 and dlg.first.is_visible():
+                label = dlg.first.get_attribute("aria-label") or ""
+                if label == "升级选择":
+                    self.clear_upgrade()
+                    continue
+                if label == "战斗暂停":
+                    break
+                self.fail(f"unexpected dialog before pause: {label}")
+            try:
+                pause.click(timeout=2000)
+                break
+            except BrowserError:
+                if attempt == 3:
+                    raise
+                self.page.wait_for_timeout(150)
         self.button("放弃本局").click()
         self.button("确认放弃").click()
         self.button("返回圣所").click()
@@ -606,7 +623,7 @@ class Audit:
         self.page.locator('nav [aria-current="page"]').filter(has_text="出征").wait_for()
         self.stage = self.trace.phase = "combat"
         self.depart()
-        pause = self.button("暂停")
+        pause = self.page.locator(".ds-hud-pause")
         field = self.visit("combat", tutorial=True, combat=True)
         if field:
             self.stats["netHeight"] = field["height"]
@@ -617,8 +634,24 @@ class Audit:
         except (BrowserError, ValueError) as error:
             self.fail(str(error))
         self.stage = "pause"
-        self.clear_upgrade()
-        pause.click()
+        for attempt in range(4):
+            self.clear_upgrade()
+            dlg = self.page.locator(".ds-dialog-layer [role=dialog]")
+            if dlg.count() > 0 and dlg.first.is_visible():
+                label = dlg.first.get_attribute("aria-label") or ""
+                if label == "升级选择":
+                    self.clear_upgrade()
+                    continue
+                if label == "战斗暂停":
+                    break
+                self.fail(f"unexpected dialog before pause: {label}")
+            try:
+                pause.click(timeout=2000)
+                break
+            except BrowserError:
+                if attempt == 3:
+                    raise
+                self.page.wait_for_timeout(150)
         # Portrait hides the heading but keeps the same accessible dialog name.
         dialog = self.page.get_by_role("dialog", name="战斗暂停", exact=True)
         dialog.wait_for()

@@ -1,5 +1,5 @@
 import {
-  activeShred, applyReactionStatus, clearTriune, distanceSquaredXZ, elementalState, expireElements,
+  CATACLYSMS, activeShred, applyReactionStatus, clearTriune, distanceSquaredXZ, elementalState, expireElements,
   reactionDisplacement, resolveElementHit, resolveEntityHit, singularitySnapshot, tickElectroCharged,
   type ReactionCredit, type ReactionResult, type TriggerBinding,
 } from '../systems';
@@ -19,7 +19,7 @@ export interface CombatPorts {
   rules: () => RuleOverrides;
   tier: (unit: CombatEntity) => EnemyTier;
   critRng: () => number;
-  onDamage: (unit: CombatEntity, owner: ProjectileOwner, hit: EntityHit, critical: boolean, type: DamageType) => void;
+  onDamage: (unit: CombatEntity, owner: ProjectileOwner, hit: EntityHit, critical: boolean, type: DamageType, source?: Vec2) => void;
   onPoise: (unit: CombatEntity, loss: number, until: number) => void;
   onHeal?: (amount: number) => void;
   onTriune?: (unit: CombatEntity, recipe: string) => void;
@@ -29,6 +29,7 @@ export interface CombatPorts {
 /** A cast's immutable combat values survive equipment changes, new targets and removal of its source. */
 export interface Attack {
   cast: CastIdentity;
+  origin?: Vec2;
   kind: ProjectileOwner['kind'];
   binding?: TriggerBinding;
   stats: CombatStats;
@@ -172,24 +173,26 @@ export class CombatEngine {
       for (const id of pulse.targets) {
         const unit = this.ports.index.get(id);
         if (!unit?.alive || !pulse.packet) continue;
-        const dir = direction(point, unit.positionXZ);
-        this.packet(attack, pulse.packet, unit, point, dir);
+        const end = { ...unit.positionXZ };
+        const dir = direction(point, end);
+        if (!this.packet(attack, pulse.packet, unit, point, dir)) continue;
         if (id !== uid && !isEnvironment(attack)) this.ports.signal({
           attack, kind: 'jump', targetId: id, point, direction: dir,
         });
-        this.ports.emitVfx?.(effect('electro_charged', point, 5, 'lightning', unit.positionXZ));
+        this.ports.emitVfx?.({ ...effect('electro_charged', point, 5, 'lightning', end), targetUids: [id] });
       }
       this.publish(source, pulse.state);
     }
   }
 
-  displace(unit: CombatEntity, dir: Vec2, distance: number) {
+  displace(unit: CombatEntity, dir: Vec2, distance: number, reason: 'knockback' | 'teleport' = 'knockback') {
     const step = reactionDisplacement(distance, this.tier(unit));
     if (!step || !unit.alive) return;
     const p = unit.positionXZ;
     const end = { x: p.x + step * dir.x, z: p.z + step * dir.z };
     unit.positionXZ = this.ports.index.clip(p, end, unit.radius);
     this.ports.index.upsert(unit);
+    if (distanceSquaredXZ(p, unit.positionXZ) > 0) this.ports.index.movement.set(unit.uid, reason);
   }
 
   private drain(attack: Attack, unit: CombatEntity, loss: number) {
@@ -210,7 +213,7 @@ export class CombatEngine {
   }
 
   private damage(attack: Attack, unit: CombatEntity, raw: number, type: DamageType, critical: boolean,
-    transform: boolean, credit?: ReactionCredit) {
+    transform: boolean, credit?: ReactionCredit, source = attack.origin) {
     const { kind, cast: { sourceId, casterId, ownerId }, stats } = attack;
     const owner: ProjectileOwner = { sourceId, casterId, ownerId, faction: isEnvironment(attack) ? 'neutral' : 'ally', kind };
     const state = this.state(unit);
@@ -225,7 +228,7 @@ export class CombatEngine {
     if (!hit) return null;
     Object.assign(unit, hit.target);
     if (!transform) this.drain(attack, unit, hit.loss);
-    this.ports.onDamage(unit, owner, hit, critical, type);
+    this.ports.onDamage(unit, owner, hit, critical, type, source ?? this.ports.index.get(casterId)?.positionXZ);
     return hit;
   }
 
@@ -236,7 +239,7 @@ export class CombatEngine {
     const raw = packet.damage * (unit.kind === 'part' ? packet.partMultiplier ?? 1 : 1);
     const point = { ...unit.positionXZ };
     const hit = this.damage(attack, unit, raw, packet.damageType, critical, true,
-      result && !packet.environment ? { run: this.ports.run(), reaction: result, packet } : undefined);
+      result && !packet.environment ? { run: this.ports.run(), reaction: result, packet } : undefined, center);
     if (!hit) return;
     if (!packet.environment) {
       const signal = { attack, targetId: unit.uid, point, direction: dir };
@@ -244,6 +247,7 @@ export class CombatEngine {
       if (hit.killed) this.ports.signal({ ...signal, kind: 'kill', wasFrozen: frozen });
     }
     if (packet.knockback) this.displace(unit, direction(center, point, dir), packet.knockback);
+    return hit;
   }
 
   aftershock(attack: Attack, packet: ReactionPacket, center: Vec2) {
@@ -286,18 +290,23 @@ export class CombatEngine {
       if (!environment) this.ports.signal({ ...signal, kind: 'reaction', reaction: result });
       const recipe = result.reaction;
       if (recipe === 'thermal_burst' || recipe === 'plasma_storm' || recipe === 'absolute_zero'
-        || recipe === 'prismatic_annihilation') this.ports.onTriune?.(unit, recipe);
-      for (const tag of result.tags) this.ports.emitVfx?.(effect(tag, point, result.packets[0]?.radius ?? 1, attack.damageType));
+        || recipe === 'prismatic_annihilation') this.ports.onTriune?.(unit, CATACLYSMS[recipe].name);
+      const targetUids = new Set(recipe === 'plasma_storm' ? [] : [unit.uid]);
       for (const packet of result.packets) {
         const victims = this.targets(point, packet.radius).slice(0, packet.maxTargets);
         for (const victim of victims) {
-          this.packet(attack, packet, victim, point, dir, result);
+          const hit = this.packet(attack, packet, victim, point, dir, result);
+          if (hit && (recipe !== 'plasma_storm' || packet.maxTargets === 3)) targetUids.add(victim.uid);
           if (victim !== unit && victim.alive && (recipe === 'absolute_zero' || recipe === 'superconduct')) {
             const status = applyReactionStatus(this.state(victim), tick, this.tier(victim), recipe, result.q);
             this.publish(victim, status.state, status.poiseLoss);
           }
         }
       }
+      for (const tag of result.tags) this.ports.emitVfx?.({
+        ...effect(tag, point, result.packets[0]?.radius ?? 1, attack.damageType, targetPoint),
+        targetUids: [...targetUids],
+      });
     }
     this.publish(unit, result.state, result.poiseLoss, result.reaction === 'electro_charged' ? attack : undefined);
     if (unit.alive && attack.slow && attack.slowTicks) slow(unit, attack.slow, tick + attack.slowTicks);

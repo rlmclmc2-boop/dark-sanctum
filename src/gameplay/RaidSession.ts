@@ -1,7 +1,7 @@
-import { CLASS_DEFS } from '../data';
+import { BOSS_DEFS, CLASS_DEFS, ENEMY_DEFS } from '../data';
 import {
   blinkDestination, checkEquipment, collectXp, compileLinks, computeStats, createArenaLayout, createRaidPortalTracker,
-  ensure, planRaidEquipmentChange, resolveEntityHit, rollLevelUpOffer, type AuthorizationState,
+  ensure, planRaidEquipmentChange, recordRaidDeathCause, resolveEntityHit, rollLevelUpOffer, type AuthorizationState,
   type Compilation, type RaidEquipmentAction, type RaidPortalProgress, type RaidSimulationFrame,
 } from '../systems';
 import type {
@@ -50,6 +50,12 @@ export class RaidSession {
   private rechargeAt = 0;
   private floatSerial = 0;
   private yaw = 0;
+  private aimYaw = 0;
+  private readonly damageLog: { tick: number; cause: string; lethal: boolean }[] = [];
+  blinkRejectedTick?: number;
+  blinkRejectReason?: 'no_charge' | 'blocked';
+
+  get bodyYaw() { return this.yaw; }
   private moving = false;
   private portal: RaidPortalProgress | null = null;
   private lastPortal = false;
@@ -88,7 +94,7 @@ export class RaidSession {
         this.text(target, 'break', 0, 0);
         this.effect(target.kind === 'part' ? 'boss_part_break' : 'poise_break', target.positionXZ);
       },
-      hit: (owner, target, raw, type, area) => this.hit(owner, target, raw, type, area),
+      hit: (owner, target, raw, type, area, source, cause) => this.hit(owner, target, raw, type, area, source, cause),
       shoot: shot => this.vm.shootEnemy(shot), rain: target => this.vm.acidRain(target),
     });
     this.vm = new SpellVM({
@@ -97,18 +103,19 @@ export class RaidSession {
       enemies: () => this.horde.entities,
       tier: unit => unit.kind === 'part' ? 'boss' : (unit as CombatEntity & { tier: EnemyTier }).tier,
       critRng: this.streams.stream('critical'), triggerRng: this.streams.stream('trigger'),
-      onDamage: (unit, owner, damage, critical, type) => this.damage(unit, owner, damage, critical, type),
-      onHostileHit: (owner, unit, raw, type) => this.horde.ai.projectileLoss(owner, this.hit(owner, unit, raw, type, false)),
+      onDamage: (unit, owner, damage, critical, type, source) => this.damage(unit, owner, damage, critical, type, source),
+      onHostileHit: (owner, unit, raw, type, source, cause) =>
+        this.horde.ai.projectileLoss(owner, this.hit(owner, unit, raw, type, false, source, cause)),
       onPoise: (unit, amount, until) => this.horde.poise(unit, amount, this.run.tick, until),
       onHeal: amount => this.text(this.player, 'heal', 2, amount),
-      onTriune: unit => this.text(unit, 'triune', 0, 0),
+      onTriune: (unit, recipeLabel) => this.text(unit, 'triune', 0, 0, null, false, 0, { recipeLabel }),
       onFusion: unit => {
         this.text(unit, 'fusion', 0, 0);
         this.urgent = true;
       },
       onCast: dir => {
         this.castUntil = this.run.tick + 9;
-        this.yaw = Math.atan2(dir.x, dir.z);
+        this.aimYaw = Math.atan2(dir.x, dir.z);
         this.effect('cast', this.player.positionXZ);
       },
       emitVfx: event => this.engine?.emitVfx(event),
@@ -183,35 +190,44 @@ export class RaidSession {
   }
 
   private text(target: CombatEntity, kind: FloatingTextEvent['kind'], tier: FloatingTextEvent['tier'],
-    amount: number, type: DamageType | null = null, critical = false, absorbed = 0) {
+    amount: number, type: DamageType | null = null, critical = false, absorbed = 0,
+    metadata?: Pick<FloatingTextEvent, 'recipeLabel' | 'sourceX' | 'sourceZ'>) {
     this.engine?.emitFloatingText({ id: this.run.raidId + ':' + ++this.floatSerial, targetUid: target.uid,
       kind, tier, damageType: type, amount, ...target.positionXZ, y: target.kind === 'boss' ? 4.3 : 1.9,
-      isCrit: critical, isKill: !target.alive, absorbed });
+      isCrit: critical, isKill: !target.alive, absorbed, ...metadata });
   }
 
   private effect(kind: string, at: Vec2, end?: Vec2) {
-    const event: RenderVfxEvent = { kind, ...at, y: 0.1, yaw: this.yaw, radius: 1.4,
+    const event: RenderVfxEvent = { kind, ...at, y: 0.1, yaw: kind === 'cast' ? this.aimYaw : this.yaw, radius: 1.4,
       endX: end?.x ?? null, endZ: end?.z ?? null, element: 'arcane', color: 0xb897ff,
       scale: 1, duration: 0.32, label: null };
     this.engine?.emitVfx(event);
   }
 
-  private damage(unit: CombatEntity, owner: ProjectileOwner, hit: Damage, critical: boolean, type: DamageType) {
+  private damage(unit: CombatEntity, owner: ProjectileOwner, hit: Damage, critical: boolean, type: DamageType,
+    source?: Vec2, cause?: string) {
     if (hit.absorbed) this.text(unit, 'shield', 2, hit.absorbed, type, false, hit.absorbed);
-    if (hit.loss) this.text(unit, 'damage', critical ? 1 : 3, hit.loss, type, critical);
+    if (hit.loss) this.text(unit, 'damage', critical ? 1 : 3, hit.loss, type, critical, 0,
+      source && { sourceX: source.x, sourceZ: source.z });
     if (hit.loss || hit.absorbed) {
       this.flashes.set(unit.uid, this.run.tick + 7);
       this.urgent = true;
     }
     if (hit.killed && unit.faction === 'enemy') this.horde.killed(unit, owner.faction === 'ally', this.run.tick);
     if (unit === this.player) {
+      if (hit.loss) {
+        const caster = this.horde.entities.find(enemy => enemy.uid === owner.casterId);
+        const def = caster && (caster.kind === 'boss' ? BOSS_DEFS[caster.templateId as keyof typeof BOSS_DEFS]
+          : ENEMY_DEFS[caster.templateId as keyof typeof ENEMY_DEFS]);
+        this.damageLog.push({ tick: this.run.tick, cause: cause || def?.name || '未知来源', lethal: hit.killed });
+      }
       this.run.hp = unit.hp;
       this.run.shield = unit.shield;
       if (!hit.killed && hit.loss) this.vm.hurt(hit.loss, unit.maxHp);
     }
   }
 
-  private hit(owner: ProjectileOwner, target: CombatEntity, raw: number, type: DamageType, area: boolean) {
+  private hit(owner: ProjectileOwner, target: CombatEntity, raw: number, type: DamageType, area: boolean, source?: Vec2, cause?: string) {
     const tick = this.run.tick;
     if (target === this.player && tick < this.invulnerableUntil) {
       if (owner.faction === 'enemy' && owner.kind !== 'environment' && raw > 0 &&
@@ -227,7 +243,7 @@ export class RaidSession {
     const hit = resolveEntityHit(owner, target, raw, type, { area });
     if (!hit) return 0;
     Object.assign(target, hit.target);
-    this.damage(target, owner, hit, false, type);
+    this.damage(target, owner, hit, false, type, source ?? this.index.get(owner.casterId)?.positionXZ, cause);
     return hit.loss;
   }
 
@@ -237,8 +253,19 @@ export class RaidSession {
     if (x || z) this.lastMoveDir = this.direction;
   }
 
+  rejectBlink(reason: NonNullable<RaidSession['blinkRejectReason']>) {
+    this.blinkRejectedTick = this.run.tick;
+    this.blinkRejectReason = reason;
+    this.urgent = true;
+  }
+
   queueBlink() {
+    if (!this.run.blinkCharges) {
+      this.rejectBlink('no_charge');
+      throw new RangeError('闪现层数不足');
+    }
     const to = blinkDestination(this.layout, this.player.positionXZ, this.player.radius, this.direction, this.lastMoveDir);
+    if (!to) this.rejectBlink('blocked');
     ensure(!this.pendingBlink && to, '前方有障碍或闪现尚未完成');
     this.pendingBlink = to;
   }
@@ -260,6 +287,7 @@ export class RaidSession {
     if (this.pendingBlink) {
       const start = p.positionXZ;
       p.positionXZ = this.pendingBlink;
+      this.index.movement.set(p.uid, 'blink');
       this.pendingBlink = undefined;
       this.index.upsert(p);
       this.invulnerableUntil = tick + blink.invulnerableTicks;
@@ -275,9 +303,14 @@ export class RaidSession {
     const slow = p.statuses.reduce((v, s) => s.kind === 'slow' ? Math.max(s.amount, v) : v, 0);
     const step = this.stats.combat.moveSpeed * Math.max(0, 1 - slow) / 60;
     const from = p.positionXZ;
-    const to = this.index.clip(from, { x: from.x + x * step, z: from.z + z * step }, p.radius);
+    const intended = { x: from.x + x * step, z: from.z + z * step };
+    const to = this.index.movement.get(p.uid) === 'blink'
+      ? this.index.clip(from, intended, p.radius) : this.index.slide(from, intended, p.radius);
     this.moving = from.x !== to.x || from.z !== to.z;
-    if (this.moving) this.tutorial.record('move');
+    if (this.moving) {
+      if (!this.index.movement.has(p.uid)) this.index.movement.set(p.uid, 'walk');
+      this.tutorial.record('move');
+    }
     p.positionXZ = to;
     this.yaw = Math.atan2(x, z);
     this.index.upsert(p);
@@ -286,6 +319,8 @@ export class RaidSession {
   combatTick() {
     const tick = ++this.run.tick;
     for (const [id, end] of this.flashes) if (end <= tick) this.flashes.delete(id);
+    this.index.movement.clear();
+    while (this.damageLog[0]?.tick <= tick - 300) this.damageLog.shift();
     this.vm.beginTick();
     this.movement(tick);
     this.horde.spawn(tick);
@@ -294,7 +329,10 @@ export class RaidSession {
     this.horde.finish(tick);
     this.run.hp = this.player.hp;
     this.run.shield = this.player.shield;
-    if (!this.player.alive || this.run.hp <= 0) return false;
+    if (!this.player.alive || this.run.hp <= 0) {
+      recordRaidDeathCause(this.run, this.damageLog.find(entry => entry.lethal)?.cause ?? '未知来源');
+      return false;
+    }
     this.vm.finishTick();
     if (this.run.progress.reactions) this.tutorial.record('reaction');
     return true;
@@ -331,7 +369,8 @@ export class RaidSession {
       x: unit.positionXZ.x, z: unit.positionXZ.z, hpRatio: unit.hp / unit.maxHp, shieldRatio: unit.shield / unit.maxHp,
       animState: flash ? 'hit' : animState, animPhase: (tick - unit.spawnTick) % 60 / 60,
       hitFlash: flash, freezeTint: 0, ditherFade: 0, isElite: false, eliteTint: null,
-      bossUid: null, partUid: null, poiseRatio: null };
+      bossUid: null, partUid: null, poiseRatio: null,
+      moveReason: unit.spawnTick === tick ? 'spawn' : this.index.movement.get(unit.uid) };
   }
 
   world(): WorldSnapshot {
@@ -340,12 +379,25 @@ export class RaidSession {
       const until = this.flashes.get(e.uid);
       return until ? { ...e, hitFlash: (until - tick) / 7 } : e;
     });
-    if (!this.loot.petGone(this.save)) entities.push(this.ally(this.pet, this.pet.uid, 0.9, this.loot.petYaw,
-      this.loot.petMoving ? 'move' : 'idle'));
-    for (const m of this.vm.minions.entities) if (m.alive) entities.push(this.ally(m, m.assetId, m.height, m.yaw, m.animState));
+    if (!this.loot.petGone(this.save)) {
+      const pet = this.ally(this.pet, this.pet.uid, 0.9, this.loot.petYaw, this.loot.petMoving ? 'move' : 'idle');
+      entities.push(this.loot.petMoving ? { ...pet, moveReason: 'walk' } : pet);
+    }
+    for (const m of this.vm.minions.entities) if (m.alive) entities.push({
+      ...this.ally(m, m.assetId, m.height, m.yaw, m.animState),
+      attackEventId: m.attackEventId,
+      attackerAims: m.kind === 'colossus' ? m.attackers.map(a => {
+        const target = a.targetUid ? this.index.get(a.targetUid) : undefined;
+        const firing = tick < (a.firingUntil ?? 0);
+        const yaw = target && !firing ? Math.atan2(target.positionXZ.x - m.positionXZ.x, target.positionXZ.z - m.positionXZ.z)
+          : a.aimYaw ?? m.yaw;
+        return { uid: a.uid, yaw, firing };
+      }) : undefined,
+    });
     return {
       tick, arena: this.layout.id, torment: this.save.activeRaid!.torment,
-      player: this.ally(this.player, 'hero-4', 1.85, this.yaw, this.moving ? 'move' : tick < this.castUntil ? 'attack' : 'idle'),
+      player: { ...this.ally(this.player, 'hero-4', 1.85, this.yaw,
+        this.moving ? 'move' : tick < this.castUntil ? 'attack' : 'idle'), aimYaw: this.aimYaw },
       entities, projectiles: this.vm.projectiles, telegraphs: this.horde.telegraphs(tick),
       lootDrops: this.loot.snapshots(this.player.positionXZ), portal: this.portalView, bossHud: this.horde.bossHud(),
       activeEffects: [...this.vm.activeEffects, ...this.horde.chestEffects()], ambientEvent: this.horde.ambientEvent(tick),

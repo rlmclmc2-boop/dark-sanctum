@@ -43,11 +43,12 @@ type Hit = {
 };
 const life = [78, 54, 48, 42];
 const names = { triune: '三相天灾', fusion: '星界巨像融合', break: '首领击破' };
-const margin = 4; // 2 px for the ink and outline, plus a 2 px gap.
+const margin = 6; // Include ink, shadow blur and the gap around each label.
 const maxVisible = 48;
 
 function textFor(hit: Hit): string {
   const { kind, isKill } = hit.event;
+  if (kind === 'triune' && hit.event.recipeLabel) return hit.event.recipeLabel;
   if (kind === 'triune' || kind === 'fusion' || kind === 'break') return names[kind];
   const value = Math.round(hit.amount);
   if (kind === 'heal') return '+' + value;
@@ -140,6 +141,7 @@ export class FloatingTextManager {
     // Batch all text writes before measuring real CJK glyphs, pseudo-elements and line boxes.
     for (const hit of this.hits) {
       if (hit.width) continue;
+      hit.node.classList.toggle('ds-player-hit', hit.event.kind === 'damage' && hit.event.targetUid === frame.heroUid);
       hit.node.textContent = textFor(hit);
       if (!hit.node.parentNode) this.host.append(hit.node);
     }

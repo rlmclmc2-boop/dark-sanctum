@@ -115,6 +115,7 @@ export class UIManager {
     this.options.root.append(this.root);
     this.overlay = new HudOverlay(this.root, action => {
       if (action === 'bag' || action === 'pause') this.modals.setTab(action === 'bag' ? 'bag' : 'links');
+      if (action === 'resume') { this.resume(); return; }
       this.send(action === 'bag' ? 'pause' : action);
     }, this.options.externalMovement ? undefined : (x, z) => {
       if (this.snapshot?.phase === 'combat') this.send('move', { x, z });
@@ -179,6 +180,9 @@ export class UIManager {
     if (changed || hud.raidId !== prev?.raidId || world === null) this.world = undefined;
     if (world) this.world = world;
     this.snapshot = hud;
+    if (hud.phase === 'result' && prev?.phase !== 'result' && this.toast.getAttribute('role') === 'status') {
+      this.dismiss();
+    }
     if (this.waitingRevision !== undefined && hud.revision >= this.waitingRevision) {
       this.waitingRevision = undefined;
       this.content.removeAttribute('aria-busy');
@@ -199,7 +203,7 @@ export class UIManager {
     this.modals.observe(hud, save, this.view.run);
     this.root.dataset.reducedMotion = String(!!save?.settings.reducedMotion);
     const sig = [hud.sessionId, hud.raidId, hud.phase, hud.revision, save?.revision, hud.phase === 'combat' ? null : this.view.run?.seq,
-      hud.tutorial.active, hud.tutorial.skipped, hud.tutorial.completed, hud.tutorial.step, !!hud.bossHud,
+      hud.tutorial.active, hud.tutorial.skipped, hud.tutorial.completed, hud.tutorial.step, !!hud.bossHud, hud.unslottedPoolCount,
       hud.levelUpOffer?.offerId, hud.levelUpOffer?.generation, hud.fullBagOffer?.candidate.uid,
       hud.recoveryState?.mode, hud.recoveryState?.canRecover, hud.recoveryState?.canCreate, hud.readOnlyReason,
       this.waitingRevision].join('|');
@@ -223,7 +227,7 @@ export class UIManager {
     const save = this.view.save?.revision === hud.revision ? this.view.save : null;
     const run = this.view.run?.raidId === hud.raidId ? this.view.run : null;
     const ctx: UIContext = {
-      hud, save, run, world: this.world, spells: this.spells, refresh: this.refresh,
+      hud, save, run, world: this.world, spells: this.spells, refresh: this.refresh, resume: this.resume,
       settings: () => { this.modals.openSettings(); this.refresh(); }, send: this.send,
     };
     const restore = bookmark(this.content);
@@ -240,13 +244,14 @@ export class UIManager {
     }
     const dialog = this.modals.render(ctx);
     const shell = hud.phase === 'sanctuary' ? this.sanctuary.render(ctx) : null;
-    const tutorial = this.modals.tutorial(ctx);
+    const tutorial = this.modals.tutorial(ctx, this.sanctuary.activeTab);
+    const arrangement = this.modals.arrangementPrompt(ctx);
     if (shell) {
       shell.inert = !!dialog;
       shell.classList.toggle('has-tutorial', !!tutorial);
     }
     if (this.overlay) this.overlay.root.inert = !!dialog;
-    this.content.replaceChildren(...[shell, tutorial, dialog].filter((n): n is HTMLElement => !!n));
+    this.content.replaceChildren(...[shell, arrangement ?? tutorial, dialog].filter((n): n is HTMLElement => !!n));
     this.content.inert = !!this.pending || this.waitingRevision !== undefined;
     const panel = dialog?.querySelector<HTMLElement>('[role=dialog]');
     const label = panel?.getAttribute('aria-label');
@@ -257,7 +262,7 @@ export class UIManager {
     }
     if (label && label !== oldDialog) {
       this.previousFocus = restore;
-      panel?.focus({ preventScroll: true });
+      (panel?.querySelector<HTMLElement>('[data-key=keep-draft]') ?? panel)?.focus({ preventScroll: true });
     } else if (label && document.activeElement === document.body) {
       // A one-shot control such as tutorial skip can disappear while the dialog stays open.
       panel?.focus({ preventScroll: true });
@@ -404,12 +409,21 @@ export class UIManager {
     else this.toastTimer = window.setTimeout(this.dismiss, 3000);
   }
 
+  private readonly resume = () => {
+    const hud = this.snapshot;
+    if (hud?.phase !== 'paused') return;
+    this.modals.requestResume({
+      hud, save: this.view.save, run: this.view.run ?? null, spells: this.spells,
+      refresh: this.refresh, resume: this.resume, settings: () => {}, send: this.send,
+    });
+  };
+
   private readonly back = () => {
     if (this.pending) { this.cancel(); return; }
     const h = this.snapshot;
     if (!h) return;
     if (this.modals.back() || (h.phase === 'sanctuary' && this.sanctuary.back())) this.refresh();
-    else if (h.phase === 'paused') this.send('resume');
+    else if (h.phase === 'paused') this.resume();
     else if (h.phase === 'fullBag' && h.fullBagOffer) this.send('decline', { uid: h.fullBagOffer.candidate.uid });
     else if (h.phase === 'combat') this.send('pause');
   };
@@ -428,6 +442,14 @@ export class UIManager {
   private readonly keydown = (event: KeyboardEvent) => {
     const dialog = this.root.querySelector<HTMLElement>('[role=alertdialog]') ?? this.content.querySelector<HTMLElement>('[role=dialog]');
     if (event.key === 'Escape') {
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      if (!event.repeat) this.back();
+      return;
+    }
+    if (event.code === 'KeyP' && this.snapshot?.phase === 'paused' && !event.isComposing && !event.altKey
+      && !event.metaKey && !event.ctrlKey
+      && !(event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable=true]'))) {
       event.stopImmediatePropagation();
       event.preventDefault();
       if (!event.repeat) this.back();

@@ -1,4 +1,4 @@
-import { LEGENDARIES, MODULE_BY_ID } from '../data';
+import { AFFIX_POOL, LEGENDARIES, MODULE_BY_ID } from '../data';
 import type {
   CommandKind, DeepReadonly, EquipmentItem, EquipSlot, EquipVisualSlot, HudSnapshot, ModuleId,
   Rarity, SaveDataV2, StatKey, V2AssetManifest, VolatileRaid, WorldSnapshot,
@@ -20,6 +20,7 @@ export interface UIContext {
   world?: WorldSnapshot | null;
   spells: SpellEditor;
   refresh(): void;
+  resume(): void;
   settings(): void;
   send(kind: CommandKind, payload?: Record<string, unknown>, confirmation?: Confirmation, onAccepted?: () => void): void;
 }
@@ -70,6 +71,10 @@ const stats: Record<StatKey, string> = {
 };
 export const slotName = (slot: EquipSlot | EquipVisualSlot) => slots[slot];
 export const rarityName = (r: Rarity) => rarity[r];
+export function formatStat(key: StatKey, value: number) {
+  const ratio = AFFIX_POOL.some(affix => affix.stat === key && affix.kind === 'ratio');
+  return ratio ? Number((value * 100).toFixed(1)) + '%' : String(Math.round(value));
+}
 export const statName = (key: StatKey) => stats[key];
 export function itemName(item: DeepReadonly<EquipmentItem>) {
   return LEGENDARIES.find(l => l.id === item.legendaryId)?.name ?? rarityName(item.rarity) + slotName(item.slot);
@@ -107,7 +112,15 @@ export function header(tabs: readonly string[], active: number, select: (index: 
   resources.forEach((key, i) => {
     const value = currency[key];
     const amount = el('span', '', icon(key === 'gold' ? 'coin' : key), el('span', 'ds-unit', labels[i]), el('b', '', value));
-    amount.setAttribute('aria-label', labels[i] + ' ' + value);
+    const tooltip = el('span', 'ds-wallet-tooltip', labels[i], ' ', value);
+    const toggle = button('', () => {
+      const open = amount.dataset.open !== 'true';
+      for (const chip of wallet.children) (chip as HTMLElement).dataset.open = 'false';
+      amount.dataset.open = String(open);
+    }, 'ds-wallet-toggle');
+    toggle.setAttribute('aria-label', labels[i] + ' ' + value);
+    toggle.title = labels[i] + ' ' + value;
+    amount.append(toggle, tooltip);
     wallet.append(amount);
   });
   const settings = button('', ctx.settings, 'ds-settings-button');

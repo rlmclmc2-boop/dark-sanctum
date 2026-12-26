@@ -18,9 +18,9 @@ const PRESETS = {
     torch: [0xff7a3b, 4.2, 7], floor: [0x242126, 0.62, 0.16], wall: 0x3b2c2a,
   },
   citadel: {
-    fog: [0x130f1c, 0.014], sky: [0xb39cd9, 0x2a1f30, 1.05],
+    fog: [0x130f1c, 0.014], sky: [0xb39cd9, 0x2a1f30, 1.22],
     key: [0xdfd4ff, 1.9, -10, 16, 5], rim: [0xe8b45a, 1.55, 9, 6, -8],
-    torch: [0xffb366, 4.8, 7.5], floor: [0x221d2b, 0.48, 0.14], wall: 0x352d42,
+    torch: [0xffb366, 4.8, 7.5], floor: [0x2d263a, 0.62, 0.09], wall: 0x352d42,
   },
 } as const;
 
@@ -196,6 +196,17 @@ const FLOOR_FINISH = /* glsl */ `
   diffuseColor.rgb = min(diffuseColor.rgb, vec3(.0466));
 `;
 
+const CUTAWAY = { depth: 0.35, halfWidth: 0.72, center: 0.55, halfHeight: 0.85, max: 0.55 } as const;
+const BAYER_4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+
+export function pillarCutawayFade(dx: number, dz: number, height: number) {
+  const smooth = (lo: number, hi: number, value: number) => THREE.MathUtils.smoothstep(value, lo, hi);
+  const screenY = 0.8660254 * dz - 0.5 * height;
+  return CUTAWAY.max * smooth(CUTAWAY.depth, 0.58, dz) * smooth(0.35, 0.72, height)
+    * (1 - smooth(0.46, CUTAWAY.halfWidth, Math.abs(dx)))
+    * (1 - smooth(0.59, CUTAWAY.halfHeight, Math.abs(screenY + CUTAWAY.center)));
+}
+
 const MASONRY_FINISH = /* glsl */ `
   float h = vArenaPos.y;
   float a = vArenaUv.x;
@@ -234,14 +245,17 @@ const MASONRY_FINISH = /* glsl */ `
     #endif
   #endif
   diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.166,.084,.033)*(.4+.6*wear),plate);
-  // Pitch is fixed at 60 degrees. Project only the fragments between the
-  // camera and the hero onto the silhouette, leaving the base fully legible.
-  vec2 delta = vArenaPos.xz - uFocus;
-  float screenY = .8660254 * delta.y - .5 * h;
-  float range = length(vec2(delta.x, max(0.,abs(screenY+.51)-.57)));
-  float fade = (1.-smoothstep(.83,1.48,range)) * smoothstep(.12,.42,h) * step(0.,delta.y);
-  float threshold = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))));
-  if (threshold < fade) discard;
+  {
+    vec2 delta = vArenaPos.xz - uFocus;
+    float screenY = .8660254 * delta.y - .5 * h;
+    float fade = ${CUTAWAY.max} * smoothstep(${CUTAWAY.depth},.58,delta.y) * smoothstep(.35,.72,h)
+      * (1.-smoothstep(.46,${CUTAWAY.halfWidth},abs(delta.x)))
+      * (1.-smoothstep(.59,${CUTAWAY.halfHeight},abs(screenY+${CUTAWAY.center})));
+    ivec2 cell = ivec2(mod(floor(gl_FragCoord.xy), 4.));
+    const float bayer[16] = float[16](${BAYER_4.map(value => (value + 1).toFixed(1)).join(',')});
+    if (bayer[cell.y * 4 + cell.x] / 16. <= fade) discard;
+    totalEmissiveRadiance *= 1. - fade;
+  }
 `;
 interface Atmosphere {
   texture: string;
@@ -260,8 +274,8 @@ const AIR: Record<ArenaId, Atmosphere[]> = {
     { type: 'sconce', texture: 'fire_ember', count: 32, mobile: 16, color: 0xffaa5c, size: [.08,.18], opacity: .45, speed: .6 },
   ],
   marsh: [
-    { type: 'mist', texture: 'smoke_steam', count: 60, mobile: 24, color: 0x9fd9c4, size: [.55,1.1], opacity: .22, speed: .08 },
-    { type: 'rain', texture: 'soft_glow', count: 110, mobile: 44, color: 0x74d8c8, size: [.025,.85], opacity: .24, speed: 1.65 },
+    { type: 'mist', texture: 'smoke_steam', count: 38, mobile: 16, color: 0x9fd9c4, size: [1.0,1.85], opacity: .13, speed: .08 },
+    { type: 'rain', texture: 'soft_glow', count: 80, mobile: 32, color: 0x74d8c8, size: [.025,.85], opacity: .24, speed: 1.65 },
   ],
   foundry: [
     { type: 'cinder', texture: 'fire_ember', count: 85, mobile: 32, color: 0xff8a3d, size: [.06,.14], opacity: .55, speed: .3 },
@@ -269,7 +283,7 @@ const AIR: Record<ArenaId, Atmosphere[]> = {
   ],
   citadel: [
     { type: 'ash', texture: 'prism_star', count: 80, mobile: 32, color: 0xe8a848, size: [.07,.16], opacity: .45, speed: .09 },
-    { type: 'shaft', texture: 'soft_glow', count: 6, mobile: 3, color: 0xe8a848, size: [2.5,18], opacity: .065, speed: .02 },
+    { type: 'shaft', texture: 'soft_glow', count: 6, mobile: 3, color: 0xe8a848, size: [2.5,18], opacity: .040, speed: .02 },
   ],
 };
 
@@ -555,8 +569,8 @@ export class EnvironmentBuilder {
     }
   }
 
-  render(world: WorldSnapshot, heatWaves?: Float32Array): void {
-    const { player, tick, ambientEvent } = world;
+  render(world: WorldSnapshot, heatWaves?: Float32Array, player: Readonly<{ x: number; z: number }> = world.player): void {
+    const { tick, ambientEvent } = world;
     if (heatWaves && !this.reduced) this.heat.value.set(heatWaves);
     else this.heat.value.fill(0);
     this.focus.value.set(player.x, player.z);

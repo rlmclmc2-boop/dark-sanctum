@@ -24,6 +24,7 @@ export class RaidLoot {
   readonly petPosition: Vec2 = { x: -1.15, z: 0.35 };
   petYaw = 0;
   petMoving = false;
+  private following = false;
   candidate?: GroundItem;
 
   constructor(private readonly index: SpatialIndex, private readonly streams: LootStreams) {}
@@ -85,7 +86,7 @@ export class RaidLoot {
 
   petGone(save: SaveDataV2) { return save.activeRaid!.protected.some(entry => entry.reason === 'escort'); }
 
-  petContact(player: Vec2, save: SaveDataV2, run: VolatileRaid, utility: MetaUtilityStats) {
+  petContact(player: Vec2, save: SaveDataV2, run: VolatileRaid, utility: MetaUtilityStats, playerYaw = 0) {
     if (this.petGone(save)) return;
     const raid = save.activeRaid!, pet = PET_DEFS[raid.petId], pos = this.petPosition;
     const room = bagUsed(raid, run) < utility.bagCapacity;
@@ -97,15 +98,25 @@ export class RaidLoot {
         !(pet.collectCommon && room && d.kind === 'equipment' && !isSpecial(d.item.rarity))) continue;
       if (!closest || byPet(d, closest) < 0) closest = d;
     }
-    const to = closest?.position ?? player;
-    const dx = to.x - pos.x, dz = to.z - pos.z;
-    const distance = Math.hypot(dx, dz);
-    this.petMoving = distance > (closest ? pet.contactRadius : 1.25);
-    if (this.petMoving) {
-      const scale = Math.min(1, pet.moveSpeed / 60 / distance);
-      this.petYaw = Math.atan2(dx, dz);
-      pos.x += dx * scale;
-      pos.z += dz * scale;
+    const follow = raid.petId === 'pet-4';
+    const sin = Math.sin(playerYaw), cos = Math.cos(playerYaw);
+    const radius = 0.22;
+    const anchor = follow ? this.index.project({
+      x: player.x - 0.95 * sin + 0.85 * cos, z: player.z - 0.95 * cos - 0.85 * sin,
+    }, radius) : player;
+    const to = closest?.position ?? anchor;
+    const distance = Math.sqrt(distanceSquaredXZ(to, pos));
+    if (closest) this.following = false;
+    else if (follow) this.following = this.following ? distance >= 0.75 : distance > 1.65;
+    const shouldMove = closest ? distance > pet.contactRadius : follow ? this.following : distance > 1.25;
+    this.petMoving = false;
+    if (shouldMove) {
+      // Ease toward the anchor while retaining full speed for pickups and long returns.
+      const speed = follow && !closest ? Math.min(pet.moveSpeed, distance * 5) : pet.moveSpeed;
+      const next = this.index.steer(raid.petId, pos, this.index.project(to, radius), speed / 60, radius);
+      this.petMoving = distanceSquaredXZ(next, pos) > 1e-12;
+      if (this.petMoving) this.petYaw = Math.atan2(next.x - pos.x, next.z - pos.z);
+      Object.assign(pos, next);
     }
     return closest && distanceSquaredXZ(closest.position, pos) <= pet.contactRadius ** 2 ? closest : undefined;
   }

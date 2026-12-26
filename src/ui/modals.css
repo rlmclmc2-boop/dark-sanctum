@@ -367,3 +367,12 @@
   .ds-pause-head:has(.ds-skip-tutorial) .ds-segments { order: 1; flex-basis: 100%; max-width: none; }
 }
 
+
+.ds-recap-earned {
+  margin-bottom: 12px;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--ds-accent-bronze-hover);
+  font-variant-numeric: tabular-nums;
+}
+.ds-recap-earned p { color: var(--ds-accent-bronze-hover); }
+.ds-arrange-prompt { padding-inline: 8px; gap: 8px; }

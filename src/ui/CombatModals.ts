@@ -1,14 +1,14 @@
 import {
-  AFFIX_POOL, ARENAS, DUO_BOONS, EQUIP_SLOTS, LEGENDARIES, MODULE_BY_ID, PET_DEFS, isSpecial, slotFor,
+  ARENAS, DUO_BOONS, EQUIP_SLOTS, LEGENDARIES, MODULE_BY_ID, PET_DEFS, isSpecial, slotFor,
 } from '../data';
 import { compileLinks, duoEligible } from '../systems/RuleCompiler';
 import { itemBonuses } from '../systems/StatCalculator';
 import type {
   DeepReadonly, DuoId, EquipmentItem, EquipSlot, GameSettings, HudSnapshot, ModuleId, PetId,
-  RuleOverrides, SaveDataV2, StatKey, UpgradeChoice, VolatileRaid,
+  RaidRecap, RuleOverrides, SaveDataV2, StatKey, UpgradeChoice, VolatileRaid,
 } from '../types/game';
 import {
-  button, el, icon, itemFlags, itemName, moduleIcon, rarityName, segments, slotName, statName,
+  button, el, formatStat, icon, itemFlags, itemName, moduleIcon, rarityName, segments, slotName, statName,
   type UIContext,
 } from './shared';
 
@@ -161,11 +161,11 @@ function moduleText(id: ModuleId) {
 
 function choiceContent(choice: Choice) {
   switch (choice.kind) {
-    case 'module': return { glyph: moduleIcon(choice.id), name: MODULE_BY_ID[choice.id].name, effect: moduleText(choice.id) };
+    case 'module': return { glyph: moduleIcon(choice.id), name: choice.id === 'trig_kill' ? '击杀触发' : MODULE_BY_ID[choice.id].name, effect: moduleText(choice.id) };
     case 'duo': return { glyph: icon('duo'), name: DUO_BOONS.find(d => d.id === choice.id)!.name, effect: duoEffects[choice.id] };
     case 'expand': return { glyph: icon('soul'), name: '铭刻扩展', effect: '第 ' + (choice.chain + 1) + ' 链增加一格' };
     case 'stat': return { glyph: icon(({ maxHp: 'clothes', armor: 'shoes', spellPower: 'weapon', elementalMastery: 'amulet' })[choice.stat]),
-      name: statName(choice.stat) + ' +' + choice.value, effect: '立即生效，本局有效' };
+      name: statName(choice.stat) + ' +' + choice.value, effect: '本局有效' };
   }
 }
 
@@ -175,7 +175,7 @@ function tutorialSkip(ctx: UIContext) {
   return key(button('跳过引导', () => ctx.send('tutorial', { action: 'skip' }), 'ds-quiet ds-skip-tutorial'), 'skip-tutorial');
 }
 
-function levelUp(ctx: UIContext, index: number, select: (index: number) => void) {
+function levelUp(ctx: UIContext, index: number, select: (index: number) => void, acquired: () => void) {
   const offer = ctx.hud.levelUpOffer;
   const skip = tutorialSkip(ctx);
   if (!offer?.choices.length) return smallDialog('正在读取升级选择', '本局已暂停。',
@@ -191,8 +191,14 @@ function levelUp(ctx: UIContext, index: number, select: (index: number) => void)
     const { name, effect, glyph } = choiceContent(choice);
     const card = key(button('', () => select(i), 'ds-upgrade-option'), 'offer-' + i);
     card.setAttribute('aria-pressed', String(i === index));
+    const module = choice.kind === 'module' ? MODULE_BY_ID[choice.id] : undefined;
+    const requirement = module?.kind === 'summon' ? '占用 ' + module.cost + ' 编制'
+      : module?.kind === 'trigger' ? module.id === 'trig_cwdt' ? '需要首格' : module.id === 'trig_kill'
+        ? '击杀触发，需置于两法术之间' : '需置于两法术之间'
+      : module?.kind === 'modifier' ? '需要左侧法术' : '';
     card.append(el('span', 'ds-upgrade-symbol', glyph, choice.kind === 'duo' && '双重机制'),
-      el('strong', '', name), el('span', 'ds-muted', effect));
+      el('strong', '', name), el('span', '', module ? '获得组件，需编入法阵' : '立即生效'),
+      el('span', 'ds-muted', requirement || effect));
     cards.append(card);
   });
   const detail = column('upgrade-detail');
@@ -205,20 +211,23 @@ function levelUp(ctx: UIContext, index: number, select: (index: number) => void)
     const value = ctx.hud.stats[current.stat];
     detail.append(note(statName(current.stat) + '　' + value + ' → ' + (value + current.value)));
   } else {
-    detail.append(note('将获得一份' + MODULE_BY_ID[current.id].name + '，暂停后可编入法阵。'));
+    const { name, effect } = choiceContent(current);
+    detail.append(note('获得' + name + '后，可暂停战斗并编入法阵。'), note(effect));
   }
   const banReason = !bansLeft ? '本局禁用次数已用尽。' : current.kind !== 'module' || current.id === 'core_ember'
     ? '只能禁用余烬火球以外的普通模块。' : undefined;
-  const rerollReason = !rerollsLeft ? '本局重随次数已用尽。' : undefined;
+  const rerollReason = rerollsLeft ? undefined : ctx.hud.utility.rerolls > 0 ? '本局重随次数已用尽' : '尚未解锁';
+  const confirm = current.kind === 'expand' ? '扩展第 ' + (current.chain + 1) + ' 链'
+    : (current.kind === 'module' ? '获得' : '选择 ') + choiceContent(current).name;
   detail.append(note([rerollReason ?? '重随保留双重机制。', banReason ?? '禁用后立即替换，本局不再抽到此模块。'].join('　')));
   const payload = { offerId, generation };
   return dialog('升级选择', 'upgrade',
     el('header', 'ds-dialog-head', el('h2', '', '升级选择'), el('span', 'ds-muted', '等级 ', offer.level,
       '　待选 ', offer.remainingLevelUps, ' 次'), skip), cards, detail,
     el('footer', 'ds-dialog-actions',
-      button('重随 ' + rerollsLeft, () => ctx.send('reroll', payload), 'ds-secondary', rerollReason),
+      button(rerollReason === '尚未解锁' ? '重随尚未解锁' : '重随 ' + rerollsLeft, () => ctx.send('reroll', payload), 'ds-secondary', rerollReason),
       button('禁用 ' + bansLeft, () => ctx.send('ban', { ...payload, index }), 'ds-secondary', banReason),
-      button('确认选择', () => ctx.send('choose', { ...payload, index }), 'ds-primary')));
+      button(confirm, () => ctx.send('choose', { ...payload, index }, undefined, current.kind === 'module' ? acquired : undefined), 'ds-primary')));
 }
 
 function stats(item: Item, level: number, carried: boolean) {
@@ -233,8 +242,7 @@ function amounts(item: Item, level: number, carried: boolean, equipped?: Item, e
   list.append(el('div', '', '属性', el('span', '', '原值'), el('span', '', '本局'), current && el('span', '', '换装差')));
   const fields = new Set([...Object.keys(full), ...Object.keys(current ?? {})] as StatKey[]);
   for (const field of fields) {
-    const ratio = AFFIX_POOL.some(f => f.stat === field && f.kind === 'ratio');
-    const format = (n: number) => Number((n * (ratio ? 100 : 1)).toFixed(2)) + (ratio ? '%' : '');
+    const format = (n: number) => formatStat(field, n);
     const delta = (projected[field] ?? 0) - (current?.[field] ?? 0);
     list.append(el('div', '', statName(field), el('span', '', format(full[field] ?? 0)),
       el('span', '', format(projected[field] ?? 0)), current && el('span', delta < 0 ? 'ds-danger' : 'ds-boon-ready',
@@ -370,6 +378,9 @@ function bagView(ctx: UIContext, state: BagSelection) {
       itemName(item), ' +', item.rank, itemFlags(item)), el('span', 'ds-muted', status));
     return row;
   }
+  const wallet = run?.currency ?? hud.currency;
+  left.append(heading('本局易失货币'), note(
+    `金币 ${wallet.gold}　碎片 ${wallet.shards}　余烬 ${wallet.embers}　结晶 ${wallet.crystals}`));
   const available = items.filter(replaceable);
   if (offer) {
     left.append(heading('待拾取'), el('p', '', label(offer.candidate)), heading('可换出装备'));
@@ -460,6 +471,10 @@ interface RecentRaid {
   kills: number;
 }
 
+export function recapAchievementLines(recap?: RaidRecap) {
+  return recap?.newlyEarnedAchievements.map(({ name, embers }) => `${name}　+${embers} 余烬`) ?? [];
+}
+
 function settlement(ctx: UIContext, recent?: RecentRaid) {
   const { save, hud } = ctx;
   const receipt = save?.lastSettlement;
@@ -477,6 +492,18 @@ function settlement(ctx: UIContext, recent?: RecentRaid) {
     previous && '　' + clock(previous.elapsed) + '　击杀 ' + previous.kills));
   const left = column('settlement-summary');
   const right = column('settlement-gear');
+  const recap = receipt.recap ?? hud.lastRecap;
+  const earned = recapAchievementLines(recap);
+  if (earned.length) left.append(el('section', 'ds-recap-earned', heading('新达成纪事'),
+    ...earned.map(line => el('p', '', line))));
+  const journalReady = save.permanent.achievements.earned.some(id => !save.permanent.achievements.claimed.includes(id));
+  if (journalReady) left.append(note('圣所纪事有可领取奖励'));
+  if (receipt.outcome === 'death' && recap) {
+    left.append(heading('阵亡回顾'),
+      note('距首次撤离窗 ' + Math.max(0, Math.ceil(recap.secondsToFirstWindow)) + ' 秒'),
+      note('致死来源　' + (recap.causeOfDeath ?? '未知')),
+      note('未编入组件 ' + recap.unslottedModules + ' 个'));
+  }
   const returned = new Set(receipt.returned);
   const lost = new Set(receipt.lost);
   const pending = new Set(save.permanent.pending.filter(i => returned.has(i.uid)).map(i => i.uid));
@@ -497,7 +524,7 @@ function settlement(ctx: UIContext, recent?: RecentRaid) {
   } else left.append(note('本局易失货币与未兑现战果已失去。'));
   if (success) {
     left.append(heading('折磨进度'), note('已开放至' + tierName(receipt.unlocked)));
-    if (previous?.save) {
+    if (!recap && previous?.save) {
       const earned = save.permanent.achievements.earned.filter(n => !previous.save!.permanent.achievements.earned.includes(n));
       if (earned.length) left.append(note('新达成 ' + earned.length + ' 项纪事，可在圣所领取奖励。'));
     }
@@ -576,13 +603,34 @@ function settingsView(ctx: UIContext, draft: GameSettings, close: () => void) {
       button('应用设置', () => ctx.send('settings', { settings: { ...draft } }, undefined, close), 'ds-primary')));
 }
 
-const prompts = [
-  '确认默认出装，点击出征', '移动并闪现，自动施法击败敌人', '触发元素反应后，暂停查看法阵',
-  '撤离圈开启后，入圈防守至撤离', '在熔炉回收装备，再去星图升级',
-];
+const offElement = (id: ModuleId) => {
+  const def = MODULE_BY_ID[id];
+  return def.kind === 'core' && ['ice', 'water', 'lightning'].includes(def.damageType);
+};
 
 export class CombatModals {
   private tab: Tab = 'links';
+  private continueDraft = false;
+  private acquiredInRaid?: string;
+
+  requestResume(ctx: UIContext) {
+    if (!ctx.spells.hasDraft(ctx)) return ctx.send('resume');
+    this.continueDraft = true;
+    ctx.refresh();
+  }
+
+  arrangementPrompt(ctx: UIContext) {
+    if (ctx.hud.phase !== 'combat' || !ctx.hud.raidId || this.acquiredInRaid !== ctx.hud.raidId) return null;
+    return el('aside', 'ds-tutorial ds-tutorial-combat ds-arrange-prompt' +
+      (ctx.hud.bossHud ? ' ds-tutorial-boss' : ''),
+      button('暂停并编排法阵', () => {
+        this.setTab('links');
+        ctx.send('pause', {}, undefined, () => { this.acquiredInRaid = undefined; });
+      }, 'ds-secondary'), button('稍后', () => {
+        this.acquiredInRaid = undefined;
+        ctx.refresh();
+      }, 'ds-quiet'), tutorialSkip(ctx));
+  }
   private settingsOpen = false;
   private draft?: GameSettings;
   private gear: BagSelection = { open: false };
@@ -605,6 +653,10 @@ export class CombatModals {
   }
 
   back() {
+    if (this.continueDraft) {
+      this.continueDraft = false;
+      return true;
+    }
     if (this.settingsOpen) {
       this.settingsOpen = false;
       this.draft = undefined;
@@ -617,13 +669,25 @@ export class CombatModals {
     return false;
   }
 
-  tutorial(ctx: UIContext) {
+  tutorial(ctx: UIContext, sanctuaryTab: number) {
     const { phase, tutorial, bossHud } = ctx.hud;
     if (this.settingsOpen || (phase !== 'sanctuary' && phase !== 'combat')) return null;
     const skip = tutorialSkip(ctx);
     if (!skip) return null;
+    let prompt: string;
+    if (phase === 'sanctuary') {
+      if (tutorial.step === 1 && sanctuaryTab !== 0) return el('aside', 'ds-tutorial ds-tutorial-sanctuary', skip);
+      prompt = tutorial.step === 1 ? '确认默认出装，点击出征' : '查看可领取纪事和带回的装备';
+    } else if (tutorial.step <= 2) prompt = '移动并闪现，自动施法击败敌人';
+    else if (tutorial.step >= 4) prompt = '前往光圈，留在圈内完成撤离';
+    else if (ctx.hud.links.some(link => link.slots.some(module => offElement(module.id)))) {
+      prompt = '让不同元素命中同一敌人';
+    } else {
+      const inPool = ctx.run?.pool.some(module => offElement(module.id));
+      prompt = inPool ? '暂停战斗，将新法术编入空链' : '升级时寻找冰、水或雷法术';
+    }
     const bar = el('aside', 'ds-tutorial ds-tutorial-' + phase,
-      el('span', '', prompts[tutorial.step - 1]), skip);
+      el('span', '', prompt), skip);
     bar.classList.toggle('ds-tutorial-boss', !!bossHud);
     bar.setAttribute('aria-label', '新手引导，第 ' + tutorial.step + ' 步');
     return bar;
@@ -636,6 +700,8 @@ export class CombatModals {
       this.session = hud.sessionId;
       this.recent = undefined;
       this.previousPhase = undefined;
+      this.continueDraft = false;
+      this.acquiredInRaid = undefined;
       this.gear = { open: false };
       this.picked.clear();
       this.settingsOpen = false;
@@ -657,12 +723,26 @@ export class CombatModals {
     this.observe(hud, save, run);
     const changed = phase !== this.previousPhase;
     this.previousPhase = phase;
+    if (phase === 'paused' && this.tab === 'links') this.acquiredInRaid = undefined;
     if (phase === 'fullBag' && (changed || this.candidate !== hud.fullBagOffer?.candidate.uid)) {
       this.gear = { open: true };
       this.tab = 'bag';
     }
     this.candidate = hud.fullBagOffer?.candidate.uid;
     const paused = phase === 'paused' || phase === 'fullBag';
+    if (paused && this.continueDraft) {
+      const blocked = ctx.spells.resumeBlock(ctx);
+      return smallDialog('法阵尚未生效', blocked ?? '保存法阵后继续，或放弃本次修改。',
+        key(button('返回编排', () => { this.continueDraft = false; this.setTab('links'); ctx.refresh(); }, 'ds-quiet'), 'keep-draft'),
+        button('放弃修改并继续', () => {
+          ctx.send('resume', {}, undefined, () => { ctx.spells.discard(ctx); this.continueDraft = false; });
+        }, 'ds-secondary'),
+        button('保存并继续', () => ctx.spells.submit(ctx, () => {
+          this.continueDraft = false;
+          ctx.send('resume');
+        }), 'ds-primary', blocked));
+    }
+    if (!paused) this.continueDraft = false;
     if (!paused && phase !== 'sanctuary') {
       this.settingsOpen = false;
       this.draft = undefined;
@@ -681,7 +761,8 @@ export class CombatModals {
       const identity = JSON.stringify([raidId, offer?.offerId, offer?.generation]);
       if (this.offerKey !== identity || !offer?.choices[this.selected]) this.selected = 0;
       this.offerKey = identity;
-      return levelUp(ctx, this.selected, i => { this.selected = i; ctx.refresh(); });
+      return levelUp(ctx, this.selected, i => { this.selected = i; ctx.refresh(); },
+        () => { this.acquiredInRaid = raidId ?? undefined; });
     }
     return paused ? this.pause(ctx) : null;
   }
@@ -705,7 +786,7 @@ export class CombatModals {
         lines: ['立即按阵亡结算。携入装备、已魂绑装备、安全袋与已完成护送会保留。',
           '易失货币、白绿蓝装备、未完成护送与未兑现的战果都会失去。'],
       }), 'ds-quiet ds-danger'),
-      !full && key(button('继续', () => ctx.send('resume'), 'ds-secondary'), 'resume'));
+      !full && key(button('继续', ctx.resume, 'ds-secondary'), 'resume'));
     const view = this.tab === 'links' ? ctx.spells.render(ctx)
       : this.tab === 'bag' ? bagView(ctx, this.gear) : petView(ctx, this.picked);
     const { left, right } = view;

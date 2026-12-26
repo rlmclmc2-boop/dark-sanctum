@@ -264,15 +264,16 @@ export class V2Renderer implements V2EnginePorts {
       this.updateMotion();
     }
     if (!this.paused) this.soundscape(world, changed);
-    this.scene.setCameraTarget(world.player);
     // Simulated time includes the sub-tick remainder. Resizes and paused redraws consume no time.
     const now = (world.tick + interpolation) / 60;
     const dt = this.paused || this.frameTime < 0 ? 0 : Math.min(.05, Math.max(0, now - this.frameTime));
     this.frameTime = now;
     this.crowd.render(world, interpolation, dt, this.vfx);
+    const foot = this.crowd.getPlayerFootPosition() ?? world.player;
+    this.scene.setCameraTarget(foot);
     renderer.info.reset();
     this.vfx.render(world, interpolation, this.scene.getPlayfieldRect().height * renderer.getPixelRatio(), dt, renderer);
-    this.env.render(world, this.vfx.heatWaves);
+    this.env.render(world, this.vfx.heatWaves, foot);
     this.scene.render(() => this.vfx!.renderWarnings(renderer, camera, world.telegraphs));
   }
 

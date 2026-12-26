@@ -254,7 +254,7 @@ body, #app { overflow: hidden; background: var(--ds-bg-void); }
 .ds-action > .ds-summary { margin-inline-end: auto; max-height: 100%; }
 .ds-action > .ds-primary { min-width: 144px; }
 .ds-portrait {
-  height: 244px;
+  height: 220px;
   display: grid;
   position: relative;
   place-items: end center;
@@ -319,18 +319,6 @@ body, #app { overflow: hidden; background: var(--ds-bg-void); }
   gap: 12px;
 }
 .ds-loading { top: 44%; pointer-events: auto; }
-.ds-ui:has(.ds-shell) .ds-toast[role=status] {
-  top: calc(var(--ds-sat) + 64px);
-  left: auto;
-  right: calc(var(--ds-sar) + 16px);
-  transform: none;
-  padding-block: 6px;
-}
-@media (min-width: 900px), (orientation: landscape) and (max-height: 500px) {
-  .ds-ui:has(.ds-shell.has-tutorial) .ds-toast[role=status] {
-    max-width: max(120px, calc((100% - var(--ds-sal) - var(--ds-sar) - 320px) / 2));
-  }
-}
 .ds-toast[role=alert] { color: var(--ds-crimson-text); box-shadow: 0 6px 22px #0007, inset 3px 0 var(--ds-crimson); padding-block: 2px; pointer-events: auto; }
 .ds-toast > button { flex: none; }
 @keyframes ds-arrive { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
@@ -343,7 +331,6 @@ body, #app { overflow: hidden; background: var(--ds-bg-void); }
 }
 @media (max-width: 899px) and (orientation: portrait), (max-width: 899px) and (min-height: 501px) {
   :root { --ds-column-pad: 0px; }
-  .ds-ui:has(.ds-shell) .ds-toast[role=status] { top: calc(var(--ds-sat) + 96px); }
   .ds-shell {
     grid-template-rows: 88px minmax(0, 1fr) 64px;
     row-gap: 12px;
@@ -419,7 +406,6 @@ body, #app { overflow: hidden; background: var(--ds-bg-void); }
   .ds-shell > .ds-action { grid-column: 2; grid-row: 3; position: relative; padding: 4px 8px; gap: 8px; }
   .ds-action > .ds-primary { min-width: 96px; padding-inline: 10px; }
   .ds-action > .ds-summary { font-size: 13px; line-height: 18px; }
-  .ds-portrait { height: 118px; }
   .ds-confirm { padding: 14px; gap: 10px; }
 }
 @media (max-width: 365px) {
@@ -507,4 +493,46 @@ body, #app { overflow: hidden; background: var(--ds-bg-void); }
 @media (orientation: landscape) and (max-height: 500px) {
   .ds-ui.has-error .ds-tutorial-sanctuary { top: calc(var(--ds-sat) + 116px); }
   .ds-ui.has-error:has(.ds-tutorial-combat) .ds-toast { top: calc(var(--ds-sat) + 114px); }
+}
+
+.ds-nowrap, .ds-pending-modules { white-space: nowrap; }
+.ds-link-row .ds-slot-fixed { border-style: double; color: var(--ds-text-secondary); }
+.ds-link-row .ds-slot-gap { border-style: dashed; color: var(--ds-text-secondary); }
+.ds-link-row .ds-slot-target { outline: 2px solid #89d5ac; outline-offset: -4px; }
+.ds-hero-pane .ds-gear-slots { gap: 5px; }
+.ds-ui:has(.ds-shell) .ds-toast[role=status],
+.ds-ui.has-error:has(.ds-shell) .ds-toast[role=alert] {
+  top: auto;
+  bottom: calc(var(--ds-sab) + 84px);
+  left: auto;
+  right: max(32px, var(--ds-sar));
+  transform: none;
+}
+.ds-wallet > span { position: relative; min-height: 44px; }
+.ds-wallet-toggle.ds-wallet-toggle {
+  position: absolute;
+  inset: 0;
+  min-width: 44px;
+  background: transparent;
+  border: 0;
+}
+.ds-wallet-tooltip {
+  display: none;
+  position: absolute;
+  z-index: 3;
+  top: 100%;
+  right: 0;
+  padding: 4px 8px;
+  background: var(--ds-surface-raised);
+}
+.ds-wallet > [data-open=true] .ds-wallet-tooltip { display: block; }
+
+.ds-wallet > span:first-child .ds-wallet-tooltip { left: 0; right: auto; }
+@media (orientation: landscape) and (max-height: 500px) {
+  .ds-nav > button { padding-inline: 1px; white-space: nowrap; }
+}
+@media (max-width: 899px) and (orientation: portrait) {
+  .ds-ui:has(.ds-toast:not([hidden])) .ds-shell:not(.has-drawer) + .ds-tutorial-sanctuary {
+    bottom: calc(var(--ds-sab) + 144px);
+  }
 }
