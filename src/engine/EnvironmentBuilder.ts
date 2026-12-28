@@ -753,7 +753,7 @@ const SANCTUARY_MOODS: Readonly<Record<ArenaId, SanctuaryMood>> = {
   crypt: {
     fogColor: 0x0c101c, fogDensity: 0.068,
     sky: 0x8ea8dc, ground: 0x1a1522, hemiIntensity: 0.88,
-    keyColor: 0xcce0ff, keyIntensity: 2.15,
+    keyColor: 0xffe9d4, keyIntensity: 2.15,
     rimColor: 0x62bcf4, rimIntensity: 1.75,
     brazierColor: 0xff943d, shaftColor: 0x7ba8e4, runeColor: 0xc69c58, emberColor: 0xff9b4a,
     floorTint: 0x2a2e3c, wallTint: 0x353746,
@@ -1161,7 +1161,8 @@ export class SanctuaryStage {
   private readonly key = new THREE.DirectionalLight(0xcce0ff, 2.15);
   private readonly rim = new THREE.DirectionalLight(0x62bcf4, 1.75);
   private readonly brazierLights: THREE.PointLight[];
-  private readonly staffLight = new THREE.PointLight(0xe8a848, 3.6, 4.8, 2);
+  private readonly staffLight = new THREE.PointLight(0xe8a848, 3.2, 4.8, 2);
+  private readonly faceFill = new THREE.PointLight(0xffe6cc, 2.8, 7.2, 1.4);
   private readonly floorMat: THREE.MeshStandardMaterial;
   private readonly wallMat: THREE.MeshStandardMaterial;
   private readonly pillarGroup = new THREE.Group();
@@ -1221,7 +1222,8 @@ export class SanctuaryStage {
       return l;
     });
     this.staffLight.position.set(0.45, 1.62, 0.25);
-    this.scene.add(this.staffLight);
+    this.faceFill.position.set(0.35, 1.32, 2.75);
+    this.scene.add(this.staffLight, this.faceFill);
 
     // 1. Weathered Sanctum stone floor extending gracefully into arena fog.
     const floorGeom = new THREE.PlaneGeometry(34, 34);
@@ -1517,7 +1519,7 @@ export class SanctuaryStage {
       if (this.disposed) { lease.release(); return; }
       const ch = buildStageCharacter(lease, 1.85, true, 0.72);
       ch.root.position.set(0, 0.22, 0);
-      ch.root.rotation.y = -0.18;
+      ch.root.rotation.y = 0.16;
       this.scene.add(ch.root);
       this.hero = ch;
     }, () => {
@@ -1546,8 +1548,8 @@ export class SanctuaryStage {
       }
       if (this.pet) disposeStageCharacter(this.pet);
       const ch = buildStageCharacter(lease, 0.90, false, 0.74);
-      ch.root.position.set(-0.90, 0.14, 0.26);
-      ch.root.rotation.y = 0.38;
+      ch.root.position.set(-1.15, 0.14, 0.22);
+      ch.root.rotation.y = 0.42;
       this.scene.add(ch.root);
       this.pet = ch;
       this.loadedPetId = next;
@@ -1617,13 +1619,13 @@ export class SanctuaryStage {
     for (const u of this.flameUniforms) u.uTime.value = t;
     for (const u of this.orbMoteUniforms) u.uTime.value = t;
 
-    // Dramatic Gothic Sanctum altar camera (pitch 29 deg, responsive to desktop/mobile aspect).
+    // Warm, well-framed Gothic Sanctum altar camera (pitch 20 deg, generous full-body distance).
     const aspect = Math.max(0.35, canvasWidth / Math.max(1, canvasHeight));
-    const pitch = 29 * STAGE_RAD;
-    const dist = aspect < 1 ? 5.65 + (1 - aspect) * 3.1 : aspect < 1.45 ? 5.55 + (1.45 - aspect) * 1.15 : 5.45;
-    const swayX = this.reduced ? 0 : Math.sin(t * 0.34) * 0.09;
-    const swayY = this.reduced ? 0 : Math.cos(t * 0.27) * 0.03;
-    const targetY = 0.90;
+    const pitch = 20 * STAGE_RAD;
+    const dist = aspect < 1 ? 7.80 + (1 - aspect) * 2.4 : aspect < 1.45 ? 7.50 + (1.45 - aspect) * 1.0 : 7.35;
+    const swayX = this.reduced ? 0 : Math.sin(t * 0.34) * 0.08;
+    const swayY = this.reduced ? 0 : Math.cos(t * 0.27) * 0.025;
+    const targetY = 0.92;
     this.camera.position.set(swayX, targetY + dist * Math.sin(pitch) + swayY, dist * Math.cos(pitch));
     this.camera.lookAt(0, targetY, 0);
     this.camera.updateMatrixWorld();
@@ -1647,8 +1649,8 @@ export class SanctuaryStage {
             j.bone.rotateOnAxis(j.ay, 2.2 * sway * STAGE_RAD);
             break;
           case 'Head':
-            j.bone.rotateOnAxis(j.ay, (6.0 + 3.2 * Math.sin(t * 0.62)) * STAGE_RAD)
-              .rotateOnAxis(j.ax, (1.4 * breath - 2.0) * STAGE_RAD);
+            j.bone.rotateOnAxis(j.ay, (-4.0 + 2.6 * Math.sin(t * 0.62)) * STAGE_RAD)
+              .rotateOnAxis(j.ax, (1.2 * breath + 5.0) * STAGE_RAD);
             break;
           case 'UpperArm_L':
             j.bone.rotateOnAxis(j.az, (11 + 1.8 * staffWave) * STAGE_RAD)
