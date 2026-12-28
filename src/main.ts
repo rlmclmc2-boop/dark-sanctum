@@ -168,6 +168,7 @@ async function bootstrap() {
     if (recovery.open) controller.pauseForGraphics();
     root.replaceChildren();
     ui = new UIManager({ root, commands: controller, readView: () => controller.readView(), externalMovement: true,
+      visit: page => controller.visit(page),
       project: (x, y, z) => renderer.projectWorldToCss(x, y, z) });
     ui.mount();
     const hud = ui.hud!;

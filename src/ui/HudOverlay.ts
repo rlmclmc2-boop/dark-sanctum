@@ -244,8 +244,11 @@ export class HudOverlay {
     if (!this.live() || e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
     if ((e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true]')) return;
     if (e.code === 'Space') {
-      if ((e.target as HTMLElement)?.closest?.('button')) return;
+      // UI-11: Space always blinks in combat. A focused HUD button is released instead of swallowing the key.
+      const host = e.target instanceof Element ? e.target.closest('button') : null;
+      if (host && !host.closest('.ds-hud')) return;
       e.preventDefault();
+      if (host instanceof HTMLElement) host.blur();
       if (!e.repeat) this.onAction('blink');
     } else if (movementKeys.has(e.code)) {
       e.preventDefault();
@@ -418,7 +421,7 @@ export class HudOverlay {
       this.lastUpdate = snapshot.tick;
       setText(this.stats, time(snapshot.elapsedSeconds) + '　折磨 ' + tiers[snapshot.torment] + '　击杀 ' + snapshot.kills);
       setText(this.legion, '军团 ' + snapshot.minionCount + '/' + snapshot.minionCap);
-      setText(this.items, '易失装备 ' + snapshot.volatileCount + '　保留 ' + snapshot.protectedCount);
+      setText(this.items, '易失 ' + snapshot.volatileCount + '　永存 ' + snapshot.protectedCount);
       this.xp.update('等级 ' + snapshot.level + ' 经验 ' + Math.round(snapshot.xp) + '/' + Math.round(snapshot.xpNext),
         snapshot.xp / Math.max(1, snapshot.xpNext), '等级 ' + snapshot.level);
     }
@@ -598,13 +601,13 @@ export class HudOverlay {
       if (box.width && box.height) blocked.push(box);
     }
     this.placeHints(hints, blocked);
-    this.placeAuraBadges(world?.entities ?? [], project, r);
+    this.placeAuraBadges(world?.entities ?? [], project, r, blocked);
     this.floatingText.update({ sessionId: this.session, tick, project, rect: r, obstacles: blocked,
       importantTargets: important, heroUid: player?.uid ?? '', reducedMotion: this.reduced.matches ||
         !!this.settings?.reducedMotion || !!this.root.closest('[data-reduced-motion="true"]') });
   }
 
-  private placeAuraBadges(entities: readonly RenderEntitySnapshot[], project: ProjectPoint, rect: HudRect) {
+  private placeAuraBadges(entities: readonly RenderEntitySnapshot[], project: ProjectPoint, rect: HudRect, blocked: HudRect[]) {
     const auraMeta: Record<'fire' | 'water' | 'ice' | 'lightning' | 'frozen', string> = {
       fire: '火', water: '水', ice: '冰', lightning: '雷', frozen: '冻',
     };
@@ -633,8 +636,11 @@ export class HudOverlay {
     let count = 0;
     for (const c of candidates) {
       if (count >= limit) break;
-      if (placed.some(pt => Math.abs(pt.x - c.x) < 28 && Math.abs(pt.y - c.y) < 18)) continue;
+      if (placed.some(pt => Math.abs(pt.x - c.x) < 28 && Math.abs(pt.y - c.y) < 22)) continue;
       placed.push({ x: c.x, y: c.y });
+      // Register the rune strip (20px pips, 2px gaps, bottom-centred) so floating text never lands on it.
+      const stripWidth = c.labels.length * 22 - 2;
+      blocked.push({ x: c.x - stripWidth / 2 - 2, y: c.y - 22, width: stripWidth + 4, height: 24 });
       const node = this.auraBadges[count] ??= (() => {
         const div = element(this.labels, 'ds-enemy-auras');
         div.setAttribute('aria-hidden', 'true');

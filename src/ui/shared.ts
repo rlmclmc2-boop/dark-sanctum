@@ -1,6 +1,6 @@
 import { AFFIX_POOL, LEGENDARIES, MODULE_BY_ID } from '../data';
 import type {
-  CommandKind, DeepReadonly, EquipmentItem, EquipSlot, EquipVisualSlot, HudSnapshot, ModuleId,
+  CommandKind, DeepReadonly, Element, EquipmentItem, EquipSlot, EquipVisualSlot, HudSnapshot, ModuleId,
   Rarity, SaveDataV2, StatKey, V2AssetManifest, VolatileRaid, WorldSnapshot,
 } from '../types/game';
 import type { SpellEditor } from './SpellEditor';
@@ -94,6 +94,20 @@ export function moduleIcon(id: ModuleId) {
   const glyph = icon(id);
   if (element) glyph.style.color = `var(--ds-el-${element}, var(--ds-accent-bronze))`;
   return glyph;
+}
+
+export type BadgeElement = Element | 'frozen';
+const elementLabels: Record<BadgeElement, string> = {
+  fire: '火', water: '水', ice: '冰', lightning: '雷', frozen: '冻',
+};
+// UI-22: an element mark is an inline colored glyph plus its plain-text name, never a filled chip.
+export function elementBadge(element: BadgeElement | null | undefined): HTMLSpanElement | null {
+  if (!element) return null;
+  const glyph = icon('el_' + element);
+  glyph.classList.add('ds-el-icon');
+  const badge = el('span', 'ds-el-badge', glyph, elementLabels[element]);
+  badge.dataset.element = element;
+  return badge;
 }
 
 const resources = ['embers', 'crystals', 'shards', 'gold'] as const;

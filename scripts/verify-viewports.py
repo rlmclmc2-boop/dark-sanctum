@@ -561,7 +561,11 @@ class Audit:
                 if attempt == 3:
                     raise
                 self.page.wait_for_timeout(150)
-        self.button("放弃本局").click()
+        abandon = self.button("放弃本局")
+        if abandon.count() == 0 or not abandon.first.is_visible():
+            self.button("设置").click()
+            abandon.wait_for(state="visible", timeout=3000)
+        abandon.click()
         self.button("确认放弃").click()
         self.button("返回圣所").click()
         picker = self.page.get_by_role("group", name="选择战场", exact=True)

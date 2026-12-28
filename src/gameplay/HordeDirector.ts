@@ -112,7 +112,17 @@ export class HordeDirector {
         });
       });
       this.ai.moveParts(unit);
+      this.ports.emitVfx?.({
+        ...effect('boss_spawn', point, def.radius * 2.2, 'dark'),
+        y: 0.25, color: 0xd93829, duration: 0.75, label: templateId,
+      });
       this.ports.onWarning();
+    } else if (tier === 'elite') {
+      const tint = 'tint' in def ? Number.parseInt(def.tint.slice(1), 16) : 0xbf91ff;
+      this.ports.emitVfx?.({
+        ...effect('elite_spawn', point, def.radius * 1.8, 'damageType' in def ? def.damageType : 'arcane'),
+        y: 0.22, color: tint, duration: 0.45,
+      });
     }
     return true;
   }
@@ -121,7 +131,12 @@ export class HordeDirector {
     const window = extractionWindow(this.layout.id, tick);
     if (!window) {
       if (this.layout.extraction) {
+        const prev = this.layout.extraction;
         this.layout.extraction = null;
+        this.ports.emitVfx?.({
+          ...effect('portal_close', prev, prev.radius, 'arcane'),
+          y: 0.25, color: 0x50c7ff, duration: 0.5,
+        });
         this.ports.onWarning();
       }
       return;
@@ -130,7 +145,13 @@ export class HordeDirector {
     this.windowStart = window.start;
     this.layout.extraction = sampleArenaPosition(this.layout, this.ports.player.positionXZ, 'extraction',
       this.ports.rng, this.occupied());
-    if (this.layout.extraction) this.ports.onWarning();
+    if (this.layout.extraction) {
+      this.ports.emitVfx?.({
+        ...effect('portal_open', this.layout.extraction, this.layout.extraction.radius, 'arcane'),
+        y: 0.25, color: 0xf3ba52, duration: 0.65,
+      });
+      this.ports.onWarning();
+    }
   }
 
   spawn(tick: number): void {
@@ -160,6 +181,10 @@ export class HordeDirector {
         const position = { x: p.x, z: p.z };
         this.chests.push({ uid: 'chest/' + tick, position });
         this.layout.chests.push(position);
+        this.ports.emitVfx?.({
+          ...effect('chest_spawn', position, 1.1, 'physical'),
+          y: 0.35, color: 0xf3ba52, duration: 0.45,
+        });
       }
     }
   }
@@ -167,16 +192,18 @@ export class HordeDirector {
   private startEruption(tick: number) {
     const { player, rng } = this.ports;
     const points: Vec2[] = [];
-    const attempt = (angle: number, distance: number) => {
+    const attempt = (angle: number, distance: number, minGapSq = 1.8 * 1.8) => {
       const x = player.positionXZ.x + Math.cos(angle) * distance;
       const z = player.positionXZ.z + Math.sin(angle) * distance;
       const point = { x, z };
-      if (points.some(p => distanceSquaredXZ(p, point) < 1e-8)) return;
+      if (points.some(p => distanceSquaredXZ(p, point) < minGapSq)) return;
       if (isLegalDisk(this.layout, { ...point, radius: magma.radius })) points.push(point);
     };
     for (let i = 0; i < 32 && points.length < magma.points; i++) attempt(rng() * Math.PI * 2, rng() * magma.range);
     for (let d = 0; d <= magma.range && points.length < magma.points; d += .5)
       for (let n = 0; n < 72 && points.length < magma.points; n++) attempt(n * Math.PI / 36, d);
+    for (let d = 0; d <= magma.range && points.length < magma.points; d += .5)
+      for (let n = 0; n < 72 && points.length < magma.points; n++) attempt(n * Math.PI / 36, d, 1e-8);
     this.craters = points;
     this.eruptionTick = tick + magma.windupTicks;
     this.ports.onWarning();
@@ -185,6 +212,12 @@ export class HordeDirector {
   private environment(tick: number) {
     if (this.layout.id === 'marsh' && tick >= rain.intervalTicks
         && rain.pulseOffsets.some(offset => tick % rain.intervalTicks === offset)) {
+      if (tick % rain.intervalTicks === 0) {
+        this.ports.emitVfx?.({
+          ...effect('acid_rain_pulse', this.ports.player.positionXZ, 6, 'water'),
+          y: 0.35, duration: 0.5,
+        });
+      }
       for (const u of this.ports.index.all()) {
         if (!u.alive || u.faction === 'neutral') continue;
         u.statuses.push({ kind: 'slow', amount: rain.slow, expiry: tick + rain.slowTicks });
@@ -255,6 +288,10 @@ export class HordeDirector {
       if (distanceSquaredXZ(player.positionXZ, chest.position) > WAVE_RULES.chestOpenRadius ** 2) { i++; continue; }
       this.chests.splice(i, 1);
       this.layout.chests.splice(i, 1);
+      this.ports.emitVfx?.({
+        ...effect('chest_open', chest.position, 1.8, 'physical'),
+        y: 0.45, color: 0xf6d783, duration: 0.55,
+      });
       this.ports.onDrop({ uid: chest.uid, tick, source: 'chest', playerKill: false }, chest.position);
     }
   }

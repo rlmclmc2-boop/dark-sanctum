@@ -69,7 +69,7 @@ const mageStance = (speed: number) => speed >= 5.4 ? 0.18 : Math.min(0.58, 0.389
 interface ActorEffects {
   actorFx(kind: 'step' | 'soul' | 'tear' | 'staff' | 'rift' | 'star',
     x: number, y: number, z: number, color: number, dx?: number, dz?: number): void;
-  staffOrb?(x: number, y: number, z: number, cast: number): void;
+  staffOrb?(x: number, y: number, z: number, cast: number, color?: number): void;
 }
 
 const enum Gait { Mage, Pet, Leap, Sprint, Spirit, March, Trot, Satellite, Turret }
@@ -451,9 +451,10 @@ function surface(source: THREE.Material, asset: V2Asset, state?: THREE.Vector4, 
   if (!(source instanceof THREE.MeshStandardMaterial)) throw new Error('角色材质无效，请重试');
   const mat = source.clone();
   mat.metalness = asset.pbr?.metallicFactor ?? (source.metalness < 1 ? source.metalness : 0.02);
-  mat.roughness = THREE.MathUtils.clamp(asset.pbr?.roughnessFactor ?? source.roughness ?? 0.72, 0.25, 1);
+  const minRough = !state || state.w < 0.75 ? 0.36 : 0.25;
+  mat.roughness = THREE.MathUtils.clamp(asset.pbr?.roughnessFactor ?? source.roughness ?? 0.72, minRough, 1);
   mat.envMapIntensity = 0.65;
-  mat.customProgramCacheKey = () => state ? 'ds_actor_pose_v5' : 'ds_enemy_instances_v5';
+  mat.customProgramCacheKey = () => state ? 'ds_actor_pose_v6' : 'ds_enemy_instances_v6';
   mat.onBeforeCompile = shader => {
     if (state) {
       shader.uniforms.uActor = { value: state };
@@ -579,33 +580,47 @@ function surface(source: THREE.Material, asset: V2Asset, state?: THREE.Vector4, 
         }
       `)
       .replace('#include <opaque_fragment>', `
-        float edge = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.0);
-        if (vActor.w == 2.0) {
+        vec3 viewDir = normalize(vViewPosition);
+        float ndv = clamp(abs(dot(normal, viewDir)), 0.0, 1.0);
+        float rimTight = pow(1.0 - ndv, 2.8);
+        float upBias = 0.45 + 0.55 * clamp(normal.y, 0.0, 1.0);
+        if (vActor.w > 1.75 && vActor.w < 2.25) {
           float luma = dot(outgoingLight, vec3(0.213, 0.715, 0.072));
           outgoingLight = mix(outgoingLight, vec3(1.0, 0.95, 0.85) * (0.04 + 1.15 * luma), 0.78);
         }
-        vec3 ice = outgoingLight * vec3(0.42, 0.85, 1.18) + vec3(0.04, 0.24, 0.48) * (0.32 + edge);
+        vec3 ice = outgoingLight * vec3(0.46, 0.78, 1.08) + vec3(0.10, 0.44, 0.72) * (0.12 + 0.95 * rimTight);
         outgoingLight = mix(outgoingLight, ice, vActor.y);
-        outgoingLight *= 1.0 + 1.65 * vActor.x;
-        outgoingLight += (vec3(0.145, 0.128, 0.11) + 0.44 * edge) * vActor.x;
-        if (vWindup > 0.05 && vActor.w == 0.0) {
-          float pulse = 0.7 + 0.3 * sin(vClock * 18.0);
-          outgoingLight += vec3(1.6, 0.16, 0.08) * edge * vWindup * pulse;
+        float hitRim = pow(1.0 - ndv, 1.7);
+        outgoingLight = mix(outgoingLight, outgoingLight * 1.38 + vec3(0.14, 0.11, 0.09), vActor.x * 0.62);
+        outgoingLight += vec3(0.95, 0.84, 0.68) * hitRim * vActor.x * 0.72;
+        if (vActor.w < 0.25) {
+          outgoingLight += vec3(0.18, 0.24, 0.34) * rimTight * upBias * 0.42;
+        } else if (vActor.w < 0.75) {
+          float partPulse = 0.46 + 0.14 * sin(vClock * 4.5);
+          outgoingLight += vec3(0.48, 0.28, 0.10) * rimTight * upBias * partPulse;
         }
-        // Ally edge and the etched armour are composited after hit and ice tint.
-        if (vActor.w > 0.0) outgoingLight += vec3(0.05, 0.65, 1.1) * (0.018 + edge * 0.76);
-        if (vActor.w >= 3.0) {
+        if (vWindup > 0.05 && vActor.w < 0.75) {
+          float pulse = 0.72 + 0.28 * sin(vClock * 18.0);
+          outgoingLight += vec3(1.15, 0.14, 0.06) * rimTight * vWindup * pulse;
+        }
+        // Player focal studio rim and ally faction separation are composited after hit and ice tint.
+        if (vActor.w > 1.25 && vActor.w < 1.75) {
+          outgoingLight += vec3(0.45, 0.78, 1.0) * rimTight * upBias * 0.58 + vec3(0.16, 0.12, 0.06) * pow(1.0 - ndv, 4.0) * 0.35;
+        } else if (vActor.w >= 0.75) {
+          outgoingLight += vec3(0.10, 0.62, 1.0) * (0.01 + rimTight * 0.68);
+        }
+        if (vActor.w >= 2.75) {
           vec2 glyph = vec2(abs(vBody.z), vBody.y);
           float chest = abs(glyph.x + abs(glyph.y - 0.57) * 0.62 - 0.097);
           float shoulder = abs(abs(glyph.x - 0.213) + abs(glyph.y - 0.68) - 0.068);
           float cut = 1.0 - smoothstep(0.007, 0.017, min(chest, shoulder));
-          outgoingLight += cut * mix(vec3(0.11,0.85,1.4), vec3(1.4,0.84,0.24), step(chest,shoulder));
+          outgoingLight += cut * mix(vec3(0.14, 0.80, 1.25), vec3(1.25, 0.80, 0.26), step(chest, shoulder));
         }
         if (vDeath.x > 0.0) {
-          vec3 coal = vDeath.y < 0.5 ? vec3(3.6,0.48,0.045)
-                    : vDeath.y < 1.5 ? vec3(0.26,1.7,3.1) : vec3(1.17,0.39,3.2);
-          outgoingLight *= 1.0 - smoothstep(0.14,0.88,vDeath.x)*0.86;
-          outgoingLight += burnEdge * coal + 0.7 * pow(burnEdge, 4.0);
+          vec3 coal = vDeath.y < 0.5 ? vec3(2.4, 0.38, 0.04)
+                    : vDeath.y < 1.5 ? vec3(0.22, 1.25, 2.2) : vec3(0.95, 0.34, 2.2);
+          outgoingLight *= 1.0 - smoothstep(0.14, 0.88, vDeath.x) * 0.86;
+          outgoingLight += burnEdge * coal + 0.45 * pow(burnEdge, 4.0);
         }
         #include <opaque_fragment>
       `);
@@ -833,8 +848,9 @@ class Actor {
     this.foot = measured.foot;
     this.height = measured.height;
     if (!skin) this.support = supportVertices(model.scene, this.foot, this.height);
-    this.state.w = kind === 'colossus' ? 4 : kind === 'minion' ?
-      (id === GUARD ? 3 : id === GHOST ? 2 : 1) : kind === 'player' ? 1 : 0;
+    this.state.w = kind === 'colossus' ? 4 : kind === 'minion'
+      ? (id === GUARD ? 3 : id === GHOST ? 2 : 1)
+      : kind === 'player' ? 1.5 : kind === 'part' ? 0.5 : 0;
     const own = (source: THREE.Material) => {
       const material = surface(source, asset, this.state, this.height, this.animation, this.poseAnim, this.foot);
       if (this.state.w >= 3) material.color.multiply(new THREE.Color(0x86bfd8));
@@ -1041,14 +1057,15 @@ class Actor {
     if (!tip || !arm) return;
     const [upper, lower, hand] = arm;
     const aim = m.pose.yaw + m.chestAim;
-    const forward = m.cast > 0 ? 0.15 * m.cast : 0.09 * m.cast;
+    const forward = m.cast > 0 ? 0.21 * m.cast : 0.09 * m.cast;
+    const liftArc = m.cast > 0 ? 0.05 * m.cast : 0;
     if (Math.abs(forward) > 1e-4) {
       upper.bone.getWorldPosition(hip);
       lower.bone.getWorldPosition(knee);
       hand.bone.getWorldPosition(ankle);
       axis.subVectors(ankle, hip).normalize();
       bendPlane.subVectors(knee, hip).addScaledVector(axis, -direction.subVectors(knee, hip).dot(axis));
-      target.copy(ankle).add(direction.set(forward * Math.sin(aim), 0, forward * Math.cos(aim)));
+      target.copy(ankle).add(direction.set(forward * Math.sin(aim), liftArc, forward * Math.cos(aim)));
       wristRotation.copy(hand.bone.getWorldQuaternion(rotation));
       shoulderBase.copy(upper.bone.quaternion);
       solveChain(upper, lower, hand, target, bendPlane);
@@ -1078,7 +1095,7 @@ class Actor {
     if (lift > 0) this.offsetJoint(hand, 0, lift, 0);
   }
 
-  update(m: Motion, reduced: boolean, fx?: ActorEffects) {
+  update(m: Motion, reduced: boolean, fx?: ActorEffects, castColor = 0xffc475) {
     const { e, pose: p } = m;
     const h = heightOf(e);
     const factor = h / this.height;
@@ -1119,8 +1136,8 @@ class Actor {
     if (this.kind === 'player' && this.staffTip && fx) {
       const { mesh, index } = this.staffTip;
       mesh.getVertexPosition(index, point).applyMatrix4(mesh.matrixWorld);
-      fx.staffOrb?.(point.x, point.y, point.z, Math.max(0, m.cast));
-      if (m.staffFlash) fx.actorFx('staff', point.x, point.y, point.z, 0xffdf86, Math.sin(m.castYaw), Math.cos(m.castYaw));
+      fx.staffOrb?.(point.x, point.y, point.z, Math.max(0, m.cast), castColor);
+      if (m.staffFlash) fx.actorFx('staff', point.x, point.y, point.z, castColor, Math.sin(m.castYaw), Math.cos(m.castYaw));
     }
   }
 
@@ -1142,7 +1159,7 @@ class GhostTrail {
       new Float32Array(source.geometry.attributes.position.count * 3), 3).setUsage(THREE.DynamicDrawUsage));
     if (source.geometry.index) geometry.setIndex(source.geometry.index.clone());
     const material = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending,
+      transparent: true, depthWrite: false, toneMapped: true, blending: THREE.AdditiveBlending,
       uniforms: { age: { value: 0 } },
       vertexShader: `
         varying vec3 eye;
@@ -1158,11 +1175,13 @@ class GhostTrail {
         varying vec3 eye;
         flat varying float layer;
         void main() {
+          gl_FragColor = vec4(0.0);
           vec3 n = normalize(cross(dFdx(eye), dFdy(eye)));
-          float rim = pow(1.0 - abs(dot(n,normalize(eye))), 1.8);
-          float fade = pow(max(0.0, 1.0 - age / (0.23 + layer * 0.055)), 1.62);
-          vec3 col = mix(vec3(0.012,0.51,0.88),vec3(1.0,0.62,0.11),smoothstep(.34,.91,rim));
-          gl_FragColor = vec4(col, (0.105+0.49*rim)*fade);
+          float rim = pow(1.0 - abs(dot(n, normalize(eye))), 2.1);
+          float fade = pow(max(0.0, 1.0 - age / (0.20 + layer * 0.03)), 1.65);
+          vec3 col = mix(vec3(0.03, 0.50, 0.88), vec3(0.95, 0.62, 0.16), smoothstep(0.38, 0.90, rim));
+          gl_FragColor = vec4(col, (0.06 + 0.42 * rim) * fade);
+          #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
     });
@@ -1196,7 +1215,7 @@ class GhostTrail {
 
   update(dt: number, reduced: boolean) {
     this.age += dt;
-    if (reduced || this.age >= 0.34) this.mesh.count = 0;
+    if (reduced || this.age >= 0.28) this.mesh.count = 0;
     this.mesh.material.uniforms.age.value = this.age;
   }
 
@@ -1231,7 +1250,7 @@ class ShoulderThreads {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(pairs, 3));
     geometry.setIndex(indices);
     const material = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending,
+      transparent: true, depthWrite: false, toneMapped: true, blending: THREE.AdditiveBlending,
       uniforms: { clock: { value: 0 } },
       vertexShader: `
         uniform float clock;
@@ -1242,10 +1261,10 @@ class ShoulderThreads {
           gold = mod(float(gl_InstanceID), 2.0);
           float t = position.y;
           float angle = t*9.4 - clock*3.9 + gold*3.14159;
-          float radius = 0.13 + 0.15*sin(t*3.14159);
+          float radius = 0.13 + 0.14*sin(t*3.14159);
           vec3 path = vec3(radius*cos(angle), 1.46+t*2.68, radius*sin(angle));
           vec4 v = modelViewMatrix * instanceMatrix * vec4(path, 1.0);
-          v.x += position.x * (0.075 + 0.055*sin(t*3.14159));
+          v.x += position.x * (0.055 + 0.032*sin(t*3.14159));
           gl_Position = projectionMatrix * v;
         }`,
       fragmentShader: `
@@ -1253,11 +1272,14 @@ class ShoulderThreads {
         varying vec2 strand;
         flat varying float gold;
         void main() {
-          float core = exp(-strand.x*strand.x*22.0);
-          float halo = (1.0-smoothstep(0.0,1.0,abs(strand.x)));
+          gl_FragColor = vec4(0.0);
+          float core = exp(-strand.x*strand.x*26.0);
+          float halo = 1.0 - smoothstep(0.0, 1.0, abs(strand.x));
           float life = sin(strand.y*3.14159) * (0.78+0.22*sin(strand.y*16.0-clock*6.0));
-          vec3 hue = mix(vec3(0.04,0.72,1.0),vec3(1.0,0.59,0.12),gold);
-          gl_FragColor = vec4(hue+core*0.31,(0.68*core+0.32*halo)*life);
+          vec3 hue = mix(vec3(0.05,0.68,0.96),vec3(0.92,0.56,0.14),gold);
+          vec3 col = min(vec3(1.15), hue * 0.85 + vec3(0.28, 0.25, 0.20) * core);
+          gl_FragColor = vec4(col,(0.62*core+0.26*halo)*life);
+          #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
     });
@@ -1308,7 +1330,7 @@ class Marks {
     this.code.setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('mark', this.code);
     const mat = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, depthTest: true, toneMapped: false,
+      transparent: true, depthWrite: false, depthTest: true, toneMapped: !upright,
       blending: upright ? THREE.AdditiveBlending : THREE.NormalBlending,
       uniforms: { rune: { value: null }, ember: { value: null }, clock: { value: 0 } },
       vertexShader: `
@@ -1340,49 +1362,68 @@ class Marks {
                      mix(markHash(i + vec2(0.0, 1.0)), markHash(i + vec2(1.0, 1.0)), f.x), f.y);
         }
         void main() {
+          gl_FragColor = vec4(0.0);
           float mode = vMark.x;
           float r = length(p);
-          float aa = max(0.005, fwidth(r) * 0.8);
-          vec3 cyan = vec3(0.08, 0.571, 1.0);
-          vec3 gold = vec3(1.0, 0.55, 0.14);
-          vec3 rgb = vec3(0.004, 0.002, 0.006);
+          float aa = max(0.004, fwidth(r) * 0.9);
+          vec3 cyan = vec3(0.065, 0.565, 1.0);
+          vec3 gold = vec3(0.565, 0.332, 0.098);
+          vec3 rgb = vec3(0.008, 0.006, 0.012);
           float a = atan(p.y, p.x + 0.00001);
-          float flow = 0.5 + 0.5*sin(2.0*a + 1.7*clock);
-          float mist = 0.5 + 0.5*sin(5.0*a - clock*2.4 + 1.2*flow);
+          float mist = 0.5 + 0.5 * sin(5.0 * a - clock * 2.2);
           float smoke = markNoise(p * 3.4 + vec2(clock * 0.4, -clock * 0.3)) * 0.65
                       + markNoise(p * 7.2 - vec2(clock * 0.55, clock * 0.35)) * 0.35;
-          float alpha;
+          float alpha = 0.0;
           if (mode < 0.5) {
-            alpha = (0.50*exp(-2.6*r*r)+0.40*exp(-9.0*r*r)) * (1.0-smoothstep(0.65,1.0,r));
+            rgb = vec3(0.008, 0.006, 0.012);
+            alpha = (0.68 * exp(-4.2 * r * r) + 0.32 * exp(-12.0 * r * r)) * (1.0 - smoothstep(0.68, 1.0, r));
           } else if (mode < 3.5) {
-            float radius = 0.78 + 0.028 * mist + 0.012 * sin(clock*2.1);
-            float outer = wisp(r-radius, 0.028+aa*0.65) * (0.18+0.56*flow);
-            float inner = wisp(r-0.66-0.028*flow,0.025+aa*0.55) * (0.12+0.44*mist);
+            // Architectural azure-gold double arc + 4 outward cardinal ticks + forward chevron.
+            float outer = 1.0 - smoothstep(0.012, 0.012 + aa, abs(r - 0.84));
+            float inner = 1.0 - smoothstep(0.009, 0.009 + aa, abs(r - 0.72));
             vec2 q = abs(p);
-            float ticks = wisp(min(q.x, q.y),0.028+aa) * wisp(max(q.x,q.y)-0.88,0.072);
-            float notch = wisp(r-0.84,0.056)*pow(abs(cos(a*3.0)),32.0);
-            float brass = max(inner, notch);
-            if (mode == 2.0) brass = max(brass, ticks);
-            if (mode == 3.0) {
-              float t = clock * 0.72;
-              vec2 ringUV = mat2(cos(t), sin(t), -sin(t), cos(t)) * p * 0.61 + 0.5;
-              brass = max(brass, texture2D(rune, ringUV).a * 0.68);
+            float ticks = (1.0 - smoothstep(0.015, 0.015 + aa, min(q.x, q.y)))
+                        * step(0.84, r) * (1.0 - smoothstep(0.93, 0.93 + aa, r));
+            float fwdY = smoothstep(-0.96, -0.93, p.y) * (1.0 - smoothstep(-0.86, -0.83, p.y));
+            float fwdChevron = (1.0 - smoothstep(0.012, 0.012 + aa, abs(abs(p.x) - (p.y + 0.95) * 0.85))) * fwdY;
+            float goldLayer = max(inner, ticks);
+            if (mode == 2.0) {
+              float brackets = (1.0 - smoothstep(0.011, 0.011 + aa, abs(r - 0.94)))
+                             * (1.0 - smoothstep(0.45, 0.52, abs(sin(2.0 * a))));
+              goldLayer = max(goldLayer, brackets);
             }
-            rgb = mix(cyan, gold, brass/(0.001+outer+brass));
-            alpha = max(outer, brass) + (0.06+0.11*mist)*wisp(r-radius,0.16);
+            if (mode == 3.0) {
+              float t = clock * 0.62;
+              vec2 ringUV = mat2(cos(t), sin(t), -sin(t), cos(t)) * p * 0.66 + 0.5;
+              float filigree = texture2D(rune, ringUV).a * 0.42 * (1.0 - smoothstep(0.66, 0.74, r));
+              goldLayer = max(goldLayer, filigree);
+            }
+            float cyanLayer = max(outer, fwdChevron);
+            rgb = mix(cyan, gold, goldLayer / (0.001 + cyanLayer + goldLayer));
+            alpha = max(cyanLayer, goldLayer);
           } else if (mode < 6.5) {
-            float ringW = 0.095 + 0.05 * smoke;
-            float aura = wisp(r - (0.68 + 0.06 * sin(a * 3.0 + clock * 1.4)), ringW);
-            float innerGlow = exp(-r * r * 2.6) * (0.28 + 0.35 * smoke);
-            rgb = mode == 4.0 ? vec3(0.32, 0.78, 1.15)
-                : (mode == 5.0 ? vec3(1.15, 0.30, 0.08) : vec3(0.62, 0.32, 1.18));
-            alpha = (aura * (0.45 + 0.55 * smoke) + innerGlow) * (0.62 + 0.25 * mist);
+            // Restrained elemental elite aura seated cleanly around the threat ring.
+            float ringW = 0.055 + 0.025 * smoke;
+            float aura = wisp(r - 0.90, ringW) * (0.55 + 0.45 * smoke);
+            rgb = mode == 4.0 ? vec3(0.24, 0.68, 0.96)
+                : (mode == 5.0 ? vec3(0.92, 0.28, 0.08) : vec3(0.54, 0.26, 0.92));
+            alpha = aura * (0.72 + 0.22 * mist);
           } else if (mode < 7.5) {
-            // Subtle smoky dark-crimson menace shadow (replaces harsh 4-point sticker brackets).
-            float smear = exp(-r * r * 2.3) * (0.65 + 0.55 * smoke);
-            float wispRim = wisp(r - 0.64 - 0.08 * (smoke - 0.5), 0.17) * (0.35 + 0.65 * smoke);
-            rgb = mix(vec3(0.06, 0.01, 0.015), vec3(0.58, 0.05, 0.03), smoothstep(0.25, 0.85, smoke + wispRim * 0.5));
-            alpha = (smear * 0.55 + wispRim * 0.45) * (1.0 - smoothstep(0.62, 0.98, r));
+            // Muted rust-crimson broken threat ring with 6 crisp inward-pointing teeth aligned to facing yaw.
+            float rearAngle = abs(atan(p.x, p.y + 0.00001));
+            float solidArc = smoothstep(0.32, 0.38, rearAngle);
+            float ringStroke = (1.0 - smoothstep(0.013, 0.013 + aa, abs(r - 0.84))) * solidArc;
+            float toothSpan = clamp((rearAngle - 0.42) / (3.141593 - 0.42), 0.0, 1.0);
+            float tri = 1.0 - abs(2.0 * fract(toothSpan * 3.0) - 1.0);
+            float innerEdge = 0.84 - 0.13 * max(0.0, (tri - 0.30) / 0.70);
+            float teeth = (1.0 - smoothstep(-aa, aa, innerEdge - r))
+                        * (1.0 - smoothstep(-aa, aa, r - 0.84))
+                        * smoothstep(0.40, 0.46, rearAngle) * step(0.30, tri);
+            float line = max(ringStroke, teeth);
+            float innerOcclusion = exp(-r * r * 2.4) * 0.10;
+            vec3 threatCol = mix(vec3(0.262, 0.020, 0.012), vec3(0.694, 0.039, 0.022), smoothstep(0.50, 0.84, vMark.y));
+            rgb = mix(vec3(0.04, 0.008, 0.008), threatCol, line);
+            alpha = max(line, innerOcclusion);
           } else if (mode > 10.5) {
             if (mode < 11.5) {
               rgb = vec3(.74,.28,.11);
@@ -1399,10 +1440,13 @@ class Marks {
                 : mode < 15.5 ? q.x+q.y : mode < 16.5 ? r : mode < 17.5 ? star
                 : max(q.x * .89 - p.y * .51, p.y);
               float edge = mode > 17.5 ? .42 : .61;
-              alpha = wisp(shape-edge,.07+aa) + .24 * (1.-smoothstep(edge-.18,edge,shape));
-              rgb = mode < 13.5 ? vec3(.36,.79,1.0) : mode < 14.5 ? vec3(1.0,.37,.12)
+              float stroke = wisp(shape-edge,.065+aa) + .26 * (1.-smoothstep(edge-.16,edge,shape));
+              float backing = (1.0 - smoothstep(edge + 0.05, edge + 0.16 + aa, shape)) * 0.72;
+              vec3 sigilRgb = mode < 13.5 ? vec3(.36,.79,1.0) : mode < 14.5 ? vec3(1.0,.37,.12)
                 : mode < 15.5 ? vec3(.75,.37,1.0) : mode < 16.5 ? vec3(.40,1.0,.45)
                 : mode < 17.5 ? vec3(1.0,.82,.20) : vec3(.95,.13,.29);
+              rgb = mix(vec3(0.012, 0.010, 0.016), sigilRgb, clamp(stroke, 0.0, 1.0));
+              alpha = max(stroke, backing);
             }
           } else if (mode > 8.5) {
             float fold = p.y + .093*sin(8.*p.x+1.7*clock) + .039*sin(19.*p.x-clock);
@@ -1415,17 +1459,18 @@ class Marks {
             alpha = max(1.-smoothstep(-aa,aa,lip),heat+fire);
           } else {
             vec4 flame = texture2D(ember, p * 0.5 + 0.5);
-            rgb = flame.rgb * vec3(1.45, 0.92, 0.63);
+            rgb = flame.rgb * vec3(1.25, 0.85, 0.58);
             alpha = flame.a;
           }
-          alpha *= 1.0-smoothstep(0.92,1.0,r);
+          alpha *= 1.0 - smoothstep(0.95, 1.0, r);
           if (alpha < 0.005) discard;
           gl_FragColor = vec4(rgb, min(alpha, 1.0) * vMark.y);
+          #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }
       `,
     });
-    mat.customProgramCacheKey = () => 'ds_faction_marks_v3';
+    mat.customProgramCacheKey = () => 'ds_faction_marks_v4';
     this.mesh = new THREE.InstancedMesh(geometry, mat, capacity);
     this.mesh.name = upright ? 'crowd/accents' : 'crowd/ground';
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1493,7 +1538,8 @@ class Remains {
       p.sy = a.sy * (1 - t);
       return this.age < 0.145;
     }
-    const t = m.death = saturate(this.age / 0.42);
+    const duration = e.kind === 'boss' ? 0.65 : 0.42;
+    const t = m.death = saturate(this.age / duration);
     const impact = saturate(t / 0.71);
     const fall = smooth(impact);
     const bounce = Math.sin(Math.PI * saturate((t - 0.71) / 0.29));
@@ -1507,9 +1553,9 @@ class Remains {
     p.z = a.z - Math.cos(a.yaw) * height * fall * 0.16;
     if (dt && (age === 0 || Math.floor(age * 13) !== Math.floor(this.age * 13))) {
       fx?.actorFx('soul', p.x, Math.max(0.18, p.y + 0.53 * height * (1 - fall)), p.z,
-        m.burn === 1 ? 0x8bf5ff : m.burn === 2 ? 0xb48cff : 0xff9c46);
+        e.kind === 'boss' ? 0xf6d783 : m.burn === 1 ? 0x8bf5ff : m.burn === 2 ? 0xb48cff : 0xff9c46);
     }
-    return this.age < 0.42;
+    return this.age < duration;
   }
 }
 
@@ -1522,6 +1568,10 @@ function ringRadius(e: Entity) {
   }
   return Math.max(0.36, e.radius * 1.25);
 }
+
+const STAFF_TINTS: Readonly<Record<string, number>> = {
+  fire: 0xff7a3d, ice: 0x9ef0ff, water: 0x50c7ff, lightning: 0xc29eff, arcane: 0xd984ff,
+};
 
 /** Prototype leases belong to the renderer. Actor UIDs and slots belong to one raid. */
 export class CrowdRenderer {
@@ -1544,6 +1594,7 @@ export class CrowdRenderer {
   private clock = 0;
   private nextCorpse = 0;
   private pendingCast?: number;
+  private castColor = 0xffc475;
   private playerFoot?: { x: number; z: number };
   private readonly consumed = new Map<string, { x: number; z: number }>();
   private readonly awaitingFusion: string[] = [];
@@ -1583,7 +1634,10 @@ export class CrowdRenderer {
       for (const uid of this.awaitingFusion) this.consumed.set(uid, { x: event.x, z: event.z });
       this.awaitingFusion.length = 0;
     }
-    if (event.kind === 'cast') this.pendingCast = event.yaw;
+    if (event.kind === 'cast') {
+      this.pendingCast = event.yaw;
+      if (event.element && STAFF_TINTS[event.element]) this.castColor = STAFF_TINTS[event.element];
+    }
     if (event.kind === 'blink') this.pendingBlink = event;
   }
 
@@ -1747,9 +1801,10 @@ export class CrowdRenderer {
     }
 
     for (const shot of world.projectiles) {
-      if (shot.kind === 'player' && this.pendingCast === undefined && !this.previousShots.has(shot.uid)
+      if (shot.kind === 'player' && !this.previousShots.has(shot.uid)
         && Math.hypot(shot.x - world.player.x, shot.z - world.player.z) <= 2.5) {
-        this.pendingCast = Math.atan2(shot.vx, shot.vz);
+        if (shot.element && STAFF_TINTS[shot.element]) this.castColor = STAFF_TINTS[shot.element];
+        if (this.pendingCast === undefined) this.pendingCast = Math.atan2(shot.vx, shot.vz);
       }
     }
     this.previousShots.clear();
@@ -1833,7 +1888,7 @@ export class CrowdRenderer {
         if (e.kind === 'player' && actor.soles.length) this.ghosts = new GhostTrail(this.scene, actor.soles[0].mesh);
         this.dirty = true;
       }
-      actor.update(m, this.reduced, fx);
+      actor.update(m, this.reduced, fx, this.castColor);
       if (e.kind === 'colossus' && !m.death && !m.absorbing) {
         this.threads.put(m.pose, actor.root.position.y, stars, fx);
         this.drawAttackers(m, actor.root.position.y, fx);
@@ -1881,7 +1936,7 @@ export class CrowdRenderer {
     const alpha = (1 - clamp(e.ditherFade, 0, 1)) * (1 - m.death);
     const r = Math.max(0.24, e.radius, heightOf(e) * 0.3);
     const fade = 1 / (1 + 1.5 * Math.max(0, p.y));
-    this.ground.put(Mark.Shadow, p.x, 0.012, p.z, 1.48 * r * p.sx, 1.32 * r * p.sx, alpha * fade);
+    this.ground.put(Mark.Shadow, p.x, 0.012, p.z, 1.48 * r * p.sx, 1.32 * r * p.sx, alpha * fade * 0.92);
     if (m.death) return;
     if (m.spawnProgress < 1) {
       const gap = 1 - smooth(m.spawnProgress);
@@ -1894,20 +1949,28 @@ export class CrowdRenderer {
         const mode = AFFIX_MARKS[affixes[i]];
         if (mode === undefined) continue;
         const a = (i - (affixes.length - 1) / 2) * 0.72;
-        this.ground.put(mode, p.x + Math.sin(a) * r, 0.037, p.z + Math.cos(a) * r, 0.48, 0.48, alpha);
+        this.ground.put(mode, p.x + Math.sin(a) * r * 1.15, 0.037, p.z + Math.cos(a) * r * 1.15, 0.44, 0.44, alpha * 0.85);
       }
-      const span = r * (e.isElite ? (winding ? 2.15 : 1.85) : (winding ? 1.80 : 1.55));
-      const strength = e.isElite ? (winding ? 1.0 : 0.60) : winding ? 0.56 : 0.20;
-      this.ground.put(Mark.Threat, p.x, 0.024, p.z, span, span, alpha * strength);
+      const span = r * (e.kind === 'boss' ? 1.88 : e.isElite ? (winding ? 1.92 : 1.72) : (winding ? 1.68 : 1.48));
+      if (e.isElite) {
+        const eliteAura = e.eliteTint === 0x9ddfff || affixes.includes('frozen') ? Mark.Frost
+          : e.eliteTint === 0xff8a55 || affixes.includes('molten') ? Mark.Molten
+          : e.eliteTint === 0xbf91ff || affixes.includes('arcane') ? Mark.Void : undefined;
+        if (eliteAura !== undefined) {
+          this.ground.put(eliteAura, p.x, 0.021, p.z, span * 1.06, span * 1.06, alpha * 0.34, p.yaw);
+        }
+      }
+      const strength = winding ? 0.88 : e.kind === 'boss' ? 0.78 : e.isElite ? 0.68 : 0.42;
+      this.ground.put(Mark.Threat, p.x, 0.024, p.z, span, span, alpha * strength, p.yaw);
       if (winding && this.reduced) {
-        this.ground.put(Mark.Threat, p.x, 0.028, p.z, r * 2.1, r * 2.1, alpha * 0.72);
+        this.ground.put(Mark.Threat, p.x, 0.028, p.z, r * 1.95, r * 1.95, alpha * 0.86, p.yaw);
       }
     }
     if (e.faction !== 'ally' || e.kind === 'pet') return;
-    const size = ringRadius(e) / 0.8;
+    const size = ringRadius(e) / 0.78;
     const style = e.kind === 'colossus' ? Mark.Colossus : assetId === TURRET ? Mark.Pedestal : Mark.Ally;
-    const allyAlpha = e.kind === 'player' ? 0.42 : 0.62;
-    this.ground.put(style, p.x, 0.032, p.z, size, size, alpha * allyAlpha);
+    const allyAlpha = e.kind === 'player' ? 0.68 : e.kind === 'colossus' ? 0.78 : assetId === TURRET ? 0.62 : 0.54;
+    this.ground.put(style, p.x, 0.032, p.z, size, size, alpha * allyAlpha, p.yaw);
     if (e.kind === 'minion' && assetId === IMP) {
       const h = e.height;
       this.accents.put(Mark.Ember, p.x, p.y + h * p.sy * 1.13, p.z, h * 0.34,
@@ -1927,6 +1990,7 @@ export class CrowdRenderer {
     this.lastFrame = undefined;
     this.clock = this.nextCorpse = 0;
     this.pendingCast = this.pendingBlink = undefined;
+    this.castColor = 0xffc475;
     this.motion.clear();
     this.playerFoot = undefined;
     this.consumed.clear();

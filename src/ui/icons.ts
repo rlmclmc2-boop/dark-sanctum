@@ -44,6 +44,13 @@ const marks: Record<string, string> = {
   mod_pierce_chain: 'M2 12h20l-5-4m5 4-5 4M7 4v16M12 4v16',
   mod_expand: 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6M3 3l18 18M3 21L21 3',
   mod_focus: 'M3 3l6 6V4M9 9H4m17 12-6-6v5m0-5h5M3 21l6-6m12-12-6 6',
+  el_fire: 'M12 21c-4.5 0-7-3.2-7-7 0-3 2-5.4 3.5-7 .2 1.8 1 2.8 1.5 3.2C11.4 7.5 12.2 4.8 11.5 2c4.2 2 6.8 6 6.5 10.2.8-.6 1.4-1.4 1.8-2.4 1.4 2.4 1.2 6.4-.8 8.8-1.6 1.6-4.1 2.4-7 2.4z',
+  el_water: 'M12 2.5C8.5 7.4 6 10.6 6 13.8a6 6 0 0 0 12 0c0-3.2-2.5-6.4-6-11.3zM5 19.5c2.2 1.4 4.5 2 7 2s4.8-.6 7-2',
+  el_ice: 'M12 2v20M3.5 7l17 10M3.5 17l17-10M12 6.5l4.8 2.8v5.4L12 17.5l-4.8-2.8V9.3z',
+  el_lightning: 'M14.5 2L5 13.5h6.5L9 22l10-12h-6.2z',
+  el_frozen: 'M12 2.5l8 4.6v9.8l-8 4.6-8-4.6V7.1zM12 7v10M7.5 9.6l9 4.8M16.5 9.6l-9 4.8',
+  undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 1 1 0 12h-3',
+  arrange: 'M4 7h6M14 7h6M4 12h16M4 17h6M14 17h6M10 5v4M14 15v4',
 };
 const aliases: Record<string, string> = {
   ring1: 'ring', ring2: 'ring', weapon: 'sword', embers: 'core_ember', trig_crit: 'gold', trig_reaction: 'duo',

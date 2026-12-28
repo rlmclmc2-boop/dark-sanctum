@@ -3,24 +3,24 @@ import type { ArenaId, ArenaLayout, DeepReadonly, GameSettings, WorldSnapshot } 
 
 const PRESETS = {
   crypt: {
-    fog: [0x12131c, 0.0135], sky: [0x9fb4dc, 0x2d2326, 1.08],
-    key: [0xc8d8f5, 1.95, -9, 17, 6], rim: [0x6cc4ff, 1.25, 6, 7, -10],
-    torch: [0xff9648, 4.6, 7.5], floor: [0x2a2b34, 0.84, 0.04], wall: 0x3a3842,
+    fog: [0x0e1018, 0.0155], sky: [0x8ea6d4, 0x1e1922, 0.78],
+    key: [0xd4e2ff, 1.85, -10, 18, 7], rim: [0x68b8f0, 1.15, 8, 7, -11],
+    torch: [0xff9f52, 3.8, 7.2], floor: [0x2b2e3a, 0.74, 0.05], wall: 0x363642,
   },
   marsh: {
-    fog: [0x0f191a, 0.0145], sky: [0x8fc9bc, 0x1e2a24, 1.12],
-    key: [0xb4e3d4, 1.8, -8, 17, 7], rim: [0x5dd1cc, 1.2, 7, 6, -9],
-    torch: [0xffb961, 4.4, 7.2], floor: [0x212e2c, 0.44, 0.08], wall: 0x2f3c37,
+    fog: [0x0b1516, 0.0170], sky: [0x7dbdb0, 0x14201c, 0.82],
+    key: [0xb8e6d8, 1.65, -9, 17, 8], rim: [0x52c7be, 1.18, 8, 6, -10],
+    torch: [0xffc270, 3.6, 6.8], floor: [0x1e2c2a, 0.38, 0.09], wall: 0x2b3935,
   },
   foundry: {
-    fog: [0x171012, 0.013], sky: [0xc4a8a0, 0x361d17, 1.02],
-    key: [0xffccb3, 1.9, -9, 17, 5], rim: [0x8aaeff, 1.38, 6, 7, -10],
-    torch: [0xff7a3b, 4.2, 7], floor: [0x242126, 0.62, 0.16], wall: 0x3b2c2a,
+    fog: [0x150d0f, 0.0148], sky: [0xb89c94, 0x2b1410, 0.74],
+    key: [0xffd2ba, 1.80, -9, 17, 6], rim: [0x7ca2f2, 1.30, 7, 7, -11],
+    torch: [0xff7d3d, 3.5, 6.8], floor: [0x232026, 0.54, 0.18], wall: 0x3a2a28,
   },
   citadel: {
-    fog: [0x130f1c, 0.014], sky: [0xb39cd9, 0x2a1f30, 1.22],
-    key: [0xdfd4ff, 1.9, -10, 16, 5], rim: [0xe8b45a, 1.55, 9, 6, -8],
-    torch: [0xffb366, 4.8, 7.5], floor: [0x2d263a, 0.62, 0.09], wall: 0x352d42,
+    fog: [0x110c1a, 0.0158], sky: [0xa992cf, 0x211728, 0.84],
+    key: [0xe4dcff, 1.82, -11, 16, 6], rim: [0xe8b254, 1.48, 10, 6, -9],
+    torch: [0xffb96e, 4.0, 7.2], floor: [0x2a2338, 0.56, 0.11], wall: 0x342c42,
   },
 } as const;
 
@@ -154,23 +154,33 @@ const FLOOR_FINISH = /* glsl */ `
   float relief = smoothstep(.002, aa + .013, seam);
   float rim = lineMask(seam-.021, .0035, aa) * relief;
   float variation = .74 + .25 * stoneHash(floor(tile)) + .27 * (wear-.35) + .14 * (grain-.5);
-  diffuseColor.rgb *= variation * (.36+.64*relief) + .18*rim;
+  diffuseColor.rgb *= variation * (.28+.72*relief) + .24*rim;
+  // Subtle architectural sanctuary threshold grooves around origin for subconscious spatial anchoring.
+  float originDist = length(ground);
+  float ringDist = min(abs(originDist - 5.8), abs(originDist - 14.5));
+  float groove = lineMask(ringDist, .04, max(.012, fwidth(originDist) * .85));
+  diffuseColor.rgb *= 1. - .18 * groove;
+  #if defined(CRYPT) || defined(CITADEL)
+    float ringBevel = lineMask(ringDist - .055, .016, max(.01, fwidth(originDist) * .85));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.068, .048, .024), .04 * ringBevel * relief);
+  #endif
   float wetness = 0.;
   #ifdef FOUNDRY
     float rivet = length(local - .433);
     diffuseColor.rgb *= 1. - .5 * lineMask(rivet-.023, .005, aa);
     float fissure = lineMask(seam, .005, aa) * smoothstep(.48,.74,wear);
-    totalEmissiveRadiance += vec3(.1946,.0232,.00605) * .22 * fissure;
+    float forgePulse = .19 + .07 * sin(uTime * 1.8 + wear * 6.0);
+    totalEmissiveRadiance += vec3(.1946,.0232,.00605) * forgePulse * fissure;
   #elif defined(CITADEL)
     float brass = lineMask(seam-.069,.003,aa) * smoothstep(.21,.66,wear);
     float studs = lineMask(length(local-.43),.024,aa);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.046,.033,.018), .64*max(brass,studs));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.058,.042,.022), .64*max(brass,studs));
     float shaft = smoothstep(.91,1.,cos(ground.x*.59+ground.y*.27)) * (.5+.5*wear);
     totalEmissiveRadiance += vec3(.011,.006,.002) * shaft;
   #elif defined(MARSH)
     wetness = smoothstep(.25,.58,wear);
     float wave = sin(ground.y*11.+ground.x*2.+wear*7.+uTime*.7);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.012,.033,.029) * (1.+.14*wave), wetness*.92);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.014,.038,.033) * (1.+.14*wave), wetness*.92);
     if (uRipple > 0. || uRain > 0.) {
       vec2 cell = mat2(.94,.342,-.342,.94) * ground*.31;
       vec2 cellId = floor(cell);
@@ -187,13 +197,25 @@ const FLOOR_FINISH = /* glsl */ `
     float crack = lineMask(wear-.38,.004,.018) * smoothstep(.38,.78,grain);
     diffuseColor.rgb *= 1.-crack*.42;
   #endif
-  // Contact darkening uses the same eight disks as the column instances.
+  // Contact plinth AO and baked warm/verdigris brazier pools using the eight column disks.
   float clearance = 100.;
   for (int i=0; i<8; ++i) {
     clearance = min(clearance, length(vArenaPos.xz - uPillars[i].xy) - uPillars[i].z);
   }
-  diffuseColor.rgb *= .38 + .62 * smoothstep(0.,.85,clearance);
-  diffuseColor.rgb = min(diffuseColor.rgb, vec3(.0466));
+  diffuseColor.rgb *= .32 + .68 * smoothstep(0., .65, clearance);
+  #ifdef CRYPT
+    totalEmissiveRadiance += vec3(.11, .045, .012) * pow(max(0., 1. - smoothstep(0., 2.9, clearance)), 2.2) * (.65 + .35 * relief);
+  #elif defined(MARSH)
+    totalEmissiveRadiance += vec3(.018, .058, .050) * pow(max(0., 1. - smoothstep(0., 2.4, clearance)), 2.2) * (.65 + .35 * relief);
+  #elif defined(FOUNDRY)
+    totalEmissiveRadiance += vec3(.13, .028, .007) * pow(max(0., 1. - smoothstep(0., 2.8, clearance)), 2.2) * (.65 + .35 * relief);
+  #elif defined(CITADEL)
+    totalEmissiveRadiance += vec3(.088, .052, .016) * pow(max(0., 1. - smoothstep(0., 2.7, clearance)), 2.2) * (.65 + .35 * relief);
+  #endif
+  // Gentle perimeter wall AO darkening within 3.5m of the +/-50m boundary.
+  float wallClear = 50. - max(abs(vArenaPos.x), abs(vArenaPos.z));
+  diffuseColor.rgb *= .54 + .46 * smoothstep(0., 3.5, wallClear);
+  diffuseColor.rgb = clamp(diffuseColor.rgb, vec3(.014), vec3(.125));
 `;
 
 const CUTAWAY = { depth: 0.35, halfWidth: 0.72, center: 0.55, halfHeight: 0.85, max: 0.55 } as const;
@@ -217,14 +239,17 @@ const MASONRY_FINISH = /* glsl */ `
     float channel = lineMask(face-.36, .022, .035) * step(.64,h) * step(h,3.25);
     float bands = max(lineMask(h-.34,.04,.018),lineMask(h-3.18,.052,.02));
     float plate = max(channel,bands);
+    float capBevel = smoothstep(3.2, 3.85, h);
+    diffuseColor.rgb *= 1. + .22 * capBevel * (1. - .35 * wear);
     #ifdef FOUNDRY
       plate = max(plate, lineMask(h-2.95,.084,.012));
       totalEmissiveRadiance += vec3(.28,.045,.006) * channel * smoothstep(.7,1.45,h);
       totalEmissiveRadiance += vec3(.34,.048,.005) * step(3.2,h) * step(h,3.24) * (.4 + wear);
     #elif defined(CRYPT)
       float lancet = step(.8,h) * (1. - smoothstep(2.74,2.84,h+face*1.5));
+      float brazierFalloff = smoothstep(.95, 2.35, h) * (1. - smoothstep(2.65, 3.05, h));
       diffuseColor.rgb *= 1. - .56 * lancet * (1.-smoothstep(.2,.29,face));
-      totalEmissiveRadiance += vec3(.45,.115,.024) * lancet * lineMask(face,.033,.03);
+      totalEmissiveRadiance += vec3(.38,.12,.025) * lancet * brazierFalloff * lineMask(face,.033,.03);
     #elif defined(MARSH)
       plate = max(plate, lineMask(h-1.6,.055,.015));
       diffuseColor.rgb *= mix(vec3(.62,1.,.78), vec3(1.), wear);
@@ -233,7 +258,7 @@ const MASONRY_FINISH = /* glsl */ `
     #else
       plate = max(plate,lineMask(h-4.112,.056,.016));
       totalEmissiveRadiance += vec3(.38,.175,.04) * plate;
-      diffuseColor.rgb *= 1. - step(4.18,h)*.75;
+      diffuseColor.rgb *= 1. - step(4.18,h)*.65;
     #endif
   #else
     float arch = 2.14 + .86 * pow(1.-abs(2.*a-1.),.58);
@@ -270,20 +295,20 @@ interface Atmosphere {
 
 const AIR: Record<ArenaId, Atmosphere[]> = {
   crypt: [
-    { type: 'dust', texture: 'soft_glow', count: 90, mobile: 36, color: 0x9ec5ff, size: [.08,.18], opacity: .42, speed: .07 },
-    { type: 'sconce', texture: 'fire_ember', count: 32, mobile: 16, color: 0xffaa5c, size: [.08,.18], opacity: .45, speed: .6 },
+    { type: 'dust', texture: 'soft_glow', count: 40, mobile: 18, color: 0x8094b8, size: [.06,.14], opacity: .16, speed: .055 },
+    { type: 'sconce', texture: 'fire_ember', count: 16, mobile: 8, color: 0xff9b4a, size: [.05,.11], opacity: .28, speed: .45 },
   ],
   marsh: [
-    { type: 'mist', texture: 'smoke_steam', count: 38, mobile: 16, color: 0x9fd9c4, size: [1.0,1.85], opacity: .13, speed: .08 },
-    { type: 'rain', texture: 'soft_glow', count: 80, mobile: 32, color: 0x74d8c8, size: [.025,.85], opacity: .24, speed: 1.65 },
+    { type: 'mist', texture: 'smoke_steam', count: 28, mobile: 12, color: 0x9fd9c4, size: [1.0,1.85], opacity: .10, speed: .08 },
+    { type: 'rain', texture: 'soft_glow', count: 68, mobile: 28, color: 0x74d8c8, size: [.025,.85], opacity: .20, speed: 1.65 },
   ],
   foundry: [
-    { type: 'cinder', texture: 'fire_ember', count: 85, mobile: 32, color: 0xff8a3d, size: [.06,.14], opacity: .55, speed: .3 },
-    { type: 'smoke', texture: 'smoke_steam', count: 16, mobile: 6, color: 0x3a2824, size: [.7,1.2], opacity: .18, speed: .11 },
+    { type: 'cinder', texture: 'fire_ember', count: 48, mobile: 20, color: 0xff8a3d, size: [.05,.11], opacity: .34, speed: .3 },
+    { type: 'smoke', texture: 'smoke_steam', count: 12, mobile: 5, color: 0x3a2824, size: [.7,1.2], opacity: .14, speed: .11 },
   ],
   citadel: [
-    { type: 'ash', texture: 'prism_star', count: 80, mobile: 32, color: 0xe8a848, size: [.07,.16], opacity: .45, speed: .09 },
-    { type: 'shaft', texture: 'soft_glow', count: 6, mobile: 3, color: 0xe8a848, size: [2.5,18], opacity: .040, speed: .02 },
+    { type: 'ash', texture: 'prism_star', count: 44, mobile: 18, color: 0xe8a848, size: [.05,.12], opacity: .26, speed: .09 },
+    { type: 'shaft', texture: 'soft_glow', count: 5, mobile: 2, color: 0xe8a848, size: [2.5,18], opacity: .032, speed: .02 },
   ],
 };
 
@@ -305,8 +330,8 @@ const AIR_VERTEX = /* glsl */ `
     vec2 ground = aSeed.xy;
     float y = life*4.;
     #ifdef SCONCE
-      ground += vec2(sin(9.*aSeed.z+life),cos(14.*aSeed.z-life))*.62;
-      y = 3.65 + life*.85;
+      ground += vec2(sin(9.*aSeed.z+life),cos(14.*aSeed.z-life))*.26;
+      y = 2.9 + life*1.1;
     #else
       #if defined(ASH) || defined(MIST)
         ground.x += uTime*.28;
@@ -360,6 +385,7 @@ const AIR_FRAGMENT = /* glsl */ `
   varying float vAlpha;
   varying float vShade;
   void main() {
+    gl_FragColor = vec4(0.);
     vec4 sprite = texture2D(uSprite,vTex);
     vec3 tint = uTint;
     #ifdef ASH
@@ -367,7 +393,8 @@ const AIR_FRAGMENT = /* glsl */ `
     #elif defined(MIST)
       tint *= mix(.38,1.,vShade);
     #endif
-    gl_FragColor = vec4((tint + vScatter)*sprite.rgb, sprite.a*vAlpha);
+    float softAlpha = pow(max(0., sprite.a), 1.45);
+    gl_FragColor = vec4((tint + vScatter)*sprite.rgb, softAlpha*vAlpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -389,6 +416,9 @@ export class EnvironmentBuilder {
   private readonly ripple = { value: 0 };
   private readonly heat = { value: new Float32Array(16) };
   private rainEnd = -Infinity;
+  private baseKeyIntensity = 1.8;
+  private readonly baseFogColor = new THREE.Color();
+  private readonly stormFogColor = new THREE.Color(0x071214);
   private key?: THREE.DirectionalLight;
   private fog?: THREE.FogExp2;
   private quality: GameSettings['graphicsQuality'] = 'high';
@@ -454,9 +484,11 @@ export class EnvironmentBuilder {
   private createLights(id: ArenaId): void {
     const { fog, sky, key, rim } = PRESETS[id];
     this.fog = new THREE.FogExp2(fog[0], fog[1]);
+    this.baseFogColor.setHex(fog[0]);
     this.scene.fog = this.fog;
     this.scene.background = this.fog.color;
     this.key = new THREE.DirectionalLight(key[0], key[1]);
+    this.baseKeyIntensity = key[1];
     this.key.position.set(key[2], key[3], key[4]);
     const shadow = this.key.shadow;
     shadow.mapSize.set(1024, 1024);
@@ -479,7 +511,7 @@ export class EnvironmentBuilder {
     });
     const pillars = layout.pillars.map(p => new THREE.Vector3(p.x, p.z, p.radius));
     const id = layout.id;
-    material.customProgramCacheKey = () => 'arena-v2-' + role + '-' + id;
+    material.customProgramCacheKey = () => 'arena-v3-' + role + '-' + id;
     material.onBeforeCompile = shader => {
       shader.defines = { ...shader.defines, [id.toUpperCase()]: 1, ['ARENA_' + role.toUpperCase()]: 1 };
       Object.assign(shader.uniforms, {
@@ -502,11 +534,11 @@ export class EnvironmentBuilder {
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <roughnessmap_fragment>', `
             #include <roughnessmap_fragment>
-            roughnessFactor = clamp(roughnessFactor + .1*(.5-wear) + wetness*.06, .25, 1.);
+            roughnessFactor = clamp(roughnessFactor + .1*(.5-wear) - wetness*.36, .18, 1.);
           `)
           .replace('#include <normal_fragment_maps>', `
             #include <normal_fragment_maps>
-            float heightField = (relief * .018 + grain*.004 + wear*.016) * (1.-.81*wetness);
+            float heightField = (relief * .026 + grain*.005 + wear*.018) * (1.-.82*wetness);
             vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
             vec3 bx = cross(dy,normal), by = cross(normal,dx);
             float det = dot(dx,bx);
@@ -538,7 +570,7 @@ export class EnvironmentBuilder {
     const smoke = style.type === 'mist' || style.type === 'smoke';
     const material = new THREE.ShaderMaterial({
       vertexShader: AIR_VERTEX, fragmentShader: AIR_FRAGMENT, defines: { [style.type.toUpperCase()]: 1 },
-      lights: true, transparent: true, depthWrite: false, toneMapped: smoke,
+      lights: true, transparent: true, depthWrite: false, toneMapped: true,
       blending: smoke ? THREE.NormalBlending : THREE.AdditiveBlending,
       uniforms: {
         ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights),
@@ -587,6 +619,11 @@ export class EnvironmentBuilder {
     const ending = tick >= this.rainEnd && tick < this.rainEnd + 30;
     this.rain.value = active ? 1 : 0;
     this.ripple.value = warning || ending || (active && tick - rain.startTick < 30) ? 1 : 0;
+    if (this.key && this.fog) {
+      const targetIntensity = active ? this.baseKeyIntensity * 0.80 : this.baseKeyIntensity;
+      this.key.intensity += (targetIntensity - this.key.intensity) * 0.08;
+      this.fog.color.lerp(active ? this.stormFogColor : this.baseFogColor, 0.08);
+    }
     for (const batch of this.effects) if (batch.rain) batch.mesh.visible = active;
   }
 

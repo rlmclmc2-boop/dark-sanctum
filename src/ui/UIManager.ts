@@ -2,11 +2,16 @@ import type {
   Command, CommandKind, DeepReadonly, FloatingTextEvent, GameCommandDispatch, HudSnapshot,
   Receipt, SaveDataV2, VolatileRaid, WorldSnapshot,
 } from '../types/game';
+import { isSpecial } from '../data';
 import { CombatModals } from './CombatModals';
 import { HudOverlay } from './HudOverlay';
 import { SanctuaryUI } from './SanctuaryUI';
 import { SpellEditor } from './SpellEditor';
-import { button, el, type Confirmation, type UIContext } from './shared';
+import { button, el, itemName, type Confirmation, type UIContext } from './shared';
+
+export type TutorialPage = 'links' | 'forge' | 'stars';
+/** Optional sanctuary hook. Order independent: absent until the sanctuary owner lands it. */
+type Landing = { landOnReturn?: (permanent: DeepReadonly<SaveDataV2>['permanent']) => void };
 
 /** The HUD is a small, high-frequency stream. Inventory and settings are separate read projections. */
 export interface UIProjection {
@@ -20,6 +25,8 @@ export interface UIManagerOptions {
   readView?: () => UIProjection;
   externalMovement?: boolean;
   project?: Parameters<HudOverlay['setProjector']>[0];
+  /** Reports tutorial pages the player actually sees. The controller gates by state and step. */
+  visit?: (page: TutorialPage) => void;
 }
 
 interface Pending {
@@ -37,7 +44,7 @@ const accepted: Partial<Record<CommandKind, string>> = {
   editLinks: '法阵编排已生效', lock: '装备锁定状态已更新', claimPending: '装备已入仓', buyNode: '星图节点已升级',
   enhance: '强化成功', salvage: '回收完成', reforge: '重铸完成，已保留锁定词条', gamble: '定向赌博完成',
   claim: '已领取纪事奖励', bagStore: '已移入安全袋，阵亡后仍保留', bagTake: '已取回装备，安全袋保护已解除',
-  escort: '护送已开始，继续战斗满 10 秒后送达', swap: '已交换装备', recover: '备份已恢复', newSave: '已新建存档',
+  escort: '护送已开始，继续战斗满 10 秒后送达', swap: '已交换，换出的装备留在脚下', recover: '备份已恢复', newSave: '已新建存档',
 };
 const controls = 'button:not(:disabled),select:not(:disabled),input:not(:disabled),[tabindex="0"]';
 const scrollables = '[data-scroll],.ds-work,.ds-pair,.ds-scroll,.ds-summary';
@@ -107,6 +114,9 @@ export class UIManager {
   private toastTimer?: number;
   private previousFocus?: () => void;
   private watcher?: { destroy(): void };
+  private lastVisit = '';
+  private lastOffer = '';
+  private landing = false;
 
   constructor(private readonly options: UIManagerOptions) {}
 
@@ -123,6 +133,8 @@ export class UIManager {
     this.overlay.setProjector(this.options.project);
     this.root.append(this.content, this.prompts, this.toast, this.reading);
     this.reading.setAttribute('role', 'status');
+    // During boot the recovery dialog is the only loading surface. refresh() reveals this when needed.
+    this.reading.hidden = true;
     this.reading.append('正在校验本地存档');
     this.toast.hidden = true;
     this.toast.setAttribute('aria-atomic', 'true');
@@ -176,7 +188,11 @@ export class UIManager {
       this.view = { save: null };
       this.signature = '';
       this.previousFocus = undefined;
+      this.lastVisit = '';
+      this.landing = false;
     }
+    if (prev?.phase === 'result' && hud.phase === 'sanctuary') this.landing = true;
+    else if (hud.phase !== 'sanctuary') this.landing = false;
     if (changed || hud.raidId !== prev?.raidId || world === null) this.world = undefined;
     if (world) this.world = world;
     this.snapshot = hud;
@@ -200,17 +216,24 @@ export class UIManager {
       this.pendingWrite = hud.pendingConfirm?.requestId ?? supplied?.pendingRequestId ?? this.pendingWrite;
     } else this.pendingWrite = undefined;
     const save = this.view.save?.revision === hud.revision ? this.view.save : null;
+    const land = this.landing && !this.pending && hud.phase === 'sanctuary';
+    if (land && save) {
+      this.landing = false;
+      (this.sanctuary as SanctuaryUI & Landing).landOnReturn?.(save.permanent);
+      this.signature = '';
+    }
     this.modals.observe(hud, save, this.view.run);
     this.root.dataset.reducedMotion = String(!!save?.settings.reducedMotion);
     const sig = [hud.sessionId, hud.raidId, hud.phase, hud.revision, save?.revision, hud.phase === 'combat' ? null : this.view.run?.seq,
       hud.tutorial.active, hud.tutorial.skipped, hud.tutorial.completed, hud.tutorial.step, !!hud.bossHud, hud.unslottedPoolCount,
       hud.levelUpOffer?.offerId, hud.levelUpOffer?.generation, hud.fullBagOffer?.candidate.uid,
       hud.recoveryState?.mode, hud.recoveryState?.canRecover, hud.recoveryState?.canCreate, hud.readOnlyReason,
-      this.waitingRevision].join('|');
+      this.waitingRevision, hud.tutorial.active && !!hud.portal?.active].join('|');
     if (this.signature !== sig) {
       this.signature = sig;
       this.refresh();
     }
+    if (land && save) this.focusLanding();
     for (const event of hud.toastQueue) {
       if (this.seen.has(event.id)) continue;
       this.seen.add(event.id);
@@ -260,18 +283,60 @@ export class UIManager {
     if (drawerSource && drawerSource.dataset.key !== wasDrawer?.getAttribute('data-key')) {
       drawerSource.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
-    if (label && label !== oldDialog) {
-      this.previousFocus = restore;
-      (panel?.querySelector<HTMLElement>('[data-key=keep-draft]') ?? panel)?.focus({ preventScroll: true });
+    const offerChanged = this.freshOffer(hud);
+    if (label && (label !== oldDialog || offerChanged)) {
+      if (label !== oldDialog) this.previousFocus = restore;
+      (panel?.querySelector<HTMLElement>('[data-autofocus]') ?? panel?.querySelector<HTMLElement>('[data-key=keep-draft]')
+        ?? panel)?.focus({ preventScroll: true });
     } else if (label && document.activeElement === document.body) {
       // A one-shot control such as tutorial skip can disappear while the dialog stays open.
       panel?.focus({ preventScroll: true });
     } else if (oldDialog && !label) {
-      this.previousFocus?.();
+      // Never hand focus back into the HUD during combat, or the next Space presses a HUD button.
+      if (hud.phase !== 'combat') this.previousFocus?.();
+      else this.blurHud();
       this.previousFocus = undefined;
     }
     this.syncBack();
+    this.reportVisit(hud, shell, dialog);
   };
+
+  /** A new level-up offer reuses the dialog label, but its selected card still deserves focus. */
+  private freshOffer(hud: HudSnapshot) {
+    const offer = hud.phase === 'levelUp' && hud.levelUpOffer
+      ? hud.sessionId + '|' + hud.levelUpOffer.offerId + '|' + hud.levelUpOffer.generation : '';
+    const fresh = !!offer && offer !== this.lastOffer;
+    this.lastOffer = offer;
+    return fresh;
+  }
+
+  private blurHud() {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && this.overlay?.root.contains(active)) active.blur();
+  }
+
+  /** Tell the controller which tutorial page is really on screen. */
+  private reportVisit(hud: HudSnapshot, shell: HTMLElement | null, dialog: HTMLElement | null) {
+    let page: TutorialPage | undefined;
+    if (hud.phase === 'sanctuary' && shell && !dialog) {
+      const tab = this.sanctuary.activeTab;
+      page = tab === 1 ? 'stars' : tab === 2 ? 'forge' : undefined;
+    } else if ((hud.phase === 'paused' || hud.phase === 'fullBag') && this.modals.activeTab === 'links'
+      && this.content.querySelector('.ds-paused-links')) page = 'links';
+    if (!page) return;
+    const id = [hud.sessionId, hud.phase, page, hud.revision, hud.tutorial.step].join('|');
+    if (id === this.lastVisit) return;
+    this.lastVisit = id;
+    this.options.visit?.(page);
+  }
+
+  /** After the single return button, land focus on the next useful action. */
+  private focusLanding() {
+    if (this.pending || this.content.querySelector('[role=dialog]')) return;
+    const claim = this.sanctuary.activeTab === 2
+      ? this.content.querySelector<HTMLElement>('[data-key^="pending-"]:not([aria-disabled=true])') : null;
+    (claim ?? this.content.querySelector<HTMLElement>('[data-key=sanctuary-action]'))?.focus({ preventScroll: true });
+  }
 
   private matches(pending: Pending) {
     const h = this.snapshot;
@@ -382,7 +447,10 @@ export class UIManager {
     }
     accept?.();
     if (kind === 'move' || kind === 'blink' || kind === 'previewVolume') return;
-    if (accepted[kind]) this.report(notice(receipt.reason, accepted[kind]!), false, true);
+    if (kind === 'resume' || kind === 'choose') this.blurHud();
+    const text = kind === 'tutorial'
+      ? (command.payload.action === 'skip' ? '已跳过引导，可在设置中重播' : '引导已重新开始') : accepted[kind];
+    if (text) this.report(notice(receipt.reason, text), false, true);
     if (!frame && this.options.readView && !this.waitingRevision) this.update(this.snapshot, this.options.readView());
     if (!this.waitingRevision && (!frame || accept || frame.hud.phase === 'paused' || frame.hud.phase === 'fullBag')) this.refresh();
   }
@@ -424,7 +492,16 @@ export class UIManager {
     if (!h) return;
     if (this.modals.back() || (h.phase === 'sanctuary' && this.sanctuary.back())) this.refresh();
     else if (h.phase === 'paused') this.resume();
-    else if (h.phase === 'fullBag' && h.fullBagOffer) this.send('decline', { uid: h.fullBagOffer.candidate.uid });
+    else if (h.phase === 'fullBag' && h.fullBagOffer) {
+      // A reflexive close must never throw loot away. Ask first, with focus on Cancel.
+      const c = h.fullBagOffer.candidate;
+      this.send('decline', { uid: c.uid }, {
+        title: '放弃拾取', confirm: '确认放弃',
+        lines: [itemName(c), isSpecial(c.rarity)
+          ? '传奇与神话装备放弃后留在原地，离开范围将无法找回。'
+          : '装备留在原地，靠近后可在行囊页重新拾取。'],
+      });
+    }
     else if (h.phase === 'combat') this.send('pause');
   };
 
@@ -455,6 +532,11 @@ export class UIManager {
       if (!event.repeat) this.back();
       return;
     }
+    const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
+    if (digit && this.digit(Number(digit[1]), event)) {
+      event.preventDefault();
+      return;
+    }
     if (event.repeat && (event.key === 'Enter' || event.key === ' ') && (dialog || this.root.contains(event.target as Node))) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -469,6 +551,25 @@ export class UIManager {
       (event.shiftKey ? list.at(-1) : list[0])?.focus();
     }
   };
+
+  /** Digit shortcuts for tabs and level-up cards. Combat has none: the cooldown bar is read-only. */
+  private digit(n: number, event: KeyboardEvent) {
+    const h = this.snapshot;
+    if (!h || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return false;
+    if (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable=true]')) return false;
+    if (this.pending || this.waitingRevision !== undefined || this.content.inert
+      || this.content.querySelector('[role=dialog][aria-label=设置]')) return false;
+    let selector: string | undefined;
+    if (h.phase === 'sanctuary' && n <= 5 && !this.content.querySelector('[role=dialog]')) selector = '[data-key="tab-' + (n - 1) + '"]';
+    else if (h.phase === 'paused' && n <= 3) selector = '.ds-pause-head .ds-segments > button:nth-child(' + n + ')';
+    else if (h.phase === 'levelUp' && n <= 4) selector = '[data-key="offer-' + (n - 1) + '"]';
+    const target = selector ? this.content.querySelector<HTMLElement>(selector) : null;
+    if (!target) return false;
+    target.click();
+    // The click re-renders. Focus the fresh node so Enter and the same digit keep working.
+    (this.content.querySelector<HTMLElement>(selector!) ?? target).focus({ preventScroll: true });
+    return true;
+  }
 
   destroy() {
     this.snapshot = undefined;

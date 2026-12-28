@@ -18,7 +18,12 @@ import type { TutorialDirector } from './TutorialDirector';
 const blink = CLASS_DEFS['hero-4'].blink;
 type Damage = NonNullable<ReturnType<typeof resolveEntityHit>>;
 export type RaidPresentation = Pick<V2EnginePorts, 'emitFloatingText' | 'emitVfx'> & {
-  audio?: { playSfx(id: string): void; playUi?(id: string): void };
+  audio?: {
+    playSfx(id: string): void;
+    playUi?(id: string): void;
+    playCue?(cue: string, opts?: { pan?: number; intensity?: number }): void;
+    setAmbientArena?(arena: string | null): void;
+  };
 };
 
 function actor(uid: string, kind: 'player' | 'pet', hp: number, armor: number): CombatEntity {
@@ -39,8 +44,12 @@ export class RaidSession {
   readonly bonuses: StatBonuses = {};
   private readonly pet: CombatEntity;
   private readonly trackPortal;
-  private readonly flashes = new Map<string, number>();
+  private readonly flashes = new Map<string, { end: number; peak: number; len: number }>();
   private readonly statsSource;
+  private readonly killWindow: number[] = [];
+  private lastMultikillTick = -60;
+  private lastBossUid: string | null = null;
+  private pendingPlayerHurt: { source?: Vec2; scale: number } | null = null;
   private direction = { x: 0, z: 0 };
   private lastMoveDir = { x: 0, z: -1 };
   private pendingBlink?: Vec2;
@@ -86,11 +95,18 @@ export class RaidSession {
       onDrop: (source, position) => {
         if (!this.loot.drop(this.save, this.run, source, position)) return;
         if (source.source === 'chest') this.engine?.audio?.playSfx('sfx_chest_open');
+        const dropped = this.loot.history.at(-1)?.bundle.items;
+        if (dropped?.some(item => item.rarity === 'rainbow')) {
+          this.engine?.audio?.playCue?.('drop_rainbow', { pan: this.panFor(position) });
+        } else if (dropped?.some(item => item.rarity === 'gold')) {
+          this.engine?.audio?.playCue?.('drop_gold', { pan: this.panFor(position) });
+        }
         if (source.playerKill) this.tutorial.record('kill');
       },
       onWarning: () => { this.urgent = true; },
       emitVfx: event => this.engine?.emitVfx(event),
       onBreak: target => {
+        this.flash(target.uid, 14, 1.15);
         this.text(target, 'break', 0, 0);
         this.effect(target.kind === 'part' ? 'boss_part_break' : 'poise_break', target.positionXZ);
       },
@@ -121,20 +137,44 @@ export class RaidSession {
           superconduct: ['超导破甲', 'ice'],
         };
         const entry = map[reaction];
-        if (entry) this.text(unit, 'reaction', 1, 0, entry[1], false, 0, { recipeLabel: entry[0] });
+        if (entry) {
+          this.text(unit, 'reaction', 1, 0, entry[1], false, 0, { recipeLabel: entry[0] }, 0.55);
+          this.engine?.audio?.playCue?.('reaction_' + reaction, { pan: this.panFor(unit.positionXZ) });
+        }
       },
+      onElectroPulse: origin => this.engine?.audio?.playCue?.('reaction_electro', { pan: this.panFor(origin) }),
       onTriune: (unit, recipeLabel) => this.text(unit, 'triune', 0, 0, null, false, 0, { recipeLabel }),
       onFusion: unit => {
         this.text(unit, 'fusion', 0, 0);
         this.urgent = true;
       },
       onCast: dir => {
-        this.castUntil = this.run.tick + 9;
+        this.castUntil = this.run.tick + 12;
         this.aimYaw = Math.atan2(dir.x, dir.z);
         this.effect('cast', this.player.positionXZ);
       },
       emitVfx: event => this.engine?.emitVfx(event),
     });
+    this.engine?.audio?.setAmbientArena?.(raid.arena);
+  }
+
+  private panFor(at?: Vec2): number {
+    if (!at) return 0;
+    return Math.max(-0.6, Math.min(0.6, (at.x - this.player.positionXZ.x) / 14));
+  }
+
+  private flash(uid: string, len: number, peak: number) {
+    const end = this.run.tick + len;
+    const prev = this.flashes.get(uid);
+    if (!prev || end > prev.end || peak > prev.peak) {
+      this.flashes.set(uid, { end: Math.max(prev?.end ?? 0, end), peak: Math.max(prev?.peak ?? 0, peak), len });
+    }
+  }
+
+  private flashAmount(uid: string, tick: number): number {
+    const entry = this.flashes.get(uid);
+    if (!entry || entry.end <= tick) return 0;
+    return Math.min(1, entry.peak * (entry.end - tick) / entry.len);
   }
 
   private inputs() {
@@ -171,8 +211,37 @@ export class RaidSession {
   }
 
   collectLoose(drop: Exclude<GroundDrop, { kind: 'equipment' }>) {
-    if (this.loot.collectLoose(this.run, drop, base => this.addXp(base)) && drop.kind === 'gold')
-      this.engine?.audio?.playSfx('sfx_gold_collect');
+    if (!this.loot.collectLoose(this.run, drop, base => this.addXp(base))) return;
+    const colorMap: Record<typeof drop.kind, number> = {
+      xp: 0x63e3db, gold: 0xf6d783, shards: 0x50c7ff, crystals: 0xc96dff, module: 0x5cd68d,
+    };
+    const color = colorMap[drop.kind];
+    const dist = Math.hypot(drop.position.x - this.player.positionXZ.x, drop.position.z - this.player.positionXZ.z);
+    const viaPet = !this.loot.petGone(this.save) && dist > this.stats.utility.pickupRadius + 0.5;
+    if (viaPet) {
+      this.engine?.emitVfx({
+        kind: 'loot_magnet', x: drop.position.x, y: 0.25, z: drop.position.z, yaw: 0, radius: 0.35,
+        endX: this.pet.positionXZ.x, endZ: this.pet.positionXZ.z, element: null, color,
+        scale: 0.85, duration: 0.16, label: drop.kind,
+      });
+      this.engine?.emitVfx({
+        kind: 'loot_magnet', x: this.pet.positionXZ.x, y: 0.55, z: this.pet.positionXZ.z, yaw: 0, radius: 0.4,
+        endX: this.player.positionXZ.x, endZ: this.player.positionXZ.z, element: null, color,
+        scale: 1, duration: 0.24, label: drop.kind,
+      });
+    } else {
+      this.engine?.emitVfx({
+        kind: 'loot_magnet', x: drop.position.x, y: 0.25, z: drop.position.z, yaw: 0, radius: 0.4,
+        endX: this.player.positionXZ.x, endZ: this.player.positionXZ.z, element: null, color,
+        scale: 1, duration: 0.24, label: drop.kind,
+      });
+    }
+    const pan = this.panFor(drop.position);
+    if (drop.kind === 'gold') this.engine?.audio?.playSfx('sfx_gold_collect');
+    else if (drop.kind === 'xp') this.engine?.audio?.playCue?.('xp_pickup', { pan });
+    else if (drop.kind === 'shards') this.engine?.audio?.playCue?.('shard_pickup', { pan });
+    else if (drop.kind === 'crystals') this.engine?.audio?.playCue?.('crystal_pickup', { pan });
+    else if (drop.kind === 'module') this.engine?.audio?.playCue?.('module_pickup', { pan });
   }
 
   addXp(base: number) {
@@ -206,9 +275,9 @@ export class RaidSession {
 
   private text(target: CombatEntity, kind: FloatingTextEvent['kind'], tier: FloatingTextEvent['tier'],
     amount: number, type: DamageType | null = null, critical = false, absorbed = 0,
-    metadata?: Pick<FloatingTextEvent, 'recipeLabel' | 'sourceX' | 'sourceZ'>) {
+    metadata?: Pick<FloatingTextEvent, 'recipeLabel' | 'sourceX' | 'sourceZ'>, yOffset = 0) {
     this.engine?.emitFloatingText({ id: this.run.raidId + ':' + ++this.floatSerial, targetUid: target.uid,
-      kind, tier, damageType: type, amount, ...target.positionXZ, y: target.kind === 'boss' ? 4.3 : 1.9,
+      kind, tier, damageType: type, amount, ...target.positionXZ, y: (target.kind === 'boss' ? 4.3 : 1.9) + yOffset,
       isCrit: critical, isKill: !target.alive, absorbed, ...metadata });
   }
 
@@ -225,16 +294,31 @@ export class RaidSession {
     if (hit.loss) this.text(unit, 'damage', critical ? 1 : 3, hit.loss, type, critical, 0,
       source && { sourceX: source.x, sourceZ: source.z });
     if (hit.loss || hit.absorbed) {
-      this.flashes.set(unit.uid, this.run.tick + 7);
+      const heavy = critical || hit.loss >= unit.maxHp * 0.25;
+      this.flash(unit.uid, heavy ? 9 : 5, heavy ? 1.0 : 0.72);
       this.urgent = true;
     }
-    if (hit.killed && unit.faction === 'enemy') this.horde.killed(unit, owner.faction === 'ally', this.run.tick);
+    if (hit.killed && unit.faction === 'enemy') {
+      this.horde.killed(unit, owner.faction === 'ally', this.run.tick);
+      if (unit.kind === 'boss') {
+        this.engine?.audio?.playCue?.('boss_defeat', { pan: this.panFor(unit.positionXZ) });
+      }
+      this.killWindow.push(this.run.tick);
+      while (this.killWindow.length && this.killWindow[0] <= this.run.tick - 30) this.killWindow.shift();
+      if (this.killWindow.length >= 5 && this.run.tick - this.lastMultikillTick >= 30) {
+        this.lastMultikillTick = this.run.tick;
+        this.engine?.audio?.playCue?.('multikill_burst', { pan: this.panFor(unit.positionXZ) });
+      }
+    }
     if (unit === this.player) {
       if (hit.loss) {
         const caster = this.horde.entities.find(enemy => enemy.uid === owner.casterId);
         const def = caster && (caster.kind === 'boss' ? BOSS_DEFS[caster.templateId as keyof typeof BOSS_DEFS]
           : ENEMY_DEFS[caster.templateId as keyof typeof ENEMY_DEFS]);
         this.damageLog.push({ tick: this.run.tick, cause: cause || def?.name || '未知来源', lethal: hit.killed });
+        const scale = Math.min(1, (hit.loss / Math.max(1, unit.maxHp)) * 3);
+        this.pendingPlayerHurt = { source, scale: Math.max(this.pendingPlayerHurt?.scale ?? 0, scale) };
+        this.engine?.audio?.playCue?.('player_hurt', { pan: this.panFor(source), intensity: scale });
       }
       this.run.hp = unit.hp;
       this.run.shield = unit.shield;
@@ -272,6 +356,7 @@ export class RaidSession {
     this.blinkRejectedTick = this.run.tick;
     this.blinkRejectReason = reason;
     this.urgent = true;
+    this.engine?.audio?.playCue?.('blink_reject');
   }
 
   queueBlink() {
@@ -297,6 +382,11 @@ export class RaidSession {
     if (this.rechargeAt && tick >= this.rechargeAt) {
       this.rechargeAt = ++this.run.blinkCharges < blink.charges ? tick + blink.rechargeTicks : 0;
       this.urgent = true;
+      this.engine?.emitVfx({
+        kind: 'blink_ready', x: p.positionXZ.x, y: 0.2, z: p.positionXZ.z, yaw: this.yaw, radius: 0.9,
+        endX: null, endZ: null, element: 'arcane', color: 0xc69c58, scale: 1, duration: 0.26, label: null,
+      });
+      this.engine?.audio?.playCue?.('blink_ready');
     }
     this.moving = false;
     if (this.pendingBlink) {
@@ -333,20 +423,37 @@ export class RaidSession {
 
   combatTick() {
     const tick = ++this.run.tick;
-    for (const [id, end] of this.flashes) if (end <= tick) this.flashes.delete(id);
+    for (const [id, entry] of this.flashes) if (entry.end <= tick) this.flashes.delete(id);
     this.index.movement.clear();
     while (this.damageLog[0]?.tick <= tick - 300) this.damageLog.shift();
     this.vm.beginTick();
     this.movement(tick);
     this.horde.spawn(tick);
+    const boss = this.horde.bossHud();
+    if (boss && boss.uid !== this.lastBossUid) {
+      this.lastBossUid = boss.uid;
+      this.engine?.audio?.playCue?.('boss_spawn_' + boss.bossId);
+    }
     this.horde.step(tick);
     this.vm.step();
     this.horde.finish(tick);
+    if (this.pendingPlayerHurt) {
+      const hurt = this.pendingPlayerHurt;
+      this.pendingPlayerHurt = null;
+      this.engine?.emitVfx({
+        kind: 'player_hurt', x: this.player.positionXZ.x, y: 0.9, z: this.player.positionXZ.z, yaw: this.yaw,
+        radius: 1.2, endX: hurt.source?.x ?? null, endZ: hurt.source?.z ?? null, element: null,
+        color: 0xd93829, scale: hurt.scale, duration: 0.26, label: null,
+      });
+    }
     this.run.hp = this.player.hp;
     this.run.shield = this.player.shield;
     if (!this.player.alive || this.run.hp <= 0) {
       recordRaidDeathCause(this.run, this.damageLog.find(entry => entry.lethal)?.cause ?? '未知来源');
       return false;
+    }
+    if (this.player.hp / Math.max(1, this.player.maxHp) <= 0.25 && tick % 54 === 0) {
+      this.engine?.audio?.playCue?.('low_hp_pulse');
     }
     this.vm.finishTick();
     if (this.run.progress.reactions) this.tutorial.record('reaction');
@@ -356,6 +463,18 @@ export class RaidSession {
   advancePortal() {
     this.portal = this.trackPortal(this.run.tick, this.player.positionXZ, this.layout.extraction, !this.player.alive);
     const active = !!this.layout.extraction;
+    if (!this.lastPortal && active && this.layout.extraction) {
+      this.engine?.audio?.playCue?.('portal_open', { pan: this.panFor(this.layout.extraction) });
+    }
+    if (active && this.layout.extraction && this.portal && this.portal.heldTicks > 0 && this.portal.heldTicks % 30 === 0) {
+      const progress = Math.min(1, this.portal.heldTicks / Math.max(1, this.stats.utility.extractionTicks));
+      this.engine?.emitVfx({
+        kind: 'portal_tick', x: this.layout.extraction.x, y: 0.2, z: this.layout.extraction.z, yaw: 0,
+        radius: this.layout.extraction.radius, endX: null, endZ: null, element: 'arcane',
+        color: 0x63e3db, scale: progress, duration: 0.28, label: null,
+      });
+      this.engine?.audio?.playCue?.('portal_tick', { intensity: progress, pan: this.panFor(this.layout.extraction) });
+    }
     if (active !== this.lastPortal) this.urgent = true;
     this.lastPortal = active;
     return this.portal?.complete ?? false;
@@ -379,10 +498,11 @@ export class RaidSession {
   private ally(unit: CombatEntity, assetId: string, height: number, yaw: number,
     animState: RenderEntitySnapshot['animState']): RenderEntitySnapshot {
     const tick = this.run.tick;
-    const flash = Math.max(0, (this.flashes.get(unit.uid) ?? 0) - tick) / 7;
+    const flash = this.flashAmount(unit.uid, tick);
     return { uid: unit.uid, kind: unit.kind, faction: unit.faction, assetId, height, yaw, radius: unit.radius,
       x: unit.positionXZ.x, z: unit.positionXZ.z, hpRatio: unit.hp / unit.maxHp, shieldRatio: unit.shield / unit.maxHp,
-      animState: flash ? 'hit' : animState, animPhase: (tick - unit.spawnTick) % 60 / 60,
+      animState: flash && !(unit === this.player && this.moving) ? 'hit' : animState,
+      animPhase: (tick - unit.spawnTick) % 60 / 60,
       hitFlash: flash, freezeTint: 0, ditherFade: 0, isElite: false, eliteTint: null,
       bossUid: null, partUid: null, poiseRatio: null,
       moveReason: unit.spawnTick === tick ? 'spawn' : this.index.movement.get(unit.uid) };
@@ -391,8 +511,8 @@ export class RaidSession {
   world(): WorldSnapshot {
     const { tick } = this.run;
     const entities = this.horde.renderEntities(tick).map(e => {
-      const until = this.flashes.get(e.uid);
-      return until ? { ...e, hitFlash: (until - tick) / 7 } : e;
+      const flash = this.flashAmount(e.uid, tick);
+      return flash > 0 ? { ...e, hitFlash: flash } : e;
     });
     if (!this.loot.petGone(this.save)) {
       const pet = this.ally(this.pet, this.pet.uid, 0.9, this.loot.petYaw, this.loot.petMoving ? 'move' : 'idle');

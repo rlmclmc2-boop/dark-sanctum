@@ -53,6 +53,7 @@ type Action = {
   speed?: number;
   targetUid?: string;
   repeat?: number;
+  vfxKind?: string;
 };
 
 interface Brain {
@@ -65,6 +66,7 @@ interface Brain {
   shieldUntil: number;
   lastRelease: number;
   moved: boolean;
+  enraged: boolean;
 }
 
 const ally = (u: CombatEntity) => u.faction === 'ally' && u.kind !== 'pet';
@@ -79,7 +81,26 @@ const circle = (p: Vec2, radius: number): Shape => ({
 const line = (p: Vec2, yaw: number, length: number, width: number): Shape =>
   ({ ...circle(p, width / 2), shape: 'line', yaw, length });
 const playerThreat = WAVE_RULES.returnDistance ** 2;
-const bossNames = { circle: '重击', line: '贯穿', ring: '震荡环', cone: '吐息', circles: '连环轰击' };
+type BossShapeKind = (typeof BOSS_DEFS)[BossId]['actions'][number]['shape']['kind'];
+const bossSkillNames: Record<BossId, Partial<Record<BossShapeKind, string>>> = {
+  boss_golem: { circle: '裂地重击', line: '岩柱贯穿', ring: '地震波', circles: '落石轰击' },
+  boss_hydra: { cone: '剧毒喷吐', circle: '蛇首撕咬', line: '寒霜吐息', circles: '毒液齐射' },
+  boss_omega: { line: '聚能射线', circle: '熔核爆破', circles: '导弹齐射', ring: '过载脉冲' },
+  boss_dragon: { cone: '双首烈焰', line: '凛冬吐息', ring: '蚀月冲击', circles: '暗星陨落' },
+};
+const fallbackBossNames: Record<BossShapeKind, string> = {
+  circle: '重击', line: '贯穿', ring: '震荡环', cone: '吐息', circles: '连环轰击',
+};
+
+function telegraphColor(action: Action): number {
+  if (action.vfxKind === 'affix_frozen') return 0xe04868;
+  if (action.vfxKind === 'affix_arcane') return 0xd9468f;
+  if (action.owner.kind === 'boss') {
+    if (action.type === 'poison') return 0xd95b29;
+    if (action.type === 'ice' && action.shapes[0]?.shape === 'line') return 0xe04868;
+  }
+  return 0xd93829;
+}
 
 /** The same immutable ground geometry feeds render warnings and collision at release. */
 function bossPattern(boss: EnemyUnit, target: Vec2, action: (typeof BOSS_DEFS)[BossId]['actions'][number]): Shape[] {
@@ -126,7 +147,7 @@ export class EnemyAI {
     if (unit.kind === 'boss') this.boss = unit;
     this.brains.set(unit.uid, {
       uid: unit.uid, ready: [0, 0, 0, 0], action: null, cursor: 0, phase: 1,
-      staggerUntil: 0, shieldUntil: 0, lastRelease: -100, moved: false,
+      staggerUntil: 0, shieldUntil: 0, lastRelease: -100, moved: false, enraged: false,
     });
   }
 
@@ -148,6 +169,10 @@ export class EnemyAI {
       brain.ready[brain.action.index] = tick + brain.action.cooldown;
       brain.action = null;
     }
+    this.ports.emitVfx?.({
+      ...effect('boss_stagger', boss.positionXZ, boss.radius * 1.9, 'physical'),
+      y: 0.2, color: 0xf6d783, duration: 0.55,
+    });
     this.ports.onWarning();
   }
 
@@ -172,15 +197,15 @@ export class EnemyAI {
     if (unit.affixes.includes('molten')) {
       const def = affixes.molten;
       this.hazard(unit, tick, def.deathDelayTicks, circle(unit.positionXZ, def.deathRadius),
-        def.damageType, def.deathDamageRatio);
+        def.damageType, def.deathDamageRatio, 'area', undefined, 'affix_molten_death');
     }
   }
 
   private hazard(unit: EnemyUnit, tick: number, delay: number, ground: Shape, type: DamageType, ratio: number,
-    kind: Action['kind'] = 'area', repeat?: number) {
+    kind: Action['kind'] = 'area', repeat?: number, vfxKind?: string) {
     const id = 'hazard/' + ++this.sequence;
     this.hazards.push({ id, owner: actionOwner(unit, id), name: '', start: tick, due: tick + delay,
-      raw: unit.damage * ratio, type, shapes: [ground], index: -1, cooldown: 0, kind, repeat });
+      raw: unit.damage * ratio, type, shapes: [ground], index: -1, cooldown: 0, kind, repeat, vfxKind });
     this.ports.onWarning();
   }
 
@@ -198,19 +223,23 @@ export class EnemyAI {
         case 'shielded':
           u.shield = u.maxHp * def.hpRatio;
           brain.shieldUntil = tick + def.durationTicks;
+          this.ports.emitVfx?.({
+            ...effect('affix_shielded', u.positionXZ, u.radius * 1.4, 'water'),
+            y: 0.45, duration: 0.42,
+          });
           break;
         case 'frozen':
           if (target) this.hazard(u, tick, def.windupTicks, circle(target.positionXZ, def.radius),
-            def.damageType, def.damageRatio, 'root');
+            def.damageType, def.damageRatio, 'root', undefined, 'affix_frozen');
           break;
         case 'molten':
           this.hazard(u, tick, def.pulseTicks, circle(u.positionXZ, def.radius), def.damageType,
-            def.damageRatio, 'area', def.durationTicks / def.pulseTicks - 1);
+            def.damageRatio, 'area', def.durationTicks / def.pulseTicks - 1, 'affix_molten');
           break;
         case 'arcane':
           if (target) this.hazard(u, tick, def.windupTicks,
             line(u.positionXZ, aim(u.positionXZ, target.positionXZ), def.length, def.width),
-            def.damageType, def.damageRatio);
+            def.damageType, def.damageRatio, 'area', undefined, 'affix_arcane');
           break;
       }
     }
@@ -222,14 +251,23 @@ export class EnemyAI {
     const p = u.positionXZ;
     const common = { id, owner, start: tick, targetUid: target.uid };
     if (u.kind === 'boss') {
-      const def = BOSS_DEFS[u.templateId as BossId];
+      const bossId = u.templateId as BossId;
+      const def = BOSS_DEFS[bossId];
+      const prevPhase = b.phase;
       while (b.phase < 3 && u.hp / u.maxHp <= def.thresholds[b.phase - 1]) b.phase++;
+      if (b.phase > prevPhase) {
+        this.ports.emitVfx?.({
+          ...effect('boss_phase_shift', u.positionXZ, u.radius * 2.5, 'arcane'),
+          y: 0.25, duration: 0.6, label: String(b.phase),
+        });
+      }
       for (let i = 0; i < def.actions.length; i++) {
         const index = (i + b.cursor) % def.actions.length;
         const move = def.actions[index];
         if (move.phase > b.phase || b.ready[index] > tick) continue;
         b.action = {
-          ...common, name: bossNames[move.shape.kind], kind: 'area', index, cooldown: move.cooldownTicks,
+          ...common, name: bossSkillNames[bossId][move.shape.kind] ?? fallbackBossNames[move.shape.kind],
+          kind: 'area', index, cooldown: move.cooldownTicks,
           due: tick + move.windupTicks, type: move.damageType, raw: u.damage * move.damageRatio,
           shapes: bossPattern(u, target.positionXZ, move),
         };
@@ -288,12 +326,53 @@ export class EnemyAI {
       caster.positionXZ = this.index.clip(from, along(from, start.yaw, start.length), caster.radius);
       this.index.upsert(caster);
       this.index.movement.set(caster.uid, 'dash');
+      this.ports.emitVfx?.({
+        ...effect('boar_charge', from, start.radius, type, caster.positionXZ),
+        yaw: start.yaw, y: 0.25, duration: 0.36,
+      });
     }
-    if (owner.kind === 'boss' && start.shape === 'cone') {
-      this.ports.emitVfx?.({ ...effect('boss_breath', from, start.radius, type,
-        along(from, start.yaw, start.radius)), yaw: start.yaw });
+    if (owner.kind === 'boss') {
+      if (start.shape === 'cone') {
+        this.ports.emitVfx?.({ ...effect('boss_breath', from, start.radius, type,
+          along(from, start.yaw, start.radius)), yaw: start.yaw });
+      } else if (start.shape === 'circle') {
+        for (const s of shapes) {
+          this.ports.emitVfx?.({
+            ...effect('boss_slam', { x: s.x, z: s.z }, s.radius, type),
+            y: 0.2, duration: 0.45,
+          });
+        }
+      } else if (start.shape === 'line') {
+        this.ports.emitVfx?.({
+          ...effect('boss_beam', from, start.radius, type, along(from, start.yaw, start.length)),
+          yaw: start.yaw, y: 0.75, duration: 0.42,
+        });
+      } else if (start.shape === 'ring') {
+        this.ports.emitVfx?.({
+          ...effect('boss_ring', from, start.radius, type),
+          y: 0.2, duration: 0.5,
+        });
+      }
+    } else if (action.vfxKind) {
+      if (action.vfxKind === 'affix_arcane') {
+        this.ports.emitVfx?.({
+          ...effect('affix_arcane', from, start.radius, type, along(from, start.yaw, start.length)),
+          yaw: start.yaw, y: 0.75, duration: 0.4,
+        });
+      } else {
+        this.ports.emitVfx?.({
+          ...effect(action.vfxKind, from, start.radius, type),
+          y: 0.2, duration: action.vfxKind === 'affix_molten_death' ? 0.55 : 0.4,
+        });
+      }
+    } else if (kind === 'area') {
+      this.ports.emitVfx?.({
+        ...effect('troll_slam', from, start.radius, type),
+        y: 0.18, duration: 0.4,
+      });
     }
     const seen = new Set<string>();
+    let vampiricFrom: Vec2 | undefined;
     for (const shape of shapes) {
       for (const unit of this.targets(shape)) {
         if (seen.has(unit.uid) || (kind === 'contact' && unit.uid !== action.targetUid)) continue;
@@ -302,17 +381,30 @@ export class EnemyAI {
         const loss = this.ports.hit(owner, unit, raw, type, kind !== 'contact', from, action.name || undefined);
         if (kind === 'root' && unit.alive && loss > 0)
           unit.statuses.push({ kind: 'root', amount: 1, expiry: tick + affixes.frozen.rootTicks });
-        if (caster?.alive && caster.affixes.includes('vampiric'))
+        if (caster?.alive && caster.affixes.includes('vampiric') && loss > 0) {
           caster.hp = Math.min(caster.maxHp, caster.hp + loss * affixes.vampiric.healFromLoss);
+          vampiricFrom ??= unit.positionXZ;
+        }
       }
+    }
+    if (vampiricFrom && caster?.alive) {
+      this.ports.emitVfx?.({
+        ...effect('affix_vampiric', vampiricFrom, 0.55, 'dark', caster.positionXZ),
+        y: 0.7, color: 0xd93858, duration: 0.34,
+      });
     }
   }
 
   /** An already flying bolt can still land after its source has died. */
   projectileLoss(owner: ProjectileOwner, loss: number): void {
     const caster = this.units.get(owner.casterId);
-    if (caster?.alive && caster.affixes.includes('vampiric'))
+    if (loss > 0 && caster?.alive && caster.affixes.includes('vampiric')) {
       caster.hp = Math.min(caster.maxHp, caster.hp + loss * affixes.vampiric.healFromLoss);
+      this.ports.emitVfx?.({
+        ...effect('affix_vampiric', caster.positionXZ, 0.55, 'dark', caster.positionXZ),
+        y: 0.7, color: 0xd93858, duration: 0.34,
+      });
+    }
   }
 
   step(tick: number): void {
@@ -321,12 +413,28 @@ export class EnemyAI {
       const u = this.units.get(b.uid)!;
       if (!u.alive) continue;
       b.moved = false;
-      if (u.poise === 0 && tick >= b.staggerUntil) u.poise = BOSS_POISE.max;
+      if (u.poise === 0 && tick >= b.staggerUntil) {
+        u.poise = BOSS_POISE.max;
+        this.ports.emitVfx?.({
+          ...effect('boss_poise_recover', u.positionXZ, u.radius * 1.8, 'physical'),
+          y: 0.2, duration: 0.45,
+        });
+      }
       u.targetUid = selectThreatTarget(u, allies, tick, candidate =>
         distanceSquaredXZ(u.positionXZ, candidate.positionXZ) <= playerThreat
           || this.index.visible(u.positionXZ, candidate.positionXZ));
       const target = u.targetUid ? this.index.get(u.targetUid) : undefined;
       if (u.tier === 'elite') this.eliteSkills(u, b, tick, target);
+      const berserk = u.affixes.includes('berserk') && u.hp < u.maxHp * affixes.berserk.belowHp;
+      if (berserk && !b.enraged) {
+        b.enraged = true;
+        this.ports.emitVfx?.({
+          ...effect('affix_berserk', u.positionXZ, u.radius * 1.5, 'fire'),
+          y: 0.55, color: 0xff4433, duration: 0.45,
+        });
+      } else if (!berserk && b.enraged) {
+        b.enraged = false;
+      }
       if (tick < b.staggerUntil) continue;
       if (loaded(u, tick, 'frozen')) {
         b.action = null;
@@ -346,7 +454,6 @@ export class EnemyAI {
 
       const dest = (target ?? this.ports.player).positionXZ;
       const def = u.kind === 'boss' ? BOSS_DEFS[u.templateId as BossId] : ENEMY_DEFS[u.templateId as EnemyTemplate];
-      const berserk = u.affixes.includes('berserk') && u.hp < u.maxHp * affixes.berserk.belowHp;
       u.yaw = aim(u.positionXZ, dest);
       const sightRadius = 'behavior' in def && def.behavior.kind === 'projectile' ? .18 : 0;
       if (target && distanceSquaredXZ(u.positionXZ, dest) <= def.attackRange ** 2
@@ -406,9 +513,10 @@ export class EnemyAI {
   telegraphs(tick: number): RenderTelegraphSnapshot[] {
     const result: RenderTelegraphSnapshot[] = [];
     const append = (a: Action, sourceKind: RenderTelegraphSnapshot['sourceKind']) => {
+      const color = telegraphColor(a);
       a.shapes.forEach((shape, i) => result.push({
         ...shape, sourceKind, id: a.id + '/' + i, progress: Math.min(1, Math.max(0, (tick - a.start) / (a.due - a.start))),
-        color: 0xd93829, urgent: a.owner.kind === 'boss' || a.due - tick <= 18,
+        color, urgent: a.owner.kind === 'boss' || a.due - tick <= 18,
       }));
     };
     for (const brain of this.brains.values()) {

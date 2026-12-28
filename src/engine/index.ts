@@ -42,9 +42,13 @@ function observeUiAudio(root: HTMLElement, audio: AudioManager) {
     const inMenu = !!views?.querySelector('.ds-shell');
     const receipt = views?.querySelector('.ds-dialog-result');
     const modal = !!views?.querySelector('.ds-dialog-preferences') || !!root.querySelector('.ds-prompts [role=alertdialog]');
-    if (inMenu && !menu) audio.playBgm('bgm_main_menu');
+    if (inMenu && !menu) {
+      audio.playBgm('bgm_main_menu');
+      audio.setAmbientArena('sanctuary');
+    }
     if (receipt && !result) {
       audio.stopBgm();
+      audio.setAmbientArena(null);
       audio.playUi(receipt.getAttribute('aria-label') === '撤离成功' ? 'jingle_victory' : 'jingle_defeat');
     } else if (modal !== panel) audio.playUi(modal ? 'sfx_ui_panel_open' : 'sfx_ui_panel_close');
     menu = inMenu;
@@ -175,6 +179,7 @@ export class V2Renderer implements V2EnginePorts {
     this.vfx = new VfxManager(this.scene.scene, this.textures, this.scene.mobile,
       (x, y, z) => this.scene.projectWorldToCss(x, y, z), (s, d) => this.scene.addCameraShake(s, d));
     this.updateMotion();
+    void this.audio.preloadCoreSfx();
     await this.vfx.loadMasks(this.assets);
     if (this.disposed) return;
     // At this point only permanent batches are attached, before the first arena.

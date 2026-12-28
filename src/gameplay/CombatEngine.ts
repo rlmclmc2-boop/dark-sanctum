@@ -24,6 +24,7 @@ export interface CombatPorts {
   onHeal?: (amount: number) => void;
   onReaction?: (unit: CombatEntity, reaction: BinaryReaction | Cataclysm, amplification: number, damageType: DamageType) => void;
   onTriune?: (unit: CombatEntity, recipe: string) => void;
+  onElectroPulse?: (origin: Vec2) => void;
   emitVfx?: (event: RenderVfxEvent) => void;
 }
 
@@ -163,6 +164,7 @@ export class CombatEngine {
   }
 
   pulseCharges() {
+    let pulseOrigin: Vec2 | undefined;
     for (const [uid, attack] of this.charged) {
       const state = this.states.get(uid)!;
       const source = this.ports.index.get(uid);
@@ -177,6 +179,7 @@ export class CombatEngine {
         const end = { ...unit.positionXZ };
         const dir = direction(point, end);
         if (!this.packet(attack, pulse.packet, unit, point, dir)) continue;
+        if (!isEnvironment(attack)) pulseOrigin ??= point;
         if (id !== uid && !isEnvironment(attack)) this.ports.signal({
           attack, kind: 'jump', targetId: id, point, direction: dir,
         });
@@ -184,6 +187,7 @@ export class CombatEngine {
       }
       this.publish(source, pulse.state);
     }
+    if (pulseOrigin) this.ports.onElectroPulse?.(pulseOrigin);
   }
 
   displace(unit: CombatEntity, dir: Vec2, distance: number, reason: 'knockback' | 'teleport' = 'knockback') {
@@ -293,7 +297,12 @@ export class CombatEngine {
       const isTriune = recipe === 'thermal_burst' || recipe === 'plasma_storm' || recipe === 'absolute_zero'
         || recipe === 'prismatic_annihilation';
       if (isTriune) this.ports.onTriune?.(unit, CATACLYSMS[recipe].name);
-      else if (!environment) this.ports.onReaction?.(unit, recipe, result.amplification, attack.damageType);
+      else if (!environment) {
+        this.ports.onReaction?.(unit, recipe, result.amplification, attack.damageType);
+        if (result.amplification > 1) {
+          this.ports.emitVfx?.(effect('reaction_hit', point, 1.1, attack.damageType, targetPoint, 0.85));
+        }
+      }
       const targetUids = new Set(recipe === 'plasma_storm' ? [] : [unit.uid]);
       for (const packet of result.packets) {
         const victims = this.targets(point, packet.radius).slice(0, packet.maxTargets);

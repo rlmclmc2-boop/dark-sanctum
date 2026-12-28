@@ -56,8 +56,11 @@ export class InputController {
     }
     if (!this.live) return;
     if (e.code === 'Space') {
-      if (e.target instanceof Element && e.target.closest('button')) return;
+      const host = e.target instanceof Element ? e.target.closest('button') : null;
+      // Real UI buttons such as tutorial skip keep Space. HUD buttons never swallow blink.
+      if (host && !host.closest('.ds-hud')) return;
       e.preventDefault();
+      if (host instanceof HTMLElement) host.blur();
       if (!e.repeat) this.options.blink();
     } else if (keys.has(e.code)) {
       e.preventDefault();

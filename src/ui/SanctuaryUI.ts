@@ -104,9 +104,19 @@ function comparison(item: Item, nextRank = false, original?: Item, equipAction?:
   const head = el('tr', '', el('th', '', '属性'), el('th', '', '原值'),
     special && el('th', '', '1 级携入'), other && el('th', '', nextRank ? '强化后' : '当前携入'));
   const rows = el('tbody');
-  for (const k of keys) rows.append(el('tr', '', el('th', '', statName(k)),
-    el('td', '', metric(k, raw[k] ?? 0)), special && el('td', '', metric(k, carried[k] ?? 0)),
-    other && el('td', '', metric(k, other[k] ?? 0))));
+  for (const k of keys) {
+    const rawCell = el('td', '', metric(k, raw[k] ?? 0));
+    const carriedCell = special && el('td', '', metric(k, carried[k] ?? 0));
+    const otherCell = other && el('td', '', metric(k, other[k] ?? 0));
+    if (other) {
+      // Enhance preview: the next rank against the raw value. Swap preview: this item against the equipped one.
+      const target = nextRank ? other[k] ?? 0 : (special ? carried[k] : raw[k]) ?? 0;
+      const base = nextRank ? raw[k] ?? 0 : other[k] ?? 0;
+      const cell = nextRank ? otherCell : carriedCell || rawCell;
+      if (cell) markDelta(cell, k, target - base);
+    }
+    rows.append(el('tr', '', el('th', '', statName(k)), rawCell, carriedCell, otherCell));
+  }
   table.append(el('thead', '', head), rows);
   const result = el('div', 'ds-item-comparison', el('h2', 'ds-item-heading', icon(item.rarity), itemName(item), ' +', item.rank),
     el('div', 'ds-muted', `${rarityName(item.rarity)}　${slotName(item.slot)}　装备等级 ${item.iLvl}`),
@@ -117,6 +127,13 @@ function comparison(item: Item, nextRank = false, original?: Item, equipAction?:
 }
 function equippedSlot(p: Permanent, item: Item) {
   return EQUIP_SLOTS.find(slot => p.loadout[slot] === item.uid);
+}
+// Signed difference under the value so direction survives grayscale and color-blind reading.
+function markDelta(cell: HTMLElement, key: StatKey, diff: number) {
+  const text = formatStat(key, Math.abs(diff));
+  if (!diff || text === '0' || text === '0%') return;
+  cell.classList.add(diff > 0 ? 'ds-delta-up' : 'ds-delta-down');
+  cell.append(el('span', 'ds-delta', diff > 0 ? '+' + text : '-' + text));
 }
 function soulSummary(items: readonly Item[], level = 0) {
   const count = items.length;
@@ -208,8 +225,15 @@ export class SanctuaryUI {
   private journalFilter = 0;
   private journalId?: number;
   private claimed?: { name: string; embers: number; crystals: number };
+  private routeSeeded = false;
 
   get activeTab() { return this.tab; }
+
+  // UI-02: after a raid, land on the forge when items wait to be claimed, otherwise on deployment.
+  landOnReturn(p: Permanent): void {
+    this.tab = p.pending.length > 0 ? 2 : 0;
+    this.drawer = false;
+  }
 
   back(): boolean {
     if (!this.drawer) return false;
@@ -221,6 +245,12 @@ export class SanctuaryUI {
   render(ctx: UIContext): HTMLElement {
     const p = ctx.save?.permanent;
     if (!p) return el('main', 'ds-shell', '正在读取圣所');
+    // UI-01: seed the route once per session from the highest unlocked torment and the last battlefield.
+    if (!this.routeSeeded) {
+      this.routeSeeded = true;
+      this.torment = p.highestTorment;
+      this.arena = ctx.save?.lastSettlement?.arena ?? 'crypt';
+    }
     const claimable = ACHIEVEMENTS.filter(entry => progress(p, entry).label === '可领取');
     const titles = pages.map((name, i) => i === 4 && claimable.length ? name + '\u00a0' + claimable.length : name);
     const nav = header(titles, this.tab, index => {
@@ -288,6 +318,7 @@ export class SanctuaryUI {
     meter.setAttribute('aria-label', '携入魂点');
     const capacity = el('div', 'ds-capacity', el('strong', '', soul.text), meter,
       el('span', 'ds-muted', '传奇 2 魂　神话 3 魂'));
+    capacity.dataset.overflow = String(Boolean(soul.overflow));
     hero.append(heroPortrait(), el('h2', 'ds-mage-name', CLASS_DEFS['hero-4'].name), slots, capacity);
     for (const slot of EQUIP_SLOTS) {
       const current = worn.find(i => i.uid === p.loadout[slot]);
@@ -329,9 +360,16 @@ export class SanctuaryUI {
       stash.append(this.routePreview(p));
     }
     const summary = `${ARENAS[this.arena].name}　折磨 ${roman[this.torment]}　${PET_DEFS[p.selectedPetId].name}`;
-    const blocked = [soul.overflow, pending, required, ctx.spells.dirty && '请先保存或取消开局法阵的修改'].filter(Boolean).join('。');
-    return { work, footer: action(blocked || summary, '出征',
-      () => ctx.send('depart', { arena: this.arena, torment: this.torment }), blocked) };
+    // UI-03: a valid unsaved spell draft is saved and deployed in one tap instead of blocking departure.
+    const hardBlocked = [soul.overflow, pending, required].filter(Boolean).join('。');
+    const dirtyBlock = ctx.spells.dirty ? ctx.spells.resumeBlock(ctx) : undefined;
+    const canSaveAndDepart = !hardBlocked && ctx.spells.dirty && !dirtyBlock;
+    const blocked = [hardBlocked, ctx.spells.dirty && dirtyBlock ? dirtyBlock + '，请先在法阵调整' : '']
+      .filter(Boolean).join('。');
+    const depart = () => ctx.send('depart', { arena: this.arena, torment: this.torment });
+    const invoke = canSaveAndDepart ? () => ctx.spells.submit(ctx, depart) : depart;
+    return { work, footer: action(blocked || (canSaveAndDepart ? '开局模块将先保存，再出征' : summary),
+      canSaveAndDepart ? '保存并出征' : '出征', invoke, blocked) };
   }
 
   private equipDetail(ctx: UIContext, p: Permanent, item: Item, worn: Item[], cls: string) {

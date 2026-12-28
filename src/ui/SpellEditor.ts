@@ -6,25 +6,26 @@ import { button, el, icon, moduleIcon, segments, type UIContext } from './shared
 const groups = ['core', 'summon', 'trigger', 'modifier'] as const;
 const elements: Record<Element, string> = { fire: '火', water: '水', ice: '冰', lightning: '雷' };
 const selectable = MAGE_MODULES.filter(m => m.kind !== 'modifier');
+const key = <T extends HTMLElement>(node: T, id: string): T => { node.dataset.key = id; return node; };
 const keyOf = (links: SpellLink[], pool: ModuleInstance[]) =>
   JSON.stringify([links, pool.map(m => [m.uid, m.id]).sort()]);
 
 export const BINARY_REACTION_GUIDE: readonly {
-  a: Element; b: Element; name: string; effect: string; short: string;
+  a: Element; b: Element; name: string; effect: string; short: string; plain: string;
 }[] = [
-  { a: 'fire', b: 'water', name: '蒸发', effect: '水→火 1.5× / 火→水 2.0×', short: '蒸发 1.5~2.0×' },
-  { a: 'fire', b: 'ice', name: '融化', effect: '冰→火 2.0× / 火→冰 1.5×', short: '融化 1.5~2.0×' },
-  { a: 'water', b: 'ice', name: '冻结', effect: '定身敌人；重击或火可碎冰/融化', short: '冻结' },
-  { a: 'water', b: 'lightning', name: '感电', effect: '水雷共存，持续跳跃连锁雷伤', short: '感电连锁' },
-  { a: 'fire', b: 'lightning', name: '超载', effect: '范围火爆并击退普通与精英', short: '超载爆退' },
-  { a: 'ice', b: 'lightning', name: '超导', effect: '范围冰伤并降低护甲与全抗 35%', short: '超导破甲' },
+  { a: 'fire', b: 'water', name: '蒸发', effect: '水→火 1.5× / 火→水 2.0×', short: '蒸发 1.5~2.0×', plain: '水打火 1.5 倍，火打水 2 倍' },
+  { a: 'fire', b: 'ice', name: '融化', effect: '冰→火 2.0× / 火→冰 1.5×', short: '融化 1.5~2.0×', plain: '冰打火 2 倍，火打冰 1.5 倍' },
+  { a: 'water', b: 'ice', name: '冻结', effect: '定身敌人；重击或火可碎冰/融化', short: '冻结', plain: '定身敌人，重击可碎冰，火可融化' },
+  { a: 'water', b: 'lightning', name: '感电', effect: '水雷共存，持续跳跃连锁雷伤', short: '感电连锁', plain: '水雷并存时持续连锁雷伤' },
+  { a: 'fire', b: 'lightning', name: '超载', effect: '范围火爆并击退普通与精英', short: '超载爆退', plain: '范围火爆，击退普通与精英敌人' },
+  { a: 'ice', b: 'lightning', name: '超导', effect: '范围冰伤并降低护甲与全抗 35%', short: '超导破甲', plain: '范围冰伤，护甲与全抗降低 35%' },
 ];
 
 const TRIUNE_REACTION_GUIDE: readonly { elements: readonly Element[]; name: string; effect: string }[] = [
-  { elements: ['water', 'ice', 'fire'], name: '极热冰爆', effect: '原击 2.5× 并引爆大范围火伤' },
-  { elements: ['water', 'lightning', 'fire'], name: '等离子风暴', effect: '范围雷爆并劈落 3 道追踪雷' },
-  { elements: ['water', 'lightning', 'ice'], name: '绝对零域', effect: '深冻并削减 50% 护甲与全抗' },
-  { elements: ['fire', 'lightning', 'ice'], name: '棱镜湮灭', effect: '奥术巨爆，对首领部件 2× 伤害' },
+  { elements: ['water', 'ice', 'fire'], name: '极热冰爆', effect: '原击 2.5 倍，并引爆大范围火伤' },
+  { elements: ['water', 'lightning', 'fire'], name: '等离子风暴', effect: '范围雷爆，并劈落 3 道追踪雷' },
+  { elements: ['water', 'lightning', 'ice'], name: '绝对零域', effect: '深冻，并削减 50% 护甲与全抗' },
+  { elements: ['fire', 'lightning', 'ice'], name: '棱镜湮灭', effect: '奥术巨爆，对首领部件 2 倍伤害' },
 ];
 
 export function elementOfModule(id: ModuleId): Element | null {
@@ -131,12 +132,7 @@ export function autoArrangeLinks(
     for (const chain of chains) {
       if (!chain.slots.length || chain.slots.length + 2 > chain.capacity) continue;
       const last = chain.slots.at(-1)!;
-      if (trig.id === 'trig_minion' && MODULE_BY_ID[last.id].kind !== 'summon') {
-        const idx = rootQueue.findIndex(s => MODULE_BY_ID[s.id].kind === 'summon');
-        if (idx < 0) continue;
-        // Skip attaching trig_minion after non-summon.
-        continue;
-      }
+      if (trig.id === 'trig_minion' && MODULE_BY_ID[last.id].kind !== 'summon') continue;
       const nextSpell = rootQueue[0];
       chain.slots.push(trig, nextSpell);
       if (fits()) {
@@ -225,20 +221,23 @@ function preview(segment: BoundSegment, ctx: UIContext, isRoot: boolean) {
 function reactionSummaryBar(presentElements: Set<Element>) {
   const bar = el('section', 'ds-reaction-synergy');
   const active = activeReactionsForElements(presentElements);
+  // One element away: exactly one side of a reaction is present. Guide order, at most three.
+  const near = BINARY_REACTION_GUIDE.filter(r => presentElements.has(r.a) !== presentElements.has(r.b)).slice(0, 3);
   const head = el('div', 'ds-reaction-synergy-head', el('strong', '', '当前法阵可触发反应'));
-  if (!active.length) {
-    const tip = presentElements.size
-      ? '再配其他元素法术即可触发反应'
-      : '装入不同元素法术可自动触发强力反应';
-    head.append(el('span', 'ds-muted', tip));
+  if (!presentElements.size) {
+    head.append(el('span', 'ds-muted', '装入两种不同元素的法术即可触发反应'));
     bar.append(head);
     return bar;
   }
+  if (!active.length) head.append(el('span', 'ds-muted', '暂无'));
   const list = el('div', 'ds-reaction-tags');
   for (const rx of active) {
-    const tag = el('span', 'ds-reaction-tag',
-      elementBadge(rx.a), '+', elementBadge(rx.b), ' = ', rx.name, ' ', rx.effect);
-    list.append(tag);
+    list.append(el('div', 'ds-reaction-tag',
+      elementBadge(rx.a), ' + ', elementBadge(rx.b), '　', el('strong', '', rx.name), '　', rx.plain));
+  }
+  for (const rx of near) {
+    const missing = presentElements.has(rx.a) ? rx.b : rx.a;
+    list.append(el('div', 'ds-reaction-tag ds-muted', '再加 ', elementBadge(missing), ' 可触发 ', el('strong', '', rx.name)));
   }
   bar.append(head, list);
   return bar;
@@ -247,19 +246,21 @@ function reactionSummaryBar(presentElements: Set<Element>) {
 export function renderReactionGuide() {
   const details = document.createElement('details');
   details.className = 'ds-reaction-guide';
-  const summary = el('summary', '', '元素反应速查表（6 种二元 + 碎冰 + 4 种三相天灾）');
+  const summary = el('summary', '', '元素反应速查');
   const grid = el('div', 'ds-reaction-guide-grid');
   for (const rx of BINARY_REACTION_GUIDE) {
     grid.append(el('div', 'ds-reaction-guide-row',
       el('span', 'ds-reaction-formula', elementBadge(rx.a), ' + ', elementBadge(rx.b)),
       el('strong', '', rx.name),
-      el('span', 'ds-muted', rx.effect)));
+      el('span', 'ds-muted', rx.plain)));
   }
+  const frozen = el('span', 'ds-el-badge', '冻');
+  frozen.dataset.element = 'frozen';
   grid.append(el('div', 'ds-reaction-guide-row',
-    el('span', 'ds-reaction-formula', el('span', 'ds-el-badge', '冻'), ' + 重击'),
+    el('span', 'ds-reaction-formula', frozen, ' + 重击'),
     el('strong', '', '碎冰'),
     el('span', 'ds-muted', '解除冻结并造成范围物理爆发')));
-  const triHead = el('p', 'ds-muted ds-triune-head', '传奇「三相共鸣」激活后，3 种元素可触发天灾：');
+  const triHead = el('p', 'ds-muted ds-triune-head', '装备传奇「三相共鸣」后，三种元素可触发天灾');
   const triGrid = el('div', 'ds-reaction-guide-grid');
   for (const t of TRIUNE_REACTION_GUIDE) {
     triGrid.append(el('div', 'ds-reaction-guide-row',
@@ -288,6 +289,8 @@ export class SpellEditor {
   private picks: (ModuleInstance | null)[] = [];
   private sequence = 0;
   private lastHint = '';
+  /** Draft before the last auto-arrange, so one tap can undo it. */
+  private beforeArrange?: { links: SpellLink[]; pool: ModuleInstance[] };
 
   private sync(ctx: UIContext) {
     const starting = ctx.hud.phase === 'sanctuary';
@@ -308,6 +311,7 @@ export class SpellEditor {
     const counts = poolCounts(this.pool);
     this.group = Math.max(0, groups.findIndex(group => counts[group] > 0));
     this.lastHint = '';
+    this.beforeArrange = undefined;
     this.selectDefault(ctx);
   }
 
@@ -406,18 +410,65 @@ export class SpellEditor {
   private autoArrange(ctx: UIContext) {
     const all = this.all();
     const capacities = this.base.map(l => l.capacity);
-    const arranged = autoArrangeLinks(all, capacities, rules(ctx), ctx.hud.stats);
+    const overrides = rules(ctx);
+    const arranged = autoArrangeLinks(all, capacities, overrides, ctx.hud.stats);
     const used = new Set(arranged.flatMap(l => l.slots.map(m => m.uid)));
+    const pool = all.filter(m => !used.has(m.uid));
+    if (keyOf(arranged, pool) === keyOf(this.links, this.pool)) {
+      this.beforeArrange = undefined;
+      this.lastHint = '当前法阵已是自动整理结果';
+      ctx.refresh();
+      return;
+    }
+    this.beforeArrange = { links: structuredClone(this.links), pool: structuredClone(this.pool) };
     this.links = arranged;
-    this.pool = all.filter(m => !used.has(m.uid));
-    this.lastHint = '已按元素互补自动整理法阵，点击保存后生效。';
+    this.pool = pool;
+    const compiled = compileLinks(arranged, overrides, { stats: ctx.hud.stats });
+    const present = new Set<Element>();
+    if (compiled.ok) compiled.chains.forEach(c => c.segments.forEach(s => { if (s.element) present.add(s.element); }));
+    else arranged.forEach(l => l.slots.forEach(m => { const e = elementOfModule(m.id); if (e) present.add(e); }));
+    const names = activeReactionsForElements(present).map(r => r.name);
+    this.lastHint = `已自动编入 ${used.size} 个组件，组件池剩 ${pool.length} 个。`
+      + (names.length ? `可触发：${names.join('　')}。` : '') + '保存后生效。';
     ctx.refresh();
+  }
+
+  private undoArrange(ctx: UIContext) {
+    const before = this.beforeArrange;
+    if (!before) return;
+    this.beforeArrange = undefined;
+    this.links = before.links;
+    this.pool = before.pool;
+    this.lastHint = '已撤销自动整理';
+    ctx.refresh();
+  }
+
+  /** The real reason a pool module cannot be placed, using the compiler's own wording. */
+  private placementReason(ctx: UIContext, module: ModuleInstance): string {
+    const def = MODULE_BY_ID[module.id];
+    const pos = defaultSpellSlot(this.links, def.kind === 'core' || def.kind === 'summon');
+    if (!pos) return '所有链已满，先移回一个组件';
+    const slots = [...this.links[pos.chain].slots];
+    slots.splice(pos.slot, 1, module);
+    const candidate = this.links.map((entry, i) => i === pos.chain ? { ...entry, slots } : entry);
+    const overrides = rules(ctx);
+    const reason = compileLinks(candidate, overrides, {
+      stats: ctx.hud.stats, previous: compileLinks(this.base, overrides),
+    }).errors.find(e => e.chain === pos.chain)?.reason;
+    if (reason) return reason;
+    if (def.kind === 'modifier') return '需要左侧法术';
+    if (def.kind === 'trigger') return '需要放在两个法术之间';
+    if (def.kind === 'summon') return '军团编制不足';
+    return '暂无可放入此组件的格位';
   }
 
   submit(ctx: UIContext, accepted?: () => void) {
     if (!this.dirty || !this.compile(ctx).ok) return;
     const links = structuredClone(this.links);
-    ctx.send('editLinks', ctx.hud.phase === 'sanctuary' ? { links, pool: structuredClone(this.pool) } : { links }, undefined, accepted);
+    ctx.send('editLinks', ctx.hud.phase === 'sanctuary' ? { links, pool: structuredClone(this.pool) } : { links }, undefined, () => {
+      this.beforeArrange = undefined;
+      accepted?.();
+    });
   }
 
   private replaceModuleInstance(old: ModuleInstance | null | undefined, replacement: ModuleInstance | null) {
@@ -521,7 +572,9 @@ export class SpellEditor {
     const left = el('section', 'ds-column ds-chains',
       el('div', 'ds-chains-head',
         el('h2', '', starting ? '开局法阵' : '本局法阵'),
-        button('自动整理法阵', () => this.autoArrange(ctx), 'ds-secondary ds-auto-arrange')));
+        el('div', 'ds-chains-actions',
+          this.beforeArrange && this.dirty && key(button('撤销整理', () => this.undoArrange(ctx), 'ds-quiet'), 'undo-arrange'),
+          key(button('自动整理法阵', () => this.autoArrange(ctx), 'ds-secondary ds-auto-arrange'), 'auto-arrange'))));
     left.dataset.scroll = 'chains';
     left.append(reactionSummaryBar(presentElements));
 
@@ -533,14 +586,17 @@ export class SpellEditor {
       const warnings = result.warnings.filter(e => e.chain === i);
       for (let j = 0; j < link.capacity; ++j) {
         const m = link.slots[j];
+        const gap = j > link.slots.length;
         const cell = button('', () => {
+          // A gap cannot be filled yet. Jump to the first fillable cell of this chain instead.
           this.chain = i;
-          this.slot = j;
+          this.slot = gap ? link.slots.length : j;
+          if (gap) this.lastHint = `已跳到链 ${i + 1} 第 ${link.slots.length + 1} 格`;
           ctx.refresh();
         }, 'ds-spell-cell');
-        const gap = j > link.slots.length;
         cell.classList.toggle('ds-slot-gap', gap);
-        cell.append(m ? moduleIcon(m.id) : gap ? '左' : icon('plus'));
+        if (gap) cell.setAttribute('aria-description', '需要先填左侧空位，点击跳到可填格');
+        cell.append(m ? moduleIcon(m.id) : icon(gap ? 'lock' : 'plus'));
         targets.push({ cell, pos: { chain: i, slot: j } });
         if (m) {
           const elem = elementOfModule(m.id);
@@ -599,31 +655,55 @@ export class SpellEditor {
         this.pool.push(...displaced);
         this.chain = target.chain;
         this.slot = target.slot;
-        this.lastHint = MODULE_BY_ID[id].kind === 'trigger'
+        const kind = MODULE_BY_ID[id].kind;
+        this.lastHint = kind === 'trigger'
           ? '已放入触发器，再点一个法术即可完成联动。'
           : '';
+        const updated = poolCounts(this.pool);
+        const tail = target.slot === this.links[target.chain].slots.length - 1;
+        if (kind === 'trigger' && tail) {
+          // Show the spells that complete this link, so the next tap finishes it.
+          const next = id === 'trig_minion' ? [1] : [0, 1];
+          const group = next.find(g => updated[groups[g]] > 0);
+          if (group !== undefined) this.group = group;
+        }
         if (!this.pool.some(m => MODULE_BY_ID[m.id].kind === groups[this.group])) {
-          const updated = poolCounts(this.pool);
           this.group = Math.max(0, groups.findIndex(group => updated[group] > 0));
         }
         ctx.refresh();
-      }, 'ds-module-pick', target ? '' : '暂无可放入此组件的格位');
+      }, 'ds-module-pick', target ? '' : this.placementReason(ctx, next));
       place.onmouseenter = place.onfocus = () => highlight(next);
       place.onmouseleave = place.onblur = () => highlight();
       place.dataset.key = 'module-' + id;
       place.append(moduleIcon(id), el('span', '',
         el('strong', '', elementBadge(elem), ' ', id === 'trig_kill' ? '击杀触发' : MODULE_BY_ID[id].name, ' ×', copies.length),
         el('span', 'ds-muted', description(id, ctx)),
-        hints.length ? el('span', 'ds-boon-ready', '可触发 ' + hints.map(h => h.name).join(' / ')) : null));
+        hints.length ? el('span', 'ds-boon-ready', '可触发 ' + hints.map(h => h.name).join('　')) : null));
       right.append(place);
     }
     if (!options.length) right.append(el('p', 'ds-muted', starting && !this.picks.length
       ? '暂无自选组件。可在星图解锁开局自选模块。' : '该分类暂无可用模块。'));
     if (starting && this.picks.length) right.append(el('p', 'ds-muted', '可在出征页调整首发主技与自选模块。'));
-    const blocked = result.errors[0]?.reason || (!this.dirty ? '法阵已生效' : '');
-    const footer = el('footer', 'ds-action', el('div', 'ds-summary', this.dirty ? '尚未生效' + (blocked ? '　' + blocked : '') : blocked),
-      this.dirty && button('取消修改', () => this.cancel(ctx), 'ds-quiet'),
-      button('保存法阵', () => this.submit(ctx), 'ds-primary', blocked));
+    const error = result.errors[0]?.reason;
+    const paused = ctx.hud.phase === 'paused';
+    let primary: HTMLButtonElement;
+    if (paused) {
+      // One tap back to combat: resume when clean, save and resume when dirty.
+      primary = this.dirty
+        ? button('保存并继续', () => this.submit(ctx, () => ctx.send('resume')), 'ds-primary', error)
+        : button('继续', () => ctx.resume(), 'ds-primary');
+      key(primary, 'resume').dataset.autofocus = 'true';
+    } else {
+      primary = key(button('保存法阵', () => this.submit(ctx), 'ds-primary', error), 'save-links');
+      if (!error && !this.dirty) {
+        // Nothing to save is not a gate, so no lock glyph.
+        primary.setAttribute('aria-disabled', 'true');
+        primary.setAttribute('aria-description', '法阵已生效');
+      }
+    }
+    const summary = this.dirty ? '尚未生效' + (error ? '　' + error : '') : error || '法阵已生效';
+    const footer = el('footer', 'ds-action', el('div', 'ds-summary', summary),
+      this.dirty && button('取消修改', () => this.cancel(ctx), 'ds-quiet'), primary);
     return { left, right, footer };
   }
 }
