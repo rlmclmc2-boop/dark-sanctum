@@ -1,7 +1,8 @@
 import type { RenderVfxEvent, WorldSnapshot } from '../../../types/game';
+import { SHOCK_RING } from '../../VfxProfiles';
 import {
-  CANOPY, VORTEX, CROWN, FIRE, ICE, SMOKE, STAR, GLOW, GOLD, FROST, VIOLET, TAU, clamp, scatter, SIGIL,
-  RIPPLE, HEX, FRACTURE, BLAST, GRID, PETALS, SCORCH, type EffectFrame, type SkillVfxContext,
+  FIRE, ICE, SMOKE, STAR, GLOW, GOLD, FROST, VIOLET, TAU, clamp, scatter,
+  GRID, PETALS, type EffectFrame, type SkillVfxContext,
 } from '../types';
 
 const SAPPHIRE = 0x165694, ICE_WHITE = 0xedffff, AQUA = 0x42edff;
@@ -15,43 +16,42 @@ function tint(from: number, to: number, t: number) {
 }
 
 function vaporize(ctx: SkillVfxContext, frame: Readonly<EffectFrame>) {
-  const { event: e, age, airY, flash, p, fade, pulse } = frame;
+  const { event: e, age, airY, flash, p, fade } = frame;
   const { x, z, yaw } = e;
-  const steam = clamp(age / .22);
-  ctx.lights.offer(x, 1.1 + steam * .84, z, tint(0xff7620, AQUA, steam),
-    (22 * flash + 14 * fade * fade) * ctx.gain, 5.8, 46);
+  const steam = 1 - (1 - clamp(age / .32)) ** 3;
+  ctx.lights.offer(x, 1.1 + steam * .84, z, tint(0xffc878, AQUA, steam),
+    (18 * flash + 11 * fade * fade) * ctx.gain, 5.8, 46);
   ctx.point(x, airY, z, 2.15, STAR, ICE_WHITE, .92 * flash);
-  if (age < .28) ctx.volumetric.shockDome(x, .12, z, 1.56, 1.94, age / .28, ICE_WHITE, 0x48cfff, .85 * ctx.gain, 3);
-  if (age < .42) ctx.volumetric.waterWave(x, .04, z, 1.65, 1.22, yaw, age / .42, 0x29ccff, ICE_WHITE, .86 * ctx.gain);
-  ctx.ring(x, z, 1.86 * pulse, 0x76dcff, RIPPLE, .62 * fade);
+  ctx.ring(x, z, .42 + 1.44 * steam, 0x56ffe6, SHOCK_RING, .98 * fade, yaw, p);
 
-  // Split the hot updraft from the cooler, longer-lived condensate.
+  // Stagger the billows along two curling updrafts. Each thins as it expands.
+  const layers = ctx.mobile ? 3 : 5;
   for (let side = -1; side <= 1; side += 2) {
-    const hot = side < 0, col = hot ? AMBER : AQUA;
-    const q = hot ? clamp(p * 1.42) : p;
-    const offset = side * (.33 + .49 * pulse);
-    const h = (hot ? 3.75 : 4.85) * (.36 + .64 * pulse);
-    ctx.layers.add(VORTEX, x + offset, .24 + .65 * q, z, yaw + side * p * 5,
-      1.12 + .56 * q, col, .73 * (1 - q), h, q, 2.06, hot ? 0xc8300a : 0x2374ab);
-    for (let j = 0; j < (ctx.mobile ? 2 : 4); j++) {
-      const f = scatter(j + side * 11), lift = clamp((p - f * .15) * 1.45);
-      const tx = x + side * (.25 + lift * (.51 + f * .82));
-      const ty = airY + lift * (2.75 + f * 1.68);
-      ctx.streak(tx, ty, z + (f - .5) * 1.15, side * (.14 + .23 * f), 1, (f - .5) * .34,
-        .33 + f * .29, 1.34 + f * 1.33, hot ? FIRE : GLOW, hot ? 0xff6512 : 0x8dfbff, .91 * (1 - lift), .24);
+    for (let j = 0; j < layers; j++) {
+      const delay = .38 * j / layers;
+      const q = clamp((p - delay) / (1 - delay));
+      if (!q) continue;
+      const f = scatter(j + side * 11), curl = q * 7.2 + side * .63;
+      const lift = q * (1.52 - .52 * q);
+      const tx = x + side * (.2 + lift * (.93 + .27 * Math.sin(curl)));
+      const ty = airY + lift * (3.15 + .77 * f);
+      const tz = z + .26 * Math.cos(curl) - lift * (.56 + .32 * f);
+      const size = .74 + lift * (1.56 + .66 * f);
+      const opacity = clamp(q * 12) * (1 - q * q) * (1 - p * p);
+      ctx.point(tx, ty, tz, size, SMOKE, side < 0 ? 0xfff6dd : 0xc4fcff, .41 * opacity);
+      ctx.point(tx, ty - .18, tz, size, GLOW, 0x66eee2, .28 * opacity);
     }
   }
   if (!ctx.firing) return;
-  const n = Math.ceil(16 * ctx.density);
+  const n = Math.ceil(12 * ctx.density);
   for (let i = 0; i < n; i++) {
     const f = scatter(ctx.nextSeed()), a = (i % 2) * Math.PI + (f - .5) * 1.18;
     const dx = Math.cos(a), dz = Math.sin(a);
-    ctx.particles.spawnAt(x + .3 * dx, airY, z + .3 * dz, 1.65 * dx, 3.6 + f * 2.55, 1.35 * dz,
-      1.16, -1.25, 2.8, .61 + f * .36, .48, 1.68, ICE_WHITE, i % 2 ? 0xff9a42 : 0x8eeaff,
-      0x2d445c, SMOKE, a, Math.sin(a + 1), .34);
+    ctx.particles.spawnAt(x + .3 * dx, airY, z + .3 * dz, 1.75 * dx, 3.6 + f * 2.55, 1.35 * dz,
+      1.16, -1.25, 3.4, .59 + f * .31, .62, 1.8 + .65 * f, ICE_WHITE, i % 2 ? 0xfff0cb : 0xaafaff,
+      0x78bdda, SMOKE, a, 1.8 * Math.sin(a + 1), .45);
   }
-  ctx.spray(e, 1.35, 8, GLOW, AQUA, .23, 0x2d445c, 0, airY);
-  ctx.spray(e, 1.5, 9, FIRE, AMBER, .32, 0x6b1e10, 0, airY);
+  ctx.spray(e, 1.35, 10, GLOW, AQUA, .29, 0x66e5d8, 0, airY);
 }
 
 // Each shard keeps its own bearing, launch speed and apex for the entire burst.
@@ -70,7 +70,7 @@ function eject(ctx: SkillVfxContext, frame: Readonly<EffectFrame>, radius: numbe
     const w = .075 + .116 * q, len = .48 + .87 * f;
     const pitch = .62 + .39 * q + .48 * travel;
     if (hot) {
-      ctx.volumetric.boulder(sx, sy, sz, w * 1.24, a, p * 5, a + p * 4, 0x58200c, 0xff6c0e, fade * ctx.gain, 0);
+      ctx.point(sx, sy, sz, w * 2.45, STAR, 0xffec94, .96 * fade);
       ctx.point(sx, sy, sz, w * 3.4, GLOW, 0xffaf21, .88 * fade);
     } else {
       ctx.volumetric.crystal(sx, sy, sz, w, len, w * .74, a, pitch, 0,
@@ -95,13 +95,17 @@ function melt(ctx: SkillVfxContext, frame: Readonly<EffectFrame>) {
   const radius = combined || paired ? 2.75 : 2.12;
   ctx.lights.offer(x, 1.52 + .67 * pulse, z, 0xffb32c, (29 * flash + 16 * fade * fade) * ctx.gain, 6.1, 49);
   ctx.point(x, airY + .36, z, 2.24, STAR, 0xfff4c4, .92 * flash);
-  ctx.ring(x, z, radius * pulse, 0xffb662, FRACTURE, .8 * fade, yaw);
-  ctx.ring(x, z, radius * .75, 0xff641c, SCORCH, .64 * (1 - p * p), yaw, p, .043);
+  const front = radius * (.22 + .78 * pulse);
+  ctx.ring(x, z, front, 0xff8d28, SHOCK_RING, .94 * (1 - p * p), yaw, p);
   if (age < .42) ctx.volumetric.fireball(x, airY + 1.36 * pulse, z, .51 + .77 * pulse, age / .42,
     2.05 * ctx.gain, 0xfff4bd, 0xff920e, 0xc43308, x + z);
-  ctx.layers.add(VORTEX, x, .21, z, yaw - 4 * p, 1.86, AMBER, .76 * fade,
-    2.1 + 3.15 * pulse, p, 2.12, 0xbe3108);
-  ctx.layers.add(CROWN, x, .05, z, yaw, radius * pulse, 0xffa448, .66 * fade, 4.15, p, 1.85, 0x6b1e10);
+  // Six hot breaks travel out of the ice, independent of the smooth wavefront.
+  for (let i = 0; i < 6; i++) {
+    const a = yaw + i * TAU / 6, dx = Math.sin(a), dz = Math.cos(a);
+    const d = front * .81;
+    ctx.streak(x + dx * d, .12, z + dz * d, dx, 0, dz, .17, front * .52, GLOW, AMBER, .86 * fade, .28);
+    ctx.point(x + dx * d, .13, z + dz * d, .49, STAR, 0xffedbd, .8 * fade);
+  }
   eject(ctx, frame, radius, ctx.mobile || paired ? 6 : combined ? 14 : 10, true);
   if (!ctx.firing) return;
   ctx.spray(e, radius, 14, FIRE, 0xff8a19, .53, 0x6b1e10, 6, airY);
@@ -109,13 +113,11 @@ function melt(ctx: SkillVfxContext, frame: Readonly<EffectFrame>) {
 }
 
 function shatter(ctx: SkillVfxContext, frame: Readonly<EffectFrame>) {
-  const { event: e, airY, age, flash, p, fade, pulse } = frame;
+  const { event: e, airY, flash, p, fade, pulse } = frame;
   const { x, z, yaw } = e, r = e.radius || 3;
   ctx.lights.offer(x, 1.34, z, 0xa7e4ff, (32 * flash + 10 * fade * fade) * ctx.gain, 6.3, 48);
   ctx.point(x, airY, z, 2.58, STAR, 0xffffff, .94 * flash);
-  if (age < .19) ctx.volumetric.shockDome(x, .08, z, r, 1.56, age / .19, ICE_WHITE, 0x48baff, .85 * ctx.gain, 1);
-  ctx.ring(x, z, pulse * r, FROST, FRACTURE, .76 * fade, yaw);
-  ctx.layers.add(CROWN, x, .05, z, yaw, pulse * r * .88, 0x92eeff, .52 * fade, 2.15, p, 1.78, 0x174569);
+  ctx.ring(x, z, r * (.2 + .8 * pulse), FROST, SHOCK_RING, .96 * (1 - p * p), yaw, p);
   eject(ctx, frame, r, ctx.mobile ? 8 : 13, false);
   if (!ctx.firing) return;
   ctx.spray(e, r, 22, ICE, 0x92eeff, .5, ICE_WHITE, 0, airY);
@@ -130,12 +132,27 @@ function overload(ctx: SkillVfxContext, frame: Readonly<EffectFrame>) {
   const front = 1 - (1 - clamp(age / .32)) ** 3;
   ctx.lights.offer(x, 1.64, z, tint(0xff5712, 0xa039ff, clamp(age * 5) * (.68 + .32 * charge)),
     (34 * flash + (14 + 12 * charge) * fade * fade) * gain, 7.1, 51);
-  ctx.volumetric.shockDome(x, .06, z, r, 1.86, p, 0xffe4b8, 0xff5229, .72 * gain, 0);
-  if (p * 1.28 < 1) ctx.volumetric.fireball(x, airY + .95 * pulse, z, .56 + .89 * front, p * 1.28,
-    2.08 * gain, 0xffedb6, 0xff7515, 0xb8190c, x - z);
-  ctx.point(x, airY, z, 2.45, STAR, 0xffe8b0, .92 * flash);
-  ctx.ring(x, z, r * (.26 + .74 * pulse), 0xff754b, BLAST, .74 * fade);
-  ctx.ring(x, z, r * .69, 0xff622e, SCORCH, .72 * (1 - p * p), yaw, p, .043);
+  const blast = r * (.18 + .82 * front);
+  ctx.point(x, airY, z, 2.45, STAR, 0xfff0ad, .92 * flash);
+  ctx.point(x, airY, z, 3.4 * strength, GLOW, 0xff7b16, .94 * (1 - front));
+  ctx.ring(x, z, blast, 0xff611c, SHOCK_RING, strength * (1 - p * p), yaw, p);
+
+  // The white ignition collapses as the individual jets break away and lift.
+  const ignition = p * 2.3;
+  if (ignition < 1) ctx.volumetric.fireball(x, airY + .52 * ignition, z, (.58 + .57 * front) * strength,
+    ignition, 1.72 * gain, 0xfff9c7, 0xff9516, 0xff3308, x - z);
+  const jets = ctx.mobile || echo ? 3 : 5;
+  for (let i = 0; i < jets; i++) {
+    const f = scatter(i + 53), q = (p - f * .08) / (.49 + .31 * f);
+    if (q <= 0 || q >= 1) continue;
+    const a = yaw + TAU * (i + .21 * f) / jets, travel = q * (2 - q);
+    const d = r * (.12 + .45 * travel) * strength;
+    const h = airY + (.66 + 1.76 * f) * q;
+    const size = strength * (.26 + .58 * travel) * (1 - .59 * q * q);
+    ctx.volumetric.fireball(x + Math.sin(a) * d, h, z + Math.cos(a) * d,
+      size, q, 1.32 * gain, 0xfff493, 0xff6608, 0xfe2307, i * 3.7 + x + z,
+      x, airY, z, .91 * gain * (1 - q));
+  }
 
   // energy() reserves a packed floor wave before dispatch. Strengthen only our own front.
   if (age < .37 && ctx.gain > .8) {
@@ -162,31 +179,35 @@ function overload(ctx: SkillVfxContext, frame: Readonly<EffectFrame>) {
     ctx.point(ex, ey, ez, .62, STAR, 0xe3caff, .87 * flicker);
   }
   if (!echo) for (let i = 0; i < 8; i++) {
-    const a = i * TAU / 8, dx = Math.cos(a), dz = Math.sin(a), d = r * (.1 + .79 * pulse);
+    const a = yaw + i * TAU / 8, dx = Math.cos(a), dz = Math.sin(a), d = blast * .91;
     for (let side = -1; side <= 1; side += 2) {
       ctx.streak(x + dx * d - dz * side * .14, .22, z + dz * d + dx * side * .14,
         dx + dz * side * .72, 0, dz - dx * side * .72, .16, .72, GLOW, 0xff6838, fade * .9);
     }
   }
-  ctx.layers.add(CROWN, x, .05, z, yaw, r * pulse, 0xff6838, .68 * fade, 2.1, p, 1.95, 0x590d1e);
   if (!ctx.firing) return;
-  ctx.spray(e, r, echo ? 14 : 24, FIRE, 0xff681e, .64, 0x590d1e, 8, airY);
-  ctx.spray(e, r * .69, 12, GLOW, 0xffb42a, .25, 0xff4108, 0, airY);
-  ctx.spray(e, r * .8, 9, SMOKE, 0x54323c, 1.24, 0x7d4454, 0, airY);
+  ctx.spray(e, r, echo ? 10 : 16, FIRE, 0xff681e, .47, 0xff3608, 8, airY);
+  const sparks = Math.ceil((echo ? 14 : 30) * ctx.density);
+  for (let i = 0; i < sparks; i++) {
+    const f = scatter(ctx.nextSeed()), a = yaw + i * 2.39996;
+    const speed = r * (1.65 + 2.83 * f);
+    ctx.particles.spawnAt(x, airY, z, Math.cos(a) * speed, 2.3 + 7 * scatter(i + 7),
+      Math.sin(a) * speed, 1.64, 19, 2.2, .38 + .46 * f, .26 + .15 * f, .055,
+      0xfff9bf, 0xffa116, 0xff3f09, i % 4 ? GLOW : STAR, a, 3 - 6 * f, .97 * strength);
+  }
 }
 
 function superconduct(ctx: SkillVfxContext, frame: Readonly<EffectFrame>) {
   const { event: e, age, airY, flash, p, fade, pulse, r } = frame;
   const { x, z, yaw } = e;
   const drop = clamp(age / .29), collapse = (1 - drop) ** 2;
-  const shell = r * (.21 + .69 * collapse), top = .52 + 3.34 * (1 - drop * drop);
+  const top = .52 + 3.34 * (1 - drop * drop);
   ctx.lights.offer(x, 1.2 + collapse, z, tint(0x47eaff, 0x993bff, drop),
     (26 * flash + 17 * fade * fade) * ctx.gain, 6.6, 48);
   ctx.point(x, airY, z, 1.9, STAR, 0xe8fffc, .88 * flash);
-  if (age < .34) ctx.volumetric.shockDome(x, .05, z, r, 1.36, age / .34, ICE_WHITE, 0x3fbdec, .64 * ctx.gain, 1);
-  ctx.volumetric.accretionRing(x, .14 + 1.45 * collapse, z, shell * .6, shell, .1, -.08, yaw,
-    0x70ffef, VOLT, .79 * fade * ctx.gain, -4.6, 1);
-  ctx.ring(x, z, r * (.38 + .62 * pulse), 0x63e3db, FRACTURE, .52 * fade, yaw);
+  const front = r * (.32 + .68 * pulse);
+  ctx.ring(x, z, front, 0x42fbe2, SHOCK_RING, .93 * (1 - p * p), yaw, p);
+  ctx.ring(x, z, front * (.59 + .14 * drop), 0x8b43ff, SHOCK_RING, .92 * (1 - p * p), -yaw, p, .07);
   const n = ctx.mobile ? 6 : 8;
   for (let i = 0; i < n; i++) {
     const f = scatter(i + 8), a = yaw + TAU * (i + .47 * f) / n;
@@ -214,8 +235,8 @@ function chargedContact(ctx: SkillVfxContext, x: number, y: number, z: number, p
     4.8, source ? 46 : 44);
   ctx.point(x, y, z, r * (1.05 + .58 * pulse), STAR, ICE_WHITE, .92 * fade);
   if (ctx.firing) ctx.electricSparks(x, y, z, source ? VIOLET : AQUA, source ? 8 : 6);
-  ctx.ring(x, z, r * (1 - .74 * fade ** 3), AQUA, RIPPLE, .73 * fade);
-  ctx.volumetric.waterWave(x, .04, z, r, .78, 0, p, 0x42ceff, ICE_WHITE, .9 * ctx.gain);
+  ctx.ring(x, z, r * (1 - .74 * fade ** 3), AQUA, SHOCK_RING, .84 * (1 - p * p), 0, p);
+  ctx.point(x, y, z, r * 1.95, GLOW, source ? 0x764eff : AQUA, .68 * fade);
 }
 
 function skyStrike(ctx: SkillVfxContext, e: RenderVfxEvent, ex: number, ez: number, p: number, i: number) {
@@ -238,11 +259,10 @@ function electricLink(ctx: SkillVfxContext, e: RenderVfxEvent, ex: number, ez: n
     if (ctx.firing) ctx.electricSparks(ex, .64, ez, VIOLET, 7);
     return;
   }
-  const alpha = fade * (.78 + .22 * Math.cos(p * 16 + i));
-  const edge = tint(0x823dff, 0x08deff, .5 - .5 * Math.cos(p * TAU * 2.25));
-  ctx.volumetric.boltTube(x, y, z, ex, .85, ez, .09, 0xffffff, edge, alpha * ctx.gain, i + 17, .36);
-  ctx.arc(x, y, z, ex, .85, ez, 0x9952ff, alpha, .46, i + 4);
-  ctx.arc(x, y, z, ex, .85, ez, AQUA, .84 * alpha, .23, i + 23);
+  const alpha = (1 - p ** 3) * (.88 + .12 * Math.cos(p * 19 + i));
+  const edge = tint(0x6a32ff, 0x08deff, .5 - .5 * Math.cos(p * TAU * 2.25));
+  ctx.volumetric.boltTube(x, y, z, ex, .85, ez, .16, ICE_WHITE, edge, alpha * ctx.gain, i + 17, .48);
+  ctx.arc(x, y, z, ex, .85, ez, 0x7154ff, .98 * alpha, .68, i + 4);
   chargedContact(ctx, ex, .85, ez, p, false);
 }
 
@@ -293,7 +313,7 @@ function converge(ctx: SkillVfxContext, e: RenderVfxEvent, kind: string, age: nu
     const color = i === 0 ? (kind === 'cataclysm_absolute_zero' ? FROST : AMBER)
       : i === 1 ? (thermal || prism ? FROST : AQUA) : thermal ? AQUA : VIOLET;
     const y = .42 + 2.02 * pull;
-    ctx.ring(sx, sz, .87 - .41 * pull, color, SIGIL, .93, a);
+    ctx.ring(sx, sz, .87 - .41 * pull, color, SHOCK_RING, .93, a, q);
     ctx.streak(sx, y, sz, -dx, .68, -dz, .54, .86 + 1.6 * q, GLOW, color, .9, .44);
     ctx.point(sx, y, sz, 1.03, STAR, color, .91);
     if (prism) {
@@ -310,11 +330,8 @@ function prismBurst(ctx: SkillVfxContext, e: RenderVfxEvent, r: number, spread: 
   const width = .62 + .38 * burn + .24 * kick;
   ctx.lights.offer(x, 2.26, z, tint(0xffca54, 0xbb51ff, clamp(p * 2.15)),
     (68 * kick + 36 * fade * fade) * ctx.gain, 10.6, 86);
-  if (p * 2.1 < 1) ctx.volumetric.shockDome(x, .065, z, r, 2.39, p * 2.1, 0xfff7e5, MAGENTA, .84 * ctx.gain, 2);
-  ctx.volumetric.accretionRing(x, .22, z, spread * .46, spread, .07, -.05, yaw,
-    0xffec9c, 0xab32ff, .87 * fade * ctx.gain, 4.3, 0);
-  ctx.ring(x, z, spread, GOLD, FRACTURE, .74 * fade);
-  ctx.layers.add(CROWN, x, .05, z, yaw, spread * .88, 0xe8a848, .52 * fade, 3.55, p, 2.1, 0x3d1466);
+  ctx.ring(x, z, spread, GOLD, SHOCK_RING, .95 * burn, yaw, p);
+  ctx.ring(x, z, spread * (.55 + .18 * p), 0xb44aff, SHOCK_RING, .84 * burn, -yaw, p, .075);
 
   // Keep the white axis narrow. Offset the spectral shafts so additive blending
   // leaves coloured edges on either side of the core, even at peak intensity.
@@ -324,7 +341,6 @@ function prismBurst(ctx: SkillVfxContext, e: RenderVfxEvent, r: number, spread: 
   ctx.beam(x, z, 19, .42 * width, 0xffffff, .92 * burn, 5);
   ctx.volumetric.crystal(x, .05, z, .34 * width, 8.1, .34 * width, yaw + p * 4, 0, 0,
     0xfff9de, 0xb746ff, .8 * fade * ctx.gain, 2.7);
-  ctx.layers.add(VORTEX, x, .05, z, yaw + p * 6, 2.21 * width, 0xffad16, .48 * burn, 9, p, 2, 0x901cbf);
   ctx.helix(x, z, 1.66 * width, 10.5, MAGENTA, 0xff35aa, 2, 1.52, .95 * burn * ctx.gain);
   ctx.helix(x, z, 1.43 * width, 9.7, AQUA, 0x27eeff, 2, -1.12, .92 * burn * ctx.gain);
   ctx.point(x, 2.3, z, 3.7, STAR, 0xfffbed, .92 * kick);
@@ -363,10 +379,8 @@ function absoluteZero(ctx: SkillVfxContext, e: RenderVfxEvent, r: number, elapse
   const fade = 1 - p, snap = 1 - clamp(elapsed / .41);
   ctx.lights.offer(x, 1.82, z, 0x68caff, (54 * snap * snap + 12 * fade ** 3) * ctx.gain,
     9.5, snap > 0 ? 83 : 40);
-  if (elapsed < .46) ctx.volumetric.shockDome(x, .05, z, r, 2.51, elapsed / .46, ICE_WHITE, 0x419eff, .76 * ctx.gain, 1);
-  ctx.ring(x, z, r, 0x76e2ff, GRID, Math.min(.78, fade * 4.5));
-  if (snap > 0) ctx.layers.add(CROWN, x, .05, z, yaw, r * (1 - snap ** 3), FROST, .55 * snap,
-    3.1, 1 - snap, 1.85, 0x103052);
+  if (snap > 0) ctx.ring(x, z, r * (1 - .84 * snap ** 3), FROST, SHOCK_RING, .96 * snap, yaw, 1 - snap);
+  ctx.ring(x, z, r, 0x76e2ff, GRID, Math.min(.55, fade * 4.5));
   const n = ctx.mobile ? 6 : 12;
   for (let i = 0; i < n; i++) {
     const f = scatter(i + 5), a = yaw + TAU * (i + .23 * f) / n;
@@ -396,34 +410,31 @@ function renderCataclysm(ctx: SkillVfxContext, frame: Readonly<EffectFrame>, wor
   const r = e.radius || (kind === 'cataclysm_prism_annihilation' ? 3.2 : 4.5);
   if (age < .14) return converge(ctx, e, kind, age, r);
   const elapsed = age - .14, p = clamp(elapsed / Math.max(.01, life - .14)), fade = 1 - p;
-  const spread = r * (.16 + .84 * Math.min(1, p * 3.6));
+  const spread = r * (1 - .84 * (1 - clamp(elapsed / .36)) ** 3);
   ctx.point(x, .72, z, 1.63, STAR, GOLD, fade * .82);
   switch (kind) {
     case 'cataclysm_thermal_nova':
       ctx.lights.offer(x, 2.06, z, 0xff8025, (54 * (1 - clamp(p * 4)) ** 2 + 26 * fade * fade) * ctx.gain, 9.8, 84);
       if (p * 1.36 < 1) ctx.volumetric.fireball(x, 1.1 + 1.26 * p, z, .66 + .38 * spread, p * 1.36,
         2.15 * ctx.gain, 0xfff6ce, 0xff7916, 0xa91d0a, x - z);
-      if (p * 1.88 < 1) ctx.volumetric.shockDome(x, .06, z, r, 2.48, p * 1.88, 0xfff3ce, 0xff531c, .76 * ctx.gain, 0);
-      ctx.ring(x, z, spread, 0xff863d, PETALS, .86 * fade);
+      ctx.ring(x, z, spread, 0xff892a, SHOCK_RING, .94 * fade, e.yaw, p);
+      ctx.ring(x, z, spread * .85, GOLD, PETALS, .57 * fade, e.yaw);
       if (ctx.firing) {
         ctx.spray(e, r, 24, ICE, 0xffe1b8, .5, 0xff863d, 6);
         ctx.spray(e, r, 24, FIRE, 0xff863d, .42, GOLD);
-        ctx.spray(e, r, 10, SMOKE, 0xffdab4, 1.15);
+        ctx.spray(e, r, 12, STAR, 0xffdab4, .35, AMBER);
       }
-      ctx.layers.add(CANOPY, x, .12, z, 0, spread, 0xff863d, .42 * fade, spread, p, 1.95, 0x61150c);
-      ctx.layers.add(CROWN, x, .06, z, e.yaw, spread * .92, GOLD, .52 * fade, 3.4, p, 2, 0x61150c);
       break;
     case 'cataclysm_plasma_storm':
       ctx.lights.offer(x, 2.12, z, 0x975bff, (48 + 23 * Math.cos(p * 39)) * fade * fade * ctx.gain, 9.6, 84);
       ctx.volumetric.accretionRing(x, .28, z, spread * .5, spread, .11, .06, e.yaw,
         0xa4f7ff, 0x842aff, .85 * fade * ctx.gain, -5.1, 1);
-      ctx.ring(x, z, spread, 0x9b78ff, SIGIL, .58 * fade);
+      ctx.ring(x, z, spread, 0x9b78ff, SHOCK_RING, .94 * fade, e.yaw, p);
       lightning(ctx, e, world, p, true);
       if (ctx.firing) {
         ctx.spray(e, r, 26, STAR, 0x9b78ff, .42, 0x50d4ff);
-        ctx.spray(e, r * .7, 6, SMOKE, 0x3b2c5c, 1.05);
+        ctx.spray(e, r * .7, 12, GLOW, AQUA, .34, VOLT);
       }
-      ctx.layers.add(VORTEX, x, 0, z, ctx.t * 4, 1.8, 0x9b78ff, .46 * fade, 4.8, p, 1.95, 0x221254);
       break;
     case 'cataclysm_absolute_zero': return absoluteZero(ctx, e, r, elapsed, p);
     case 'cataclysm_prism_annihilation': return prismBurst(ctx, e, r, spread, p);
@@ -442,8 +453,7 @@ export function renderReactionEffect(ctx: SkillVfxContext, frame: Readonly<Effec
     case 'freeze':
       ctx.lights.offer(x, 1.16, z, FROST, (16 * flash + 6 * fade * fade) * ctx.gain, 4.7, 45);
       ctx.point(x, airY, z, .76, ICE, 0xffffff, .82 * flash);
-      ctx.ring(x, z, r * 1.12, FROST, HEX, .78 * fade, yaw);
-      ctx.ring(x, z, r * .76, 0xdffbff, FRACTURE, .54 * fade, yaw + .52);
+      ctx.ring(x, z, r * 1.12, FROST, SHOCK_RING, .86 * fade, yaw, p);
       if (ctx.firing) ctx.spray(e, r * .75, 12, ICE, 0x87e7ff, .34, 0xebfcff, 6, airY);
       break;
     case 'shatter': return shatter(ctx, frame);

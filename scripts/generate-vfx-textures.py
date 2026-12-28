@@ -1,4 +1,4 @@
-"""Bake straight-alpha spell particles at 4x resolution, with a three-view proof."""
+"""Bake straight-alpha spell particles with 2x supersampling and a three-view proof."""
 
 import argparse
 import json
@@ -10,14 +10,16 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
-from scipy.ndimage import gaussian_filter, map_coordinates
+from scipy.ndimage import gaussian_filter
 
 
 ROOT = Path(__file__).absolute().parents[1]
 RUNTIME = ROOT / "public/assets/runtime"
 SCRATCH = RUNTIME / "_scratch"
 PROOF = SCRATCH / "vfx_textures_contact_sheet.png"
-SS = 4
+SIZE = 512
+ARC_SIZE = (2 * SIZE, SIZE // 2)
+SS = 2
 PI = math.pi
 
 
@@ -34,33 +36,24 @@ def gauss(x, width):
     return np.exp(-.5 * (x / width) ** 2)
 
 
-def grid(width=256, height=256):
+def grid(width=SIZE, height=SIZE):
+    """Pixel centers in units of half the texture height, including wide ribbons."""
     y, x = np.indices((height * SS, width * SS), dtype=np.float32)
     return ((x + .5) / (height * SS * .5) - width / height,
             1 - (y + .5) / (height * SS * .5))
 
 
-def fbm(x, y, seed, freq=3, layers=6, gain=.53):
-    """Cubic value noise in continuous coordinates, allowing arbitrary domain warps."""
-    rng = np.random.default_rng(seed)
-    noise = np.zeros_like(x)
-    amp = 1.
-    for _ in range(layers):
-        knots = rng.standard_normal((128, 128), dtype=np.float32)
-        noise += amp * map_coordinates(knots, (x * freq, y * freq), mode="grid-wrap")
-        amp *= gain
-        freq *= 2.03
-    return noise
-
-
-def blur(mask, sigma):
-    """Run wide Gaussian bloom lobes on a lower-resolution mip."""
-    d = min(16, max(1, 2 ** int(math.log2(max(1, sigma * SS / 3)))))
-    if d == 1:
-        return gaussian_filter(mask, sigma * SS, mode="constant")
+def blur(mask, radius):
+    """Use the same units as grid() so the halo stays proportional at any resolution."""
     h, w = mask.shape
+    sigma = radius * h * .5
+    d = 1
+    while d < 16 and sigma >= 6 * d and h % (2 * d) == 0 and w % (2 * d) == 0:
+        d *= 2
+    if d == 1:
+        return gaussian_filter(mask, sigma, mode="constant")
     mip = mask.reshape(h // d, d, w // d, d).mean((1, 3))
-    mip = gaussian_filter(mip, sigma * SS / d, mode="constant")
+    mip = gaussian_filter(mip, sigma / d, mode="constant")
     return np.asarray(Image.fromarray(mip).resize((w, h), Image.Resampling.BICUBIC))
 
 
@@ -75,8 +68,9 @@ def ramp(value, stops):
 def finish(alpha, palette, feather=(.79, .98)):
     # Filter in premultiplied space, then unassociate for Three.js straight-alpha sampling.
     h, w = alpha.shape
-    y, x = np.ogrid[-1:1:complex(h), -1:1:complex(w)]
-    alpha = sat(alpha) * smooth(*reversed(feather), np.hypot(x, y).astype(np.float32))
+    x = (np.arange(w, dtype=np.float32) + .5) * (2 / w) - 1
+    y = (np.arange(h, dtype=np.float32) + .5) * (2 / h) - 1
+    alpha = sat(alpha) * smooth(*reversed(feather), np.hypot(x, y[:, None]))
 
     def resolve(a):
         return a.reshape(h // SS, SS, w // SS, SS).mean((1, 3))
@@ -87,7 +81,9 @@ def finish(alpha, palette, feather=(.79, .98)):
         if np.isscalar(plane):
             rgba[:, :, i] = plane
         else:
-            color = resolve(plane * alpha) / np.maximum(opacity, 1.e-8)
+            # Keep the palette under transparent texels for linear filtering at the edge.
+            color = np.divide(resolve(plane * alpha), opacity, out=plane[::SS, ::SS].copy(),
+                              where=opacity > 1.e-8)
             rgba[:, :, i] = np.clip(np.rint(color), 0, 255).astype(np.uint8)
     rgba[:, :, 3] = np.rint(opacity * 255).astype(np.uint8)
     if rgba[[0, -1], :, 3].any() or rgba[:, [0, -1], 3].any():
@@ -104,61 +100,56 @@ def segment(x, y, start, end, w0, w1=None):
     return width - np.hypot(u - dx * t, v - dy * t)
 
 
-def dust(x, y, seed, count, elongate=False):
-    """Splat sharp suspended motes with sparse four-point specular glints."""
-    rng = np.random.default_rng(seed)
+def dust(x, y, accents, elongate=False):
+    """Place a few designed glints or rising embers instead of a random speckle field."""
     field = np.zeros_like(x)
     h, w = field.shape
-    for i in range(count):
-        a, r = rng.uniform(0, 2 * PI), rng.uniform(.22, .91)
-        cx, cy = r * math.cos(a), r * math.sin(a)
-        size = .002 + .010 * rng.random() ** 3
+    for cx, cy, size in accents:
         ix, iy = int((cx + w / h) * h / 2), int((1 - cy) * h / 2)
-        radius = math.ceil(h * size * 5)
+        radius = math.ceil(h * size * 7)
         box = np.s_[max(0, iy - radius):iy + radius, max(0, ix - radius):ix + radius]
         u, v = (x[box] - cx) / size, (y[box] - cy) / size
         if elongate:
             u = u - v * (.35 * cy - .25 * cx)
             v *= .36
         mote = gauss(u, .72) * gauss(v, 1.)
-        if not elongate and i % 7 == 0:
-            mote += .57 * (gauss(u, .32) * gauss(v, 3.5) + gauss(v, .32) * gauss(u, 3))
-        field[box] += mote * rng.uniform(.45, 1.5)
+        if not elongate:
+            mote += .75 * (gauss(u, .4) * gauss(v, 3.5) + gauss(v, .4) * gauss(u, 3))
+        field[box] += mote
     return field
 
 
 def fire():
     x, y = grid()
-    # Two scales of advection pull the filaments around the rising white core.
-    flow = fbm(x, y * .66, 34, 3.2)
-    eddy = fbm(x + .09 * flow, y, 19, 6)
-    u = x + (.052 + .038 * y) * flow + .026 * eddy
-    v = y + .061 * flow - .036 * eddy
-    flame = np.zeros_like(x)
+    # A continuous curved spine per tongue keeps the tips readable after mip filtering.
+    flame = np.full_like(x, -1)
+    heat = np.zeros_like(x)
 
-    def tongue(bottom, tip, center, drift, wave, width, phase, heat):
-        t = sat((v - bottom) / (tip - bottom))
+    def tongue(bottom, tip, center, drift, wave, width, phase, intensity):
+        t = sat((y - bottom) / (tip - bottom))
         axis = center + drift * t + wave * np.sin(2.2 * PI * t + phase) * np.sin(PI * t)
-        radius = width * np.sqrt(sat(1 - (1 - 2 * t) ** 2)) * (1 - t) ** .85
-        s = np.abs(u - axis) / np.maximum(.0001, radius)
-        body = smooth(1.26, .27, s) * (.48 + .52 * (1 - t))
-        shell = .35 * gauss(s - .85, .105)
-        flame[:] += heat * (body + shell) * smooth(.001, .035, radius)
+        radius = width * np.sqrt(t) * (1 - t) ** .98
+        depth = radius - np.abs(x - axis) - np.maximum(0, np.maximum(bottom - y, y - tip))
+        np.maximum(flame, depth, out=flame)
+        body = smooth(-.006, .29 * width + .012, depth) * (.71 + .29 * smooth(0, .24, t))
+        np.maximum(heat, intensity * body * (1 - .68 * t), out=heat)
 
-    tongue(-.66, .91, -.026, .16, .135, .403, -.5, .98)
-    tongue(-.57, .52, -.14, -.25, .088, .19, .18, .83)
-    tongue(-.59, .48, .095, .37, .102, .21, -.35, .75)
-    tongue(-.59, .37, -.015, -.13, .069, .24, .53, 1.42)
-    tongue(-.49, .65, .03, .26, .085, .118, .15, .68)
-    tongue(-.54, .10, -.19, -.27, .045, .093, -.15, .57)
-    tongue(-.64, .10, .04, .03, .065, .16, -.9, 1.1)
-    sparks = dust(x, y, 192, 100, True)
-    heat = flame * np.maximum(.33, 1 + .13 * eddy) + 1.55 * sparks
-    halo = .37 * blur(heat, 4) + .49 * blur(heat, 18) + .24 * blur(heat, 34)
-    alpha = 1 - np.exp(-2.55 * heat - halo)
-    return finish(alpha, ramp(heat + .3 * halo, [
-        (0, "fa360e"), (.4, "ff6939"), (.9, "ffa22c"), (1.6, "ffd28a"),
-        (2.3, "fff4b7"), (2.9, "fffef2")]))
+    tongue(-.69, .90, -.07, .23, .169, .76, -.19, .75)
+    tongue(-.59, .56, -.12, -.33, -.112, .40, .72, .56)
+    tongue(-.57, .39, .105, .305, .135, .44, .17, .55)
+    tongue(-.48, .64, .13, .11, .102, .22, .90, .61)
+    tongue(-.61, .45, -.038, -.082, .101, .425, .14, 1.16)
+    tongue(-.56, .15, .06, .22, .054, .31, .64, .94)
+    sparks = dust(x, y, [(-.54, .20, .018), (-.33, .67, .012), (.44, .57, .012),
+                         (.56, -.12, .017), (.64, .13, .010), (-.48, -.31, .011)], True)
+    solid = smooth(-.004, .005, flame)
+    halo = .35 * blur(solid, .038) + .41 * blur(solid, .155)
+    core = gauss(x - .047 * np.cos(9 * y), .137) * gauss(y + .22, .265)
+    alpha = solid + (1 - solid) * halo + 1.15 * sparks
+    heat += .38 * core + .04 * gauss(flame - .011, .008) + .85 * sparks
+    return finish(alpha, ramp(heat, [
+        (0, "d41d24"), (.15, "ff4629"), (.36, "ff772c"), (.58, "ffae29"),
+        (.80, "ffe16f"), (1.03, "fff9c6"), (1.20, "fffef3")]))
 
 
 def frost():
@@ -168,38 +159,40 @@ def frost():
     u, v = r * np.sin(sector), r * np.cos(sector)
     q = np.abs(u)
     # A split bevel on each lance and fork catches the key light on opposing faces.
-    blade = .067 * np.minimum(sat((v - .08) / .25), sat((.895 - v) / .34)) - q
+    blade = .086 * np.minimum(sat((v - .05) / .26), sat((.895 - v) / .38)) - q
     main = np.maximum(blade, segment(q, v, (0, 0), (0, .87), .022, .004))
-    ridges = gauss(u, .0045) * smooth(.887, .82, v)
+    ridges = gauss(u, .006) * smooth(.887, .82, v)
     facets = smooth(-.003, .002, u)
-    for start, dx, slope, width in [(.26, .19, .118, .033), (.425, .19, .138, .031),
-                                    (.56, .145, .11, .021), (.666, .087, .077, .014)]:
+    # Cut the tip and base against the shaft, reversing the key across the bevel.
+    cap = smooth(-.002, .002, v - .53 - 1.6 * q)
+    root = smooth(-.002, .002, .32 - v - .9 * q)
+    facets = facets + (.94 - 1.62 * facets) * (cap + root)
+    for start, dx, slope, width in [(.255, .195, .128, .044), (.42, .208, .152, .04),
+                                    (.59, .143, .115, .029)]:
         arm = segment(q, v, (0, start), (dx, start + slope), width, .001)
         centerline = (v - start) - q * slope / dx
-        facets = np.where(arm > main, (centerline > 0).astype(np.float32), facets)
-        ridges = np.maximum(ridges, gauss(centerline, .004) * (q < dx))
+        facets = np.where(arm > main, smooth(-.002, .002, centerline), facets)
+        ridges = np.maximum(ridges, gauss(centerline, .005) * (arm > main))
         main = np.maximum(main, arm)
-        bud = segment(q, v, (dx * .57, start + .57 * slope),
-                      (dx * .58, start + 1.27 * slope), width * .34, 0)
-        main = np.maximum(main, bud)
     # Open hexagonal tracery around the central jewel, with fine detached crystals.
     hexagon = v * .866 + q * .5
-    bridge = np.maximum(.010 - np.abs(hexagon - .215), .005 - np.abs(hexagon - .19))
+    bridge = .015 - np.abs(hexagon - .213)
     star = segment(q, v, (.0, .354), (.119, .209), .014, .007)
     shard = .036 - np.abs(v - .408) * .62 - np.abs(q - .171)
     main = np.maximum.reduce([main, bridge, star, shard, .119 - v])
     main = np.minimum(main, v + .96 * q - .067)
     main = np.maximum(main, .024 - hexagon)
     solid = smooth(-.002, .002, main)
-    edge = gauss(main - .003, .003)
-    brilliance = .34 + .30 * facets + .32 * np.cos(35 * v + 20 * q)
-    brilliance += .56 * ridges + .92 * edge + .29 * gauss(r, .093)
-    motes = dust(x, y, 79, 127)
-    frost_light = solid * (.62 + .38 * sat(brilliance)) + motes
-    mist = .65 * blur(frost_light, 2.7) + .53 * blur(frost_light, 12)
-    return finish(sat(frost_light + .72 * edge + mist), ramp(
-        brilliance * solid + .64 * edge + .09 * mist + motes,
-        [(0, "51c6ff"), (.3, "79cef4"), (.65, "b9f3ff"), (1.05, "ffffff")]), (.825, .914))
+    edge = gauss(main - .004, .004)
+    brilliance = .12 + .45 * facets + .19 * v + .10 * np.cos(13 * v + 6 * q)
+    brilliance += .66 * ridges + .72 * edge + .32 * gauss(r, .093)
+    motes = dust(x, y, [(-.415, .583, .011), (.435, .58, .009), (.66, -.09, .012),
+                         (-.62, -.12, .008), (.29, -.63, .009)])
+    mist = .40 * blur(solid, .015) + .27 * blur(solid, .076)
+    alpha = solid * (.78 + .22 * sat(brilliance)) + (1 - solid) * mist + motes
+    return finish(alpha, ramp(brilliance * solid + .18 * mist + motes, [
+        (0, "308aff"), (.21, "48b6fb"), (.48, "72e1ff"), (.72, "b9f3ff"),
+        (1., "f9ffff")]), (.825, .914))
 
 
 def water():
@@ -212,18 +205,17 @@ def water():
         d = r - radius
         # A fine crest and its dim reflected caustic bound a translucent shelf.
         phase = 4 * theta + 1.7 * i
-        light = .5 + .29 * np.cos(phase) + .15 * np.sin(3 * phase + .7)
-        light += .09 * np.sin(7 * phase - 1.1) + .04 * np.cos(12 * phase)
-        echo = .027 + .008 * np.cos(2 * phase - .6)
-        crest = gauss(d, .006 + .004 * light) * (.57 + .88 * light)
-        reflection = gauss(d + echo, .005) * (.18 + .7 * (1 - light))
-        rings += strength * (crest + reflection + .21 * gauss(d + .012, .024))
+        light = .5 + .33 * np.cos(phase) + .16 * np.sin(2 * phase + .7)
+        echo = .034 + .009 * np.cos(phase - .6)
+        crest = gauss(d, .007 + .005 * light) * (.57 + .96 * light)
+        reflection = gauss(d + echo, .005) * (.12 + .65 * (1 - light))
+        rings += strength * (crest + reflection + .26 * gauss(d + .014, .020))
 
     # Radial jets rise from a shallow central crater. A second, finer lip
     # follows the inside of each scallop, leaving the impact point open.
     phase = 4 * theta
     bent = theta + .042 * np.sin(phase) - .021 * np.sin(2 * phase)
-    lobes = .5 + .5 * np.cos(16 * bent)
+    lobes = .5 + .5 * np.cos(8 * bent)
     lift = .047 + .018 * np.cos(phase - .6) + .015 * np.cos(2 * phase)
     rim = .127 + lift * lobes ** 2 + .008 * np.sin(phase)
     sheen = .64 + .27 * np.cos(phase + .7) + .17 * np.sin(3 * phase)
@@ -231,12 +223,10 @@ def water():
     crown += .68 * sheen * gauss(r - .78 * rim, .005)
     crown += .36 * gauss(r - .89 * rim, .024)
     crown += .58 * gauss(r - .063, .008) * (1 - sheen) + .59 * gauss(r, .027)
-    crown += .84 * gauss(r - rim - .018, .012) * lobes ** 9
+    crown += .71 * gauss(r - rim - .018, .012) * lobes ** 5
     spray = np.zeros_like(r)
     for angle, distance, width, length, strength in (
-            (.031, .243, .009, .013, 1.25), (.57, .207, .007, .009, 1.2),
-            (.252, .363, .010, .015, 1.15), (.202, .386, .005, .007, .86),
-            (.422, .553, .007, .010, .86), (.135, .717, .005, .008, .70)):
+            (.067, .246, .012, .019, 1.1), (.252, .363, .011, .017, .95)):
         # Mirror each small group across the four axes and their diagonals.
         a = np.abs((theta + PI / 4) % (PI / 2) - PI / 4) - angle
         u, v = r * np.sin(a) / width, (r * np.cos(a) - distance) / length
@@ -244,68 +234,75 @@ def water():
         spray += strength * (.64 * gauss(bead, .81) + .55 * gauss(bead - .76, .22)
                              + .51 * gauss(u + .27, .34) * gauss(v - .26, .38))
     energy = rings + .91 * crown + spray
-    halo = .38 * blur(energy, 2.4) + .29 * blur(energy, 8)
+    halo = .29 * blur(energy, .021) + .25 * blur(energy, .072)
     return finish(energy + halo, ramp(energy + .14 * halo, [
-        (0, "8ae3ff"), (.50, "b9efff"), (.88, "dff8ff"), (1.24, "fcffff")
+        (0, "2f89f4"), (.4, "50c7ff"), (.79, "98eaff"), (1.24, "f6ffff")
     ]), (.775, .914))
 
 
 def lightning():
+    x, y = grid(*ARC_SIZE)
+    h, w = x.shape
+    aa = 1 / h
+    core = np.zeros_like(x)
+
     rng = np.random.default_rng(967)
-    size = (512 * SS, 128 * SS)
-    plates = [Image.new("L", size) for _ in range(3)]
-    pens = [ImageDraw.Draw(p) for p in plates]
 
-    def fracture(a, b, depth, swing):
-        if depth == 0:
-            return [a]
-        u, v = b - a
-        mid = a + (b - a) * rng.uniform(.42, .58)
-        mid += np.array([-v, u]) * rng.normal(0., swing)
-        return (fracture(a, mid, depth - 1, swing * .94)
-                + fracture(mid, b, depth - 1, swing * .94))
+    def trace(nodes, start_width, end_width, gain):
+        # The horizontal coordinate runs along the cast. Measure stroke width
+        # perpendicular to each segment so steep forks stay as thin as their roots.
+        joints = [((2 * u - 1) * w / h, v) for u, v in nodes]
+        points = [joints[0]]
+        for a, b in zip(joints, joints[1:]):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            if math.hypot(dx, dy) > .31:
+                t = rng.uniform(.33, .64)
+                bend = rng.choice((-.095, .095))
+                points.append((a[0] + t * dx - bend * dy, a[1] + t * dy + bend * dx))
+            points.append(b)
+        widths = np.linspace(start_width, end_width, len(points), dtype=np.float32)
+        for i, (a, b) in enumerate(zip(points, points[1:])):
+            pad = max(widths[i], widths[i + 1]) + aa
+            left = math.floor((min(a[0], b[0]) - pad) * h / 2 + w / 2)
+            right = math.ceil((max(a[0], b[0]) + pad) * h / 2 + w / 2)
+            top = math.floor((1 - max(a[1], b[1]) - pad) * h / 2)
+            bottom = math.ceil((1 - min(a[1], b[1]) + pad) * h / 2)
+            box = np.s_[max(0, top):bottom, max(0, left):right]
+            depth = segment(x[box], y[box], a, b, widths[i], widths[i + 1])
+            np.maximum(core[box], gain * smooth(-aa, aa, depth), out=core[box])
 
-    def trace(points, level):
-        path = [(int(px * SS), int(py * SS)) for px, py in points]
-        width = (2.12, 1.10, .67, .4)[level]
-        for pen, scale, opacity in zip(pens, (1, 2.25, 4.5), (255, 195, 115)):
-            pen.line(path, round(opacity * .89 ** level), round(width * SS * scale), joint="curve")
-
-    def branch(start, length, angle, level):
-        end = start + length * np.array([math.cos(angle), math.sin(angle)])
-        end[1] = np.clip(end[1], 11, 117)
-        points = fracture(start, end, (0, 5, 4, 3)[level], .19) + [end]
-        if level < 3:
-            for direction in (-1, 1):
-                node = points[int(len(points) * rng.uniform(.22, .79))]
-                branch(node, length * rng.uniform(.28, .53),
-                       angle + direction * rng.uniform(.42, 1.35), level + 1)
-        trace(points, level)
-
-    nodes = np.array([(6., 65.), (87., 51.), (143., 74.), (193., 44.),
-                      (219., 66.), (304., 78.), (361., 49.), (414., 71.), (507., 63.)])
-    main = []
-    for a, b in zip(nodes, nodes[1:]):
-        main.extend(fracture(a, b, 5, .145))
-    main.append(nodes[-1])
-    for i, loc in enumerate((.17, .24, .3, .44, .49, .57, .68, .75, .81, .86)):
-        angle = (-1 if i % 2 else 1) * rng.uniform(.49, 1.45)
-        branch(main[round(loc * len(main))], rng.uniform(31, 84), angle, 1)
-    trace(main, 0)
-    core, corona, envelope = (np.asarray(p, dtype=np.float32) / 255 for p in plates)
-    halo = .65 * blur(corona, 1.1) + 1.04 * blur(envelope, 4) + .84 * blur(envelope, 12)
-    alpha = sat(core + .69 * corona + .39 * envelope + halo)
-    # The long ribbon uses U for distance along the bolt. Ease its core and
-    # the blurred envelope together to avoid a hard endpoint at either seam.
-    u = (np.arange(size[0], dtype=np.float32) + .5) / size[0]
-    alpha *= smooth(.010, .093, np.minimum(u, 1 - u))
-    return finish(alpha, ramp(core + .43 * corona + .29 * halo, [
-        (0, "633afa"), (.18, "8754f8"), (.43, "b897ff"), (.8, "e6dfff"), (1.18, "ffffff")
-    ]), (.74, .998))
+    main = [(.008, .00), (.079, .085), (.111, .034), (.174, .22), (.219, .12),
+            (.204, .062), (.284, -.048), (.268, -.126), (.343, -.18), (.397, .15),
+            (.43, .097), (.424, .021), (.511, -.148), (.555, -.086), (.625, .219),
+            (.651, .116), (.691, .203), (.751, -.11), (.802, -.144), (.819, -.083),
+            (.880, .055), (.921, .008), (.992, .00)]
+    trace(main, .022, .018, 1.)
+    # Place forks at existing joints. Only the longest forks have a secondary split.
+    for nodes in [
+        [main[3], (.202, .382), (.230, .357), (.266, .61)],
+        [main[8], (.332, -.236), (.354, -.267), (.321, -.378), (.38, -.67)],
+        [main[9], (.422, .414), (.449, .403), (.445, .526), (.494, .78)],
+        [main[12], (.536, -.35), (.561, -.312), (.591, -.568)],
+        [main[14], (.665, .405), (.701, .367), (.733, .628)],
+        [main[17], (.772, -.37), (.805, -.306), (.842, -.513)],
+        [main[20], (.897, .221), (.92, .253)],
+    ]:
+        trace(nodes, .0135, .001, .92)
+    trace([(.422, .414), (.404, .542), (.412, .595), (.394, .72)], .0075, .001, .82)
+    trace([(.321, -.378), (.300, -.421), (.306, -.512)], .007, .001, .80)
+    trace([(.701, .367), (.724, .301), (.762, .366)], .007, .001, .82)
+    corona = blur(core, .023)
+    halo = 1.04 * blur(core, .077) + 1.25 * blur(core, .18)
+    alpha = core + (1 - core) * (.86 * corona + halo)
+    u = (np.arange(w, dtype=np.float32) + .5) / w
+    alpha *= smooth(.010, .080, np.minimum(u, 1 - u))
+    return finish(alpha, ramp(core + .71 * corona + .38 * halo, [
+        (0, "5d28ed"), (.16, "8850fe"), (.40, "b897ff"), (.78, "dfdfff"),
+        (1.21, "ffffff")]), (.74, .998))
 
 
 def rune():
-    x, y = grid(512, 512)
+    x, y = grid()
     x, y = x / .90, y / .90
     r = np.hypot(x, y)
     angle = np.arctan2(x, y)
@@ -329,10 +326,10 @@ def rune():
     for radius, width in [(.855, .003), (.838, .007), (.773, .004), (.759, .002),
                           (.378, .005), (.359, .0025), (.31, .0035), (.128, .003)]:
         etch(line(r - radius, width))
-    u, v = fold(144)
-    etch(line(u, .0021) * smooth(.776, .781, v) * smooth(.795, .79, v))
     u, v = fold(72)
-    etch(line(np.hypot(u, v - .817), .0046))
+    etch(line(u, .003) * smooth(.776, .781, v) * smooth(.795, .79, v))
+    u, v = fold(36)
+    etch(line(np.hypot(u, v - .817), .0058))
     etch(line(u, .002) * smooth(.354, .346, v) * smooth(.31, .32, v))
     u, v = fold(12)
     # Twelve ogival lights. Each pair of circular arcs meets at a pointed cusp.
@@ -370,47 +367,40 @@ def rune():
     etch(line(np.abs(x) + np.abs(y) * .69 - .081, .007))
     etch(line(np.abs(x) + np.abs(y) * .69 - .05, .003))
     etch(line(r, .013))
-    # Hammered finish. Noise only breaks the glaze, retaining continuous silhouettes.
-    patina = fbm(x, y, 621, 9, 5)
+    # Grazing light glides along the silverwork without eroding its fine strokes.
     key = .5 + .5 * np.cos(3 * angle + .56 + 4 * r)
-    glaze = sat(.56 + .27 * key + .12 * patina + .074 * np.sin(650 * r))
+    glaze = .70 + .30 * key
     hot = ink * (.67 + .33 * glaze)
-    haze = .63 * blur(hot, 2.5) + .46 * blur(hot, 10)
+    haze = .31 * blur(hot, .011) + .21 * blur(hot, .041)
     # The shader supplies the entire hue, including the blue channel.
     silver = 178 + 77 * sat(ink * glaze + .30 * haze)
-    return finish(sat(hot + haze), (silver,) * 3, (.851, .88))
+    return finish(hot + (1 - hot) * haze, (silver,) * 3, (.851, .88))
 
 
 def smoke():
     x, y = grid()
-    u, v = x.copy(), y.copy()
-    # Advect the density backwards through two counter-rotating rolls and their eddies.
-    for cx, cy, radius, spin in [(-.29, .28, .18, 1.7), (.31, .24, .2, -1.82),
-                                 (.13, -.24, .12, 1.43), (-.42, .45, .15, -1.23)]:
+    u, v = x + .029 * np.cos(8 * y + 3 * x), y + .052 * np.sin(6 * x - 2 * y)
+    # Two smooth rolls pull the lit edges of the rising vapour into curls.
+    for cx, cy, radius, spin in [(-.31, .32, .191, 4.08), (.34, .135, .164, -3.67),
+                                 (.04, -.30, .18, .97)]:
         dx, dy = u - cx, v - cy
         turn = spin * gauss(np.hypot(dx, dy), radius)
         c, s = np.cos(turn), np.sin(turn)
         u, v = cx + dx * c - dy * s, cy + dy * c + dx * s
-    wind = fbm(u, v, 22, 3.3)
-    draught = fbm(u, v, 346, 3.1)
-    a, b = u + .093 * wind, v + .078 * draught
-    cloud = fbm(a, b, 519, 4.2, 7, .55)
-    veil = fbm(a + .048 * cloud, b - .038 * cloud, 833, 7, 6)
-    wisps = fbm(x + .064 * veil, y + .043 * wind, 442, 8, 5)
     body = np.zeros_like(x)
+    wisps = np.zeros_like(x)
+    t = sat((v + .78) / 1.42)
     for side in (-1, 1):
-        t = sat((v + .78) / 1.42)
-        axis = side * (.051 + .36 * t + .035 * np.sin(8 * t + .55 * side))
-        ribbon = gauss(a - axis, .025 + .21 * t) * gauss(b - .03, .526)
-        body += ribbon * (.6 + .32 * gauss(b - .2, .18))
-        cap = gauss(a - .33 * side, .248) * gauss(b - .315 - .065 * side, .227)
-        body += .49 * cap
-    shape = body * (.65 + .24 * cloud + .17 * veil + .065 * wisps)
-    density = sat(.58 * shape + .13 * body + .19 * gauss(shape - .47, .119))
-    density *= smooth(.92, .57, np.hypot(x, y)) * smooth(-.82, -.46, y)
-    light = .44 * density + .29 * blur(density, 2) + .46 * blur(density, 9)
-    return finish(light, ramp(.64 + .16 * cloud + .14 * veil + .20 * y, [
-        (0, "8097b1"), (.66, "c7e1f5"), (1, "e0f6ff")]), (.69, .91))
+        axis = side * (.011 + .39 * t + .050 * np.sin(7 * t + .88 * side))
+        width = .046 + .165 * t
+        across = (u - axis) / width
+        body += gauss(across, 1.) * gauss(v + .04, .478)
+        body += .45 * gauss(u - .34 * side, .221) * gauss(v - .29 - .063 * side, .209)
+        wisps += gauss(across + .62 * side, .24) * gauss(v - .04, .39)
+        wisps += .58 * gauss(across - 1.13 * side, .34) * gauss(v - .165, .23)
+    density = (.51 * body + .27 * wisps) * smooth(-.82, -.47, y)
+    return finish(density, ramp(.28 + .24 * body + .37 * wisps + .29 * y, [
+        (0, "738bb0"), (.54, "b1cfeb"), (1, "e0f6ff")]), (.60, .91))
 
 
 def prism():
@@ -432,10 +422,11 @@ def prism():
         beams += (1.28 * gauss(u, .005) + .53 * gauss(u, .018)) * t ** .79
         dispersion = (gauss(u - span - .009, .007) - gauss(u + span + .009, .007))
         chroma += dispersion * smooth(0, .33, t) * (-1) ** i
-    spark = dust(x, y, 174, 174)
-    fire = facets + beams + spark + 1.8 * gauss(r, .092)
-    halo = .51 * blur(fire, 4.7) + .51 * blur(fire, 16) + .31 * gauss(r, .35)
-    alpha = sat(fire + halo + .8 * np.abs(chroma))
+    spark = dust(x, y, [(-.49, .27, .014), (.20, .54, .011), (.54, -.17, .012),
+                         (-.23, -.53, .010), (-.58, -.15, .007)])
+    fire = facets + beams + spark + 1.23 * gauss(r, .074)
+    halo = .39 * blur(fire, .031) + .31 * blur(fire, .102) + .21 * gauss(r, .31)
+    alpha = sat(fire + halo + .73 * np.abs(chroma))
 
     def color():
         gold = ramp(fire + .27 * halo, [(0, "9043b1"), (.46, "f6d783"), (2.27, "ffffff")])
@@ -449,7 +440,8 @@ def prism():
 def glow():
     x, y = grid()
     r = np.hypot(x, y)
-    return finish(.81 * gauss(r, .12) + .34 * gauss(r, .335), (255, 255, 255), (.59, .89))
+    light = .48 * gauss(r, .081) + .34 * gauss(r, .17) + .18 * gauss(r, .37)
+    return finish(light, (255, 255, 255), (.63, .95))
 
 
 PARTICLES = {
@@ -518,7 +510,8 @@ def check_radius(name, image):
 
 
 def contact_sheet(sprites):
-    width, side, title = 9 * 256, 256, 42
+    side, title = SIZE // 2, 42
+    width = 9 * side
     sheet = Image.new("RGB", (width, title + side * 3), "#0c0a0f")
     y, x = np.indices((side, width))
     board = np.where((x // 16 + y // 16) % 2 == 0, 89, 132).astype(np.uint8)
@@ -528,7 +521,7 @@ def contact_sheet(sprites):
     left = 0
     for name, img in sprites.items():
         tile = side * 2 if name == "lightning_arc" else side
-        img.thumbnail((tile, side), Image.Resampling.LANCZOS)
+        img = ImageOps.contain(img, (tile, side), method=Image.Resampling.LANCZOS)
         pen.text((left + tile / 2, title * .6), name.replace("_", " ").title(),
                  "#ddcba6", font=font, anchor="mm")
         for row in range(3):

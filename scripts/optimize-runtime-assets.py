@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import numpy as np
-from PIL import Image, ImageCms
+from PIL import Image, ImageCms, JpegImagePlugin
 from scipy.spatial import cKDTree
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
@@ -42,14 +42,16 @@ FFMPEG = shutil.which("ffmpeg") or (
     r"C:\Users\Administrator\AppData\Local\Microsoft\WinGet\Packages"
     r"\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.1-full_build\bin\ffmpeg.exe"
 )
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 WELD = 1e-7
-STATIC = {"enemy": (2000, 512), "boss": (5000, 1024), "part": (5000, 1024)}
+STATIC = {"enemy": (6500, 1024), "boss": (14000, 1024), "part": (10000, 1024)}
+BASE_COLOR_JPEG = dict(quality=92, subsampling=0, optimize=True)
+STATIC_ENV_INTENSITY = 1.05
 VFX = "blossom_canopy breath_cone dome_shield pillar_vortex shock_crown slash_crescent thrust_lance".split()
 PARTICLES = {
-    "fire_ember": (256, 256), "frost_crystal": (256, 256), "water_ripple": (256, 256),
-    "lightning_arc": (512, 128), "arcane_rune": (512, 512), "smoke_steam": (256, 256),
-    "prism_star": (256, 256), "soft_glow": (256, 256),
+    "fire_ember": (512, 512), "frost_crystal": (512, 512), "water_ripple": (512, 512),
+    "lightning_arc": (1024, 256), "arcane_rune": (512, 512), "smoke_steam": (512, 512),
+    "prism_star": (512, 512), "soft_glow": (512, 512),
 }
 SPRITES = {f"vfx_tex_{name}.png": size for name, size in PARTICLES.items()}
 AAC = ["-vn", "-c:a", "aac", "-profile:a", "aac_low", "-b:a", "128k", "-movflags", "+faststart"]
@@ -273,7 +275,7 @@ def source_material(glb, side):
         base = ImageCms.profileToProfile(base, ImageCms.ImageCmsProfile(io.BytesIO(profile)),
                                         ImageCms.createProfile("sRGB"), outputMode="RGB")
     stream = io.BytesIO()
-    base.resize((side, side), Image.Resampling.LANCZOS).save(stream, "JPEG", quality=85, optimize=True)
+    base.resize((side, side), Image.Resampling.LANCZOS).save(stream, "JPEG", **BASE_COLOR_JPEG)
 
     # Three symmetric quadrature points per visible surface triangle. glTF uses top-left UVs.
     orm = np.asarray(glb.image(refs[2]).convert("RGB"))
@@ -291,7 +293,7 @@ def source_material(glb, side):
         metal, rough = 0.02, 0.72
     return stream.getvalue(), {"metallicFactor": round(float(np.clip(metal, 0, .25)), 6),
                                "roughnessFactor": round(float(np.clip(rough, .25, 1)), 6),
-                               "envMapIntensity": 0.65}
+                               "envMapIntensity": STATIC_ENV_INTENSITY}
 
 
 # Standalone Blender Python. No dependency on the system interpreter or its image packages.
@@ -324,13 +326,18 @@ mesh = obj.data
 if not mesh.uv_layers or not mesh.polygons:
     raise ValueError("missing UVs or triangles")
 # Collapse can change both the winding and the adjacent smooth-normal fans.
+if mesh.has_custom_normals:
+    bpy.ops.mesh.customdata_custom_splitnormals_clear()
 bm = bmesh.new()
 bm.from_mesh(mesh)
 bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+# Rebuild continuous shading across welded UV seams without merging loop UVs.
+for face in bm.faces:
+    face.smooth = True
+for edge in bm.edges:
+    edge.smooth = True
 bm.to_mesh(mesh)
 bm.free()
-if mesh.has_custom_normals:
-    bpy.ops.mesh.customdata_custom_splitnormals_clear()
 # Blender Z is glTF Y. Bake only the vertical correction, leaving XZ anchors intact.
 floor = min(v.co.z for v in mesh.vertices)
 for v in mesh.vertices:
@@ -403,13 +410,14 @@ def model_info(path, role):
                 "metallicRoughnessTexture" not in p and p["baseColorTexture"]["index"] == 0 and
                 mat.get("alphaMode", "OPAQUE") == "OPAQUE", f"unexpected texture: {path}")
         base = mesh.image(p["baseColorTexture"])
-        require(base.size == (side, side) and base.format == "JPEG" and base.mode == "RGB",
-                f"base color size or format: {path}")
+        require(base.size == (side, side) and base.format == "JPEG" and base.mode == "RGB" and
+                JpegImagePlugin.get_sampling(base) == BASE_COLOR_JPEG["subsampling"],
+                f"base color size, format or chroma sampling: {path}")
         base.load()
         pbr = {"metallicFactor": p["metallicFactor"], "roughnessFactor": p["roughnessFactor"],
                "envMapIntensity": mat["extras"]["envMapIntensity"]}
         require(0 <= pbr["metallicFactor"] <= .25 and .25 <= pbr["roughnessFactor"] <= 1 and
-                pbr["envMapIntensity"] == .65, f"material calibration: {path}")
+                pbr["envMapIntensity"] == STATIC_ENV_INTENSITY, f"material calibration: {path}")
         info.update(pivot="minY=0", textureSize=list(base.size), pbr=pbr, topology=counts)
     return info
 
@@ -503,12 +511,13 @@ def parameters(role):
     if role in STATIC:
         target, side = STATIC[role]
         params.update(triangles=target, weld=WELD, geometry=digest(GEOMETRY), blender="5.3",
-                      baseColor=["sRGB", "Lanczos", side, "JPEG", 85],
-                      pbr=["area-quadrature-3", .25, .72, .65])
+                      baseColor=["sRGB", "Lanczos", side, "JPEG", BASE_COLOR_JPEG],
+                      pbr=["area-quadrature-3", .25, .72, STATIC_ENV_INTENSITY])
     if role == "audio":
         params["aac"] = AAC
     if role == "particle":
         params["generator"] = sha(GENERATOR)
+        params["dimensions"] = PARTICLES
     return digest(params)
 
 

@@ -544,13 +544,19 @@ function surface(source: THREE.Material, asset: V2Asset, playerFoot: THREE.Vecto
   motion?: THREE.Vector4, poseAnim?: THREE.Vector4, bodyFoot = 0) {
   if (!(source instanceof THREE.MeshStandardMaterial)) throw new Error('角色材质无效，请重试');
   const mat = source.clone();
+  const hero = state?.w === 1.5;
+  const friendly = (state?.w ?? 0) >= 1;
+  const minRough = friendly ? 0.22 : 0.30;
+  mat.flatShading = false;
   mat.metalness = asset.pbr?.metallicFactor ?? (source.metalness < 1 ? source.metalness : 0.02);
-  const minRough = !state || state.w < 0.75 ? 0.36 : 0.25;
   mat.roughness = THREE.MathUtils.clamp(asset.pbr?.roughnessFactor ?? source.roughness ?? 0.72, minRough, 1);
-  mat.envMapIntensity = 0.65;
-  mat.customProgramCacheKey = () => state ? 'ds_actor_pose_v7' : 'ds_enemy_instances_v7';
+  mat.envMapIntensity = hero ? 1.28 : friendly ? 1.18 : 1.05;
+  mat.customProgramCacheKey = () => state ? 'ds_actor_pose_v8' : 'ds_enemy_instances_v8';
   mat.onBeforeCompile = shader => {
     shader.uniforms.uPlayerFoot = { value: playerFoot };
+    shader.uniforms.uMinRough = { value: minRough };
+    // Three uses scene.environmentIntensity in place of the material gain for a shared probe.
+    shader.uniforms.uActorEnvScale = { value: mat.envMap ? 1 : mat.envMapIntensity };
     if (state) {
       shader.uniforms.uActor = { value: state };
       shader.uniforms.uMotion = { value: motion };
@@ -650,6 +656,7 @@ function surface(source: THREE.Material, asset: V2Asset, playerFoot: THREE.Vecto
       vCover = vec3(mvPosition.xy - focus.xy * (mvPosition.z / focus.z), mvPosition.z - focus.z);
     `);
     shader.fragmentShader = varying + `
+      uniform float uMinRough, uActorEnvScale;
       varying vec3 vCover;
       float ashHash(vec3 p) {
         p = fract(p * vec3(0.1031, 0.1030, 0.0973));
@@ -684,17 +691,76 @@ function surface(source: THREE.Material, asset: V2Asset, playerFoot: THREE.Vecto
           burnEdge = (1.0-smoothstep(0.0,0.125,frontier)) * smoothstep(0.05,0.3,vDeath.x);
         }
       `)
+      .replace('#include <metalnessmap_fragment>', `
+        #include <metalnessmap_fragment>
+        #if defined(USE_MAP) && !defined(USE_ROUGHNESSMAP)
+          // The single painted atlas has no gloss mask. Read untinted linear
+          // paint so elite and faction colors cannot turn cloth into metal.
+          vec3 paint = sampledDiffuseColor.rgb;
+          float gold = smoothstep(0.16, 0.32, paint.g - paint.b) * smoothstep(0.32, 0.44, paint.g)
+                     * smoothstep(0.06, 0.20, paint.r - paint.g) * (1.0 - smoothstep(0.24, 0.38, paint.b));
+          float gem = smoothstep(0.10, 0.25, paint.b - paint.r) * smoothstep(0.28, 0.54, paint.b);
+          float armor = smoothstep(0.06, 0.24, metalnessFactor) * smoothstep(0.12, 0.55, max3(paint));
+          roughnessFactor = mix(roughnessFactor, uMinRough, max(max(gold, gem), 0.55 * armor));
+        #endif
+        roughnessFactor = max(roughnessFactor, uMinRough);
+        float freeze = clamp(vActor.y, 0.0, 1.0);
+        if (freeze > 0.0) {
+          // Tint the linear, textured albedo before the BRDF. Keep dark eyes and creases dark.
+          vec3 albedo = diffuseColor.rgb;
+          float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+          albedo = mix(albedo, vec3(luma), freeze * 0.72);
+          vec3 glacier = vec3(0.56, 0.84, 1.0) * (1.34 * luma);
+          diffuseColor.rgb = mix(albedo, glacier, freeze * 0.90);
+          roughnessFactor = mix(roughnessFactor, 0.26, freeze);
+        }
+      `)
+      .replace('#include <lights_fragment_maps>', `
+        #include <lights_fragment_maps>
+        #ifdef USE_ENVMAP
+          iblIrradiance *= uActorEnvScale;
+          radiance *= uActorEnvScale;
+        #endif
+      `)
       .replace('#include <opaque_fragment>', `
         vec3 viewDir = normalize(vViewPosition);
         float ndv = clamp(abs(dot(normal, viewDir)), 0.0, 1.0);
-        float rimTight = pow(1.0 - ndv, 2.8);
-        float upBias = 0.45 + 0.55 * clamp(normal.y, 0.0, 1.0);
+        float rimTight = pow(1.0 - ndv, 2.5);
+        float upBias = 0.38 + 0.62 * clamp(normal.y, 0.0, 1.0);
+        bool hero = vActor.w == 1.5;
+        bool friendly = vActor.w >= 1.0;
+        vec3 keyDir = vec3(-0.48, 0.64, 0.60);
+        float keyDot = dot(normal, keyDir);
+        float wrap = max(0.0, 0.5 + 0.5 * keyDot);
+        vec3 bounce = mix(vec3(0.62, 0.42, 0.80), vec3(1.0, 0.58, 0.40), wrap);
+        outgoingLight += bounce * (material.diffuseColor + 0.025) * (0.08 + 0.15 * wrap) * (1.0 - max(0.0, keyDot));
+
+        // View-space left stays warm as the actor turns. Keep the strongest edge on the mage.
+        vec3 rimColor = mix(vec3(1.0, 0.72, 0.38), vec3(0.42, 0.78, 1.0), smoothstep(-0.48, 0.48, normal.x));
+        float rimGain = hero ? 0.44 : friendly ? 0.31 : 0.24;
+        outgoingLight += rimColor * rimGain * rimTight * upBias;
+        float contact = 1.0 - smoothstep(0.0, 0.08, vBody.y);
+        outgoingLight -= contact * (0.23 * totalDiffuse + 0.09 * totalSpecular);
         if (vActor.w > 1.75 && vActor.w < 2.25) {
           float luma = dot(outgoingLight, vec3(0.213, 0.715, 0.072));
           outgoingLight = mix(outgoingLight, vec3(1.0, 0.95, 0.85) * (0.04 + 1.15 * luma), 0.78);
         }
-        vec3 ice = outgoingLight * vec3(0.46, 0.78, 1.08) + vec3(0.10, 0.44, 0.72) * (0.12 + 0.95 * rimTight);
-        outgoingLight = mix(outgoingLight, ice, vActor.y);
+        if (freeze > 0.0) {
+          float frost = pow(1.0 - ndv, 2.0);
+          // Catch the light on individual triangles while retaining smooth facial shading.
+          vec3 facet = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
+          vec3 highlight = keyDir;
+          #if NUM_DIR_LIGHTS > 0
+            highlight = directionalLights[0].direction;
+          #endif
+          float glint = pow(max(0.0, dot(facet, normalize(viewDir + highlight))), 96.0);
+          // Deepen occluded areas so the translucent crystal doesn't flatten the face.
+          float lit = smoothstep(0.06, 0.65, dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722)));
+          vec3 ice = outgoingLight * mix(vec3(0.025, 0.10, 0.32), vec3(0.52, 1.26, 1.55), lit);
+          ice += vec3(0.04, 0.54, 0.98) * (0.004 + 0.61 * frost);
+          ice += vec3(0.65, 0.94, 1.0) * (0.92 * glint + 0.52 * frost * frost);
+          outgoingLight = mix(outgoingLight, ice, freeze);
+        }
         if (vActor.x > 0.0) {
           // Preserve the shaded side and albedo. A narrow bevel catches the
           // impact instead of lifting the black point across the entire model.
@@ -705,9 +771,7 @@ function surface(source: THREE.Material, asset: V2Asset, playerFoot: THREE.Vecto
           outgoingLight *= 1.0 + vActor.x * (0.08 + 0.34 * facing);
           outgoingLight += glintColor * vActor.x * (0.34 * glint + 0.21 * rimTight * upBias);
         }
-        if (vActor.w < 0.25) {
-          outgoingLight += vec3(0.18, 0.24, 0.34) * rimTight * upBias * 0.42;
-        } else if (vActor.w < 0.75) {
+        if (vActor.w == 0.5) {
           float partPulse = 0.46 + 0.14 * sin(vClock * 4.5);
           outgoingLight += vec3(0.48, 0.28, 0.10) * rimTight * upBias * partPulse;
         }
@@ -715,11 +779,9 @@ function surface(source: THREE.Material, asset: V2Asset, playerFoot: THREE.Vecto
           float pulse = 0.72 + 0.28 * sin(vClock * 18.0);
           outgoingLight += vec3(1.15, 0.14, 0.06) * rimTight * vWindup * pulse;
         }
-        // Player focal studio rim and ally faction separation are composited after hit and ice tint.
-        if (vActor.w > 1.25 && vActor.w < 1.75) {
-          outgoingLight += vec3(0.45, 0.78, 1.0) * rimTight * upBias * 0.58 + vec3(0.16, 0.12, 0.06) * pow(1.0 - ndv, 4.0) * 0.35;
-        } else if (vActor.w >= 0.75) {
-          outgoingLight += vec3(0.10, 0.62, 1.0) * (0.01 + rimTight * 0.68);
+        // Retain the cool faction edge through hit and freeze overlays.
+        if (friendly && !hero) {
+          outgoingLight += vec3(0.10, 0.62, 1.0) * (0.006 + rimTight * 0.18);
         }
         if (vActor.w >= 2.75) {
           vec2 glyph = vec2(abs(vBody.z), vBody.y);
@@ -765,6 +827,8 @@ class EnemyBatch {
       geometry.setAttribute(key, attr);
     }
     this.mesh = new THREE.InstancedMesh(geometry, material, ENEMIES);
+    this.mesh.castShadow = false;
+    this.mesh.receiveShadow = true;
     this.mesh.name = 'crowd/' + id;
     this.mesh.count = 0;
     this.mesh.visible = false;
@@ -976,7 +1040,7 @@ class Actor {
     if (!skin) this.support = supportVertices(model.scene, this.foot, this.height);
     this.state.w = kind === 'colossus' ? 4 : kind === 'minion'
       ? (id === GUARD ? 3 : id === GHOST ? 2 : 1)
-      : kind === 'player' ? 1.5 : kind === 'part' ? 0.5 : 0;
+      : kind === 'player' ? 1.5 : kind === 'pet' ? 1 : kind === 'part' ? 0.5 : 0;
     const own = (source: THREE.Material) => {
       const material = surface(source, asset, playerFoot, this.state, this.height, this.animation, this.poseAnim, this.foot);
       if (this.state.w >= 3) material.color.multiply(new THREE.Color(0x86bfd8));
@@ -1000,6 +1064,10 @@ class Actor {
         });
       }
       if (!(node instanceof THREE.Mesh)) return;
+      // Combat bakes scenery only on invalidation. Moving casters would leave
+      // stale silhouettes there, so their contact shadows follow them in Marks.
+      node.castShadow = false;
+      node.receiveShadow = true;
       node.material = Array.isArray(node.material) ? node.material.map(own) : own(node.material);
       if (!(node instanceof THREE.SkinnedMesh)) return;
       const { position, skinIndex, skinWeight } = node.geometry.attributes;
@@ -1587,6 +1655,101 @@ class ShoulderThreads {
   }
 }
 
+// VfxManager owns the closed prism. These two smaller crystals flank the feet
+// in a single batch, leaving the actor and the central panes unobstructed.
+function frostShards(scene: THREE.Scene) {
+  const geometry = new THREE.InstancedBufferGeometry();
+  const positions: number[] = [], uvs: number[] = [];
+  function spire(x: number, z: number, dx: number, dz: number, height: number, width: number) {
+    function corner(i: number, u: number, tier: number) {
+      const a = (i % 6) * TAU / 6;
+      const t = tier === 1 ? 0.65 : tier * 0.5;
+      const r = tier === 2 ? 0 : tier === 1 ? width : 0.8 * width;
+      positions.push(x + dx * t + r * Math.cos(a), t * height, z + dz * t + r * Math.sin(a));
+      uvs.push(u, tier);
+    }
+    for (let i = 0; i < 6; i++) {
+      const j = i + 1;
+      corner(i, 0, 0); corner(i, 0, 1); corner(j, 1, 1);
+      corner(i, 0, 0); corner(j, 1, 1); corner(j, 1, 0);
+      corner(i, 0, 1); corner(i, 0.5, 2); corner(j, 1, 1);
+    }
+  }
+  spire(0.76, -0.10, 0.25, -0.24, 0.83, 0.127);
+  spire(0.75, 0.04, 0.41, 0.02, 0.46, 0.10);
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.computeVertexNormals();
+  const foot = new THREE.InstancedBufferAttribute(new Float32Array(4 * (ENEMIES - CORPSES)), 4);
+  geometry.setAttribute('foot', foot.setUsage(THREE.DynamicDrawUsage));
+  reserveUpload(foot);
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    vertexShader: `
+      attribute vec4 foot;
+      varying vec2 vUv;
+      varying vec3 vEye, vFacet;
+      flat varying float vStrength;
+      void main() {
+        // A signed scale turns the pair by half a turn without reversing the winding.
+        vec3 world = vec3(foot.x, 0.015, foot.y) + position * vec3(foot.z, abs(foot.z), foot.z);
+        vEye = cameraPosition - world;
+        vFacet = normal * vec3(sign(foot.z), 1.0, sign(foot.z));
+        vUv = uv;
+        vStrength = foot.w;
+        gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 vEye, vFacet;
+      flat varying float vStrength;
+      void main() {
+        vec3 V = normalize(vEye), N = normalize(vFacet);
+        vec3 key = normalize(vec3(-0.5, 0.88, 0.35));
+        float light = 0.5 + 0.5 * dot(N, key);
+        float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.0);
+        float glint = pow(max(0.0, dot(reflect(-V, N), key)), 36.0);
+        float tip = max(0.0, vUv.y - 1.0);
+        float cut = min(min(vUv.x, 1.0 - vUv.x) - 0.5 * tip, abs(vUv.y - 1.0));
+        float edge = 1.0 - smoothstep(0.0, max(0.008, fwidth(cut)), cut);
+        vec3 ray = refract(-V, N, 0.76);
+        float echo = 1.0 - smoothstep(0.0, 0.08, abs(cut - 0.14 - 0.1 * ray.x));
+        vec3 ice = mix(vec3(0.003, 0.04, 0.27), vec3(0.006, 0.56, 1.17), light * light);
+        ice += vec3(0.48, 1.08, 1.48) * (0.64 * edge + 0.31 * rim + 0.15 * echo + 0.4 * tip + glint);
+        float alpha = 0.44 + 0.26 * edge + 0.21 * rim + 0.16 * tip;
+        gl_FragColor = vec4(ice, min(0.92, alpha) * vStrength);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'crowd/frost-shards';
+  mesh.renderOrder = 28;
+  mesh.frustumCulled = mesh.visible = false;
+  geometry.instanceCount = 0;
+  scene.add(mesh);
+  return {
+    clear() { geometry.instanceCount = 0; mesh.visible = false; },
+    put(e: Entity, yaw: number) {
+      if (geometry.instanceCount >= foot.count) return;
+      const size = Math.max(e.height, e.radius * 2.65);
+      foot.setXYZW(geometry.instanceCount++, e.x, e.z, yaw > 0 ? -size : size,
+        saturate(e.freezeTint) * (1 - saturate(e.ditherFade)));
+    },
+    flush() {
+      mesh.visible = geometry.instanceCount > 0;
+      upload(foot, geometry.instanceCount);
+    },
+    dispose() {
+      mesh.removeFromParent();
+      geometry.dispose();
+      material.dispose();
+    },
+  };
+}
+
 // A single packed list per depth/blend mode. Footprints never take a spell slot.
 class Marks {
   readonly mesh: THREE.InstancedMesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
@@ -1647,7 +1810,10 @@ class Marks {
           float alpha = 0.0;
           if (mode < 0.5) {
             rgb = vec3(0.008, 0.006, 0.012);
-            alpha = (0.68 * exp(-4.2 * r * r) + 0.32 * exp(-12.0 * r * r)) * (1.0 - smoothstep(0.68, 1.0, r));
+            // The plane's +Y points toward world -Z. Only the penumbra trails the key at -X, +Z.
+            vec2 shade = p - vec2(0.13, 0.10);
+            float core = 1.0 - smoothstep(0.14, 0.43 + aa, r);
+            alpha = (0.54 * core + 0.46 * exp(-4.2 * dot(shade, shade))) * (1.0 - smoothstep(0.68, 1.0, r));
           } else if (mode < 3.5) {
             // Architectural azure-gold double arc + 4 outward cardinal ticks + forward chevron.
             float outer = 1.0 - smoothstep(0.012, 0.012 + aa, abs(r - 0.84));
@@ -1741,7 +1907,7 @@ class Marks {
         }
       `,
     });
-    mat.customProgramCacheKey = () => 'ds_faction_marks_v5';
+    mat.customProgramCacheKey = () => 'ds_faction_marks_v6';
     this.mesh = new THREE.InstancedMesh(geometry, mat, capacity);
     reserveUpload(this.mesh.instanceMatrix);
     reserveUpload(this.code);
@@ -1865,6 +2031,7 @@ export class CrowdRenderer {
   private readonly pendingCompile: THREE.Object3D[] = [];
   private readonly ground: Marks;
   private readonly accents: Marks;
+  private readonly shards: ReturnType<typeof frostShards>;
   private readonly threads: ShoulderThreads;
   private ghosts?: GhostTrail;
   private lastFrame?: number;
@@ -1892,6 +2059,7 @@ export class CrowdRenderer {
   ) {
     this.ground = new Marks(scene, false, 3 * 112 + CORPSES + 64);
     this.accents = new Marks(scene, true, 96);
+    this.shards = frostShards(scene);
     this.threads = new ShoulderThreads(scene);
   }
 
@@ -2053,6 +2221,7 @@ export class CrowdRenderer {
     for (const e of world.entities) this.live.set(e.uid, e);
     for (const batch of this.batches.values()) batch.beginFrame();
     this.ground.mesh.count = this.accents.mesh.count = 0;
+    this.shards.clear();
     this.threads.begin(this.clock);
     this.ghosts?.update(dt, this.reduced);
     this.activeFiring.clear();
@@ -2142,6 +2311,7 @@ export class CrowdRenderer {
         fx?.playerFoot?.(m.footX, m.footZ);
       }
       this.draw(m, stars, fx);
+      if (e.kind === 'enemy' && e.freezeTint > 0 && e.ditherFade < 1) this.shards.put(e, m.pose.yaw);
     }
     this.ghosts?.sync(world, this.reduced, cullBox);
     this.pendingBlink = this.pendingCast = undefined;
@@ -2181,6 +2351,7 @@ export class CrowdRenderer {
     for (const batch of this.batches.values()) batch.flush();
     this.ground.flush(this.clock);
     this.accents.flush(this.clock);
+    this.shards.flush();
     this.compileNewMaterials();
   }
 
@@ -2333,6 +2504,7 @@ export class CrowdRenderer {
     for (const batch of this.batches.values()) batch.clear();
     this.ground.mesh.count = this.accents.mesh.count = 0;
     this.ground.mesh.visible = this.accents.mesh.visible = false;
+    this.shards.clear();
   }
 
   dispose() {
@@ -2353,6 +2525,7 @@ export class CrowdRenderer {
     this.pendingCompile.length = 0;
     this.ground.dispose();
     this.accents.dispose();
+    this.shards.dispose();
     this.threads.dispose();
   }
 }

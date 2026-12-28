@@ -1,40 +1,40 @@
 {
-  "optimizerVersion": "2.0.0",
-  "release": "e011de87cd2eff398db5",
-  "releaseNonce": "fae1221c09ec974d6c4aebde716964b4",
+  "optimizerVersion": "2.1.0",
+  "release": "8642a761e0e20c34e250",
+  "releaseNonce": "06573b40fb34ffd5b847784d2c01edc4",
   "assets": [
     {
       "assetId": "enemy-0_slime",
       "role": "enemy",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "51ecb5a11c1897044f2c21c971cf934be86546c54d59132bcb6d50f93c21c594",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "129bed9502823d35c5eb2fd61b9badc02253c5c34805bd6630fb1ea79059bfcd",
       "sourcePath": "assets/models/enemies/enemy-0_slime.glb",
       "sourceSha256": "7a44d9dd5d0313736ec753e539aef5a9c58dd20f803976d33e30393f892f38b7",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/enemies/enemy-0_slime.glb",
-      "runtimeSha256": "8c4ffc7f10c7e8f7c73b0a48fc0e8c04f189bac153dae2b1ba14cb8a607a6d47",
-      "byteLength": 97156,
-      "triangleCount": 2000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/enemies/enemy-0_slime.glb",
+      "runtimeSha256": "e9775aadf6675766c8267534b5dc34f72d3668a9ae7586d6791c27c859d1005f",
+      "byteLength": 336176,
+      "triangleCount": 6500,
       "bbox": {
         "min": [
-          -0.4605545103549957,
+          -0.4609527587890625,
           0.0,
-          -0.4991060197353363
+          -0.4993141293525696
         ],
         "max": [
-          0.4615746736526489,
-          0.8681297302246094,
-          0.5007284879684448
+          0.46173566579818726,
+          0.8672603368759155,
+          0.5003379583358765
         ]
       },
       "pivot": "minY=0",
       "textureSize": [
-        512,
-        512
+        1024,
+        1024
       ],
       "pbr": {
         "metallicFactor": 0.007494,
         "roughnessFactor": 0.626241,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -53,35 +53,35 @@
     {
       "assetId": "enemy-1_boar",
       "role": "enemy",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "51ecb5a11c1897044f2c21c971cf934be86546c54d59132bcb6d50f93c21c594",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "129bed9502823d35c5eb2fd61b9badc02253c5c34805bd6630fb1ea79059bfcd",
       "sourcePath": "assets/models/enemies/enemy-1_boar.glb",
       "sourceSha256": "9ba2ec6ab8e8b60b5bcccc6b6de8ee2333ab3cd77c8346df4b8033f6472ea5a7",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/enemies/enemy-1_boar.glb",
-      "runtimeSha256": "85b814d43459481c168bbb33088a089347c922d2f581e5da72970411675bc1c1",
-      "byteLength": 111760,
-      "triangleCount": 2000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/enemies/enemy-1_boar.glb",
+      "runtimeSha256": "7a82bc6518874d8d3adcc6a99d2dc9cd81c8e016067914f2723b9f00d2e3ab3e",
+      "byteLength": 382456,
+      "triangleCount": 6500,
       "bbox": {
         "min": [
-          -0.5028572678565979,
+          -0.5003558397293091,
           0.0,
-          -0.3619627356529236
+          -0.3620468080043793
         ],
         "max": [
-          0.4967018663883209,
-          0.9360559582710266,
-          0.36955752968788147
+          0.49884894490242004,
+          0.9343740940093994,
+          0.36370980739593506
         ]
       },
       "pivot": "minY=0",
       "textureSize": [
-        512,
-        512
+        1024,
+        1024
       ],
       "pbr": {
         "metallicFactor": 0.011584,
         "roughnessFactor": 0.934647,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -100,35 +100,35 @@
     {
       "assetId": "enemy-2_ghost",
       "role": "enemy",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "51ecb5a11c1897044f2c21c971cf934be86546c54d59132bcb6d50f93c21c594",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "129bed9502823d35c5eb2fd61b9badc02253c5c34805bd6630fb1ea79059bfcd",
       "sourcePath": "assets/models/enemies/enemy-2_ghost.glb",
       "sourceSha256": "1cd7adc5804f2deca9801053984939c54f10e2b7c2acec3d3ae9d8713956bbd7",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/enemies/enemy-2_ghost.glb",
-      "runtimeSha256": "35a92ea25a4b470031c33b9f22e726e145d8e63e118b76d0fd3d14556a6ad179",
-      "byteLength": 104652,
-      "triangleCount": 2000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/enemies/enemy-2_ghost.glb",
+      "runtimeSha256": "6e107edc915abb5ce5d38fc996c0cfd24dc3899204ad0b8b2dbcb2ea77ac8c07",
+      "byteLength": 350992,
+      "triangleCount": 6500,
       "bbox": {
         "min": [
-          -0.35298794507980347,
+          -0.35080409049987793,
           0.0,
-          -0.43169844150543213
+          -0.42869460582733154
         ],
         "max": [
           0.3559171259403229,
-          0.9995962381362915,
-          0.4256177246570587
+          0.9969075322151184,
+          0.4265817701816559
         ]
       },
       "pivot": "minY=0",
       "textureSize": [
-        512,
-        512
+        1024,
+        1024
       ],
       "pbr": {
         "metallicFactor": 0.086422,
         "roughnessFactor": 0.704577,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -147,35 +147,35 @@
     {
       "assetId": "enemy-3_goblin",
       "role": "enemy",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "51ecb5a11c1897044f2c21c971cf934be86546c54d59132bcb6d50f93c21c594",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "129bed9502823d35c5eb2fd61b9badc02253c5c34805bd6630fb1ea79059bfcd",
       "sourcePath": "assets/models/enemies/enemy-3_goblin.glb",
       "sourceSha256": "a988389fd6ad792bac7592a1106d851ed6d8aa3fea621596316fc940373c4d22",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/enemies/enemy-3_goblin.glb",
-      "runtimeSha256": "2f3de958de4b059933dfa76e6de3966641579b00301001400edb4e148a957f28",
-      "byteLength": 127596,
-      "triangleCount": 2000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/enemies/enemy-3_goblin.glb",
+      "runtimeSha256": "db8ce6260a7f8f292802b138b0999f8dc49d28244d16ea0bceb7ccb861a26462",
+      "byteLength": 438852,
+      "triangleCount": 6500,
       "bbox": {
         "min": [
-          -0.40901991724967957,
+          -0.4066638946533203,
           0.0,
-          -0.5012075901031494
+          -0.5008628368377686
         ],
         "max": [
-          0.4063400626182556,
-          0.998858630657196,
-          0.500439465045929
+          0.40679123997688293,
+          1.000442385673523,
+          0.5007657408714294
         ]
       },
       "pivot": "minY=0",
       "textureSize": [
-        512,
-        512
+        1024,
+        1024
       ],
       "pbr": {
         "metallicFactor": 0.25,
         "roughnessFactor": 0.671179,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -194,35 +194,35 @@
     {
       "assetId": "enemy-4_troll",
       "role": "enemy",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "51ecb5a11c1897044f2c21c971cf934be86546c54d59132bcb6d50f93c21c594",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "129bed9502823d35c5eb2fd61b9badc02253c5c34805bd6630fb1ea79059bfcd",
       "sourcePath": "assets/models/enemies/enemy-4_troll.glb",
       "sourceSha256": "52b0c11befdfd1e055736f9cc16309fbcef93c9a368ee84a6ab60bc2dd6d5b35",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/enemies/enemy-4_troll.glb",
-      "runtimeSha256": "72f74939ca6af048cb10b4999c79d9cac9ae4f21d8ab758467030e1b96b76718",
-      "byteLength": 110816,
-      "triangleCount": 2000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/enemies/enemy-4_troll.glb",
+      "runtimeSha256": "e1c375234c5136b0efe39cbd3685c16f4beaa050b85ef769699046ce8a626fd8",
+      "byteLength": 383396,
+      "triangleCount": 6500,
       "bbox": {
         "min": [
-          -0.3501196801662445,
+          -0.34696120023727417,
           0.0,
-          -0.5007266998291016
+          -0.49941888451576233
         ],
         "max": [
-          0.34847408533096313,
-          0.8548600673675537,
-          0.5008399486541748
+          0.3479235768318176,
+          0.8551697731018066,
+          0.4983016550540924
         ]
       },
       "pivot": "minY=0",
       "textureSize": [
-        512,
-        512
+        1024,
+        1024
       ],
       "pbr": {
         "metallicFactor": 0.024668,
         "roughnessFactor": 0.792133,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -241,35 +241,35 @@
     {
       "assetId": "enemy-feather-flock",
       "role": "enemy",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "51ecb5a11c1897044f2c21c971cf934be86546c54d59132bcb6d50f93c21c594",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "129bed9502823d35c5eb2fd61b9badc02253c5c34805bd6630fb1ea79059bfcd",
       "sourcePath": "assets/models/enemies/enemy-feather-flock.glb",
       "sourceSha256": "d5a9fa56dcb18ae2b6c60c72529d0fa27c785e3a055dd4acdc0261dfa19e088c",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/enemies/enemy-feather-flock.glb",
-      "runtimeSha256": "232ba219060f49cafde86d47e9e034203d5e766925d319c26784873fd2089f18",
-      "byteLength": 103036,
-      "triangleCount": 2000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/enemies/enemy-feather-flock.glb",
+      "runtimeSha256": "755d5494a31dc494758487a07384ecb4fa9bf49722fcfb7bc9f844016834b1d2",
+      "byteLength": 359744,
+      "triangleCount": 6500,
       "bbox": {
         "min": [
-          -0.4565652906894684,
+          -0.45945367217063904,
           0.0,
-          -0.42264896631240845
+          -0.42528119683265686
         ],
         "max": [
-          0.4638247489929199,
-          1.0034816265106201,
-          0.4212484657764435
+          0.46274712681770325,
+          1.000103235244751,
+          0.4246561825275421
         ]
       },
       "pivot": "minY=0",
       "textureSize": [
-        512,
-        512
+        1024,
+        1024
       ],
       "pbr": {
         "metallicFactor": 0.013081,
         "roughnessFactor": 0.683772,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -288,35 +288,35 @@
     {
       "assetId": "enemy-spore-cluster",
       "role": "enemy",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "51ecb5a11c1897044f2c21c971cf934be86546c54d59132bcb6d50f93c21c594",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "129bed9502823d35c5eb2fd61b9badc02253c5c34805bd6630fb1ea79059bfcd",
       "sourcePath": "assets/models/enemies/enemy-spore-cluster.glb",
       "sourceSha256": "9922316460f16fc7f1dc6ba6d51e5955b91a234834e67a29e178a612b7a3f5af",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/enemies/enemy-spore-cluster.glb",
-      "runtimeSha256": "ba164f41899ff41718a0abfb9ebc2c9fd09fc9b0dcba2095d06d29dc72856ed4",
-      "byteLength": 100056,
-      "triangleCount": 2000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/enemies/enemy-spore-cluster.glb",
+      "runtimeSha256": "b03baffac61865203141067bb3754c02ca61d1d1ce569be6d8328e95400cb7df",
+      "byteLength": 341376,
+      "triangleCount": 6500,
       "bbox": {
         "min": [
-          -0.44217637181282043,
+          -0.4423189163208008,
           0.0,
-          -0.49497541785240173
+          -0.4947192072868347
         ],
         "max": [
-          0.44127073884010315,
-          1.0015692710876465,
-          0.49499329924583435
+          0.43999114632606506,
+          1.0012071132659912,
+          0.49393966794013977
         ]
       },
       "pivot": "minY=0",
       "textureSize": [
-        512,
-        512
+        1024,
+        1024
       ],
       "pbr": {
         "metallicFactor": 0.005445,
         "roughnessFactor": 0.664768,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -335,35 +335,35 @@
     {
       "assetId": "enemy-stone-beetles",
       "role": "enemy",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "51ecb5a11c1897044f2c21c971cf934be86546c54d59132bcb6d50f93c21c594",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "129bed9502823d35c5eb2fd61b9badc02253c5c34805bd6630fb1ea79059bfcd",
       "sourcePath": "assets/models/enemies/enemy-stone-beetles.glb",
       "sourceSha256": "a56a05454e7fec1081feb7b99d314e7ee6ff547e27d409efd62bb5b8b3edc14b",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/enemies/enemy-stone-beetles.glb",
-      "runtimeSha256": "9b036b5a637ae7e9e807dd8a02d0d212ed0745817d8fe78f2e10ea09071807bd",
-      "byteLength": 102700,
-      "triangleCount": 2000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/enemies/enemy-stone-beetles.glb",
+      "runtimeSha256": "2bc8a49d68a01aa701cf52d08676a0e22173f5f11c28298e4247d7593dfde90a",
+      "byteLength": 344700,
+      "triangleCount": 6500,
       "bbox": {
         "min": [
-          -0.49812382459640503,
+          -0.49993985891342163,
           0.0,
-          -0.473796546459198
+          -0.47353264689445496
         ],
         "max": [
-          0.4994029402732849,
-          0.6550142168998718,
-          0.47383883595466614
+          0.5001593828201294,
+          0.6521296501159668,
+          0.4743655323982239
         ]
       },
       "pivot": "minY=0",
       "textureSize": [
-        512,
-        512
+        1024,
+        1024
       ],
       "pbr": {
         "metallicFactor": 0.021765,
         "roughnessFactor": 0.697924,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -382,35 +382,35 @@
     {
       "assetId": "enemy-wind-hound",
       "role": "enemy",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "51ecb5a11c1897044f2c21c971cf934be86546c54d59132bcb6d50f93c21c594",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "129bed9502823d35c5eb2fd61b9badc02253c5c34805bd6630fb1ea79059bfcd",
       "sourcePath": "assets/models/enemies/enemy-wind-hound.glb",
       "sourceSha256": "232e8edd35fd3db26dc47c7733809ccd1d260caafd41fc17611bd7c532fb456c",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/enemies/enemy-wind-hound.glb",
-      "runtimeSha256": "86fca3c761cc14aa518cecbcc7842bd5286b74ef5e7a3e267dc576e421084ff9",
-      "byteLength": 118824,
-      "triangleCount": 2000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/enemies/enemy-wind-hound.glb",
+      "runtimeSha256": "4452635b061a3a2fbca327e3c28fb8626222db5f278190e01bea5b682f8c5b95",
+      "byteLength": 414380,
+      "triangleCount": 6500,
       "bbox": {
         "min": [
-          -0.501355767250061,
+          -0.5007985234260559,
           0.0,
-          -0.3171961307525635
+          -0.31808263063430786
         ],
         "max": [
-          0.5001385807991028,
-          0.8954616785049438,
-          0.32145458459854126
+          0.49870437383651733,
+          0.8929722905158997,
+          0.31966087222099304
         ]
       },
       "pivot": "minY=0",
       "textureSize": [
-        512,
-        512
+        1024,
+        1024
       ],
       "pbr": {
         "metallicFactor": 0.01505,
         "roughnessFactor": 0.655359,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -429,24 +429,24 @@
     {
       "assetId": "enemy-10_golem_large",
       "role": "boss",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "7b27d64eacf288f8ab2806a39e3e5ffb2d396e2391e9535e587213841ec6021e",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "0643f3bd6aa6c46e036d8848f7ffa10a58e91a3b284711adf17cdcee303cf634",
       "sourcePath": "assets/models/bosses/enemy-10_golem_large.glb",
       "sourceSha256": "ef255a136f3f0ae09c8cd3c8dcecccf948bca78f43162e135c8842e40c13fc83",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/bosses/enemy-10_golem_large.glb",
-      "runtimeSha256": "d86017a2f983b182dfb3c4be1b8f06f5b09f3f07a790bd93cdfbe2e675ecef4c",
-      "byteLength": 271864,
-      "triangleCount": 5000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/bosses/enemy-10_golem_large.glb",
+      "runtimeSha256": "6a8ad18e7d0bfa11c07d390a91d101d12548cdf9de9818b81b8fcdd4e6e7d8eb",
+      "byteLength": 600884,
+      "triangleCount": 14000,
       "bbox": {
         "min": [
-          -0.3132091164588928,
+          -0.3127162456512451,
           0.0,
-          -0.49949896335601807
+          -0.4997541010379791
         ],
         "max": [
-          0.3114340603351593,
-          0.8165621161460876,
-          0.5007761120796204
+          0.31109029054641724,
+          0.8161441087722778,
+          0.500027596950531
         ]
       },
       "pivot": "minY=0",
@@ -457,7 +457,7 @@
       "pbr": {
         "metallicFactor": 0.013989,
         "roughnessFactor": 0.964903,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -476,24 +476,24 @@
     {
       "assetId": "enemy-7_hydra",
       "role": "boss",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "7b27d64eacf288f8ab2806a39e3e5ffb2d396e2391e9535e587213841ec6021e",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "0643f3bd6aa6c46e036d8848f7ffa10a58e91a3b284711adf17cdcee303cf634",
       "sourcePath": "assets/models/bosses/enemy-7_hydra.glb",
       "sourceSha256": "286e876f9fe5fbe3308ec188c75d00a0c03749ad72f4c0c1018dd72da41ca133",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/bosses/enemy-7_hydra.glb",
-      "runtimeSha256": "bd5a907855b232be1fa013c84b39a3f7c69cc022e0835a07861a878f0c3736b6",
-      "byteLength": 273916,
-      "triangleCount": 4998,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/bosses/enemy-7_hydra.glb",
+      "runtimeSha256": "418471f36e2d53efa9db5cf6d98ce69eda456930ab9230666017f6166b1a191f",
+      "byteLength": 601940,
+      "triangleCount": 13998,
       "bbox": {
         "min": [
-          -0.4791744649410248,
+          -0.4769287109375,
           0.0,
-          -0.48493313789367676
+          -0.4850219488143921
         ],
         "max": [
-          0.4762687087059021,
-          1.0024735927581787,
-          0.48314860463142395
+          0.4740101397037506,
+          0.9997460842132568,
+          0.484375
         ]
       },
       "pivot": "minY=0",
@@ -504,7 +504,7 @@
       "pbr": {
         "metallicFactor": 0.037209,
         "roughnessFactor": 0.91389,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -523,24 +523,24 @@
     {
       "assetId": "enemy-8_omega",
       "role": "boss",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "7b27d64eacf288f8ab2806a39e3e5ffb2d396e2391e9535e587213841ec6021e",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "0643f3bd6aa6c46e036d8848f7ffa10a58e91a3b284711adf17cdcee303cf634",
       "sourcePath": "assets/models/bosses/enemy-8_omega.glb",
       "sourceSha256": "c0a69399bbf587505faa8de6b2c2823f36cd6a5ccc90ca653d51241926f01a2c",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/bosses/enemy-8_omega.glb",
-      "runtimeSha256": "0be9ad6f86cac72013cbc50f4cc479a0aef17c313b7b05d7db7c7a2db6ffb7ff",
-      "byteLength": 283596,
-      "triangleCount": 5000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/bosses/enemy-8_omega.glb",
+      "runtimeSha256": "5e031c34af641f8f929a95058dbe2586f85129b036b3449c00656e68df48ae97",
+      "byteLength": 623792,
+      "triangleCount": 14000,
       "bbox": {
         "min": [
-          -0.34308505058288574,
+          -0.3433491289615631,
           0.0,
-          -0.4986041784286499
+          -0.49991604685783386
         ],
         "max": [
-          0.3405274450778961,
-          0.8902441263198853,
-          0.49972397089004517
+          0.33977752923965454,
+          0.8908820152282715,
+          0.49926066398620605
         ]
       },
       "pivot": "minY=0",
@@ -551,7 +551,7 @@
       "pbr": {
         "metallicFactor": 0.25,
         "roughnessFactor": 0.828665,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -570,24 +570,24 @@
     {
       "assetId": "enemy-9_twin_dragon",
       "role": "boss",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "7b27d64eacf288f8ab2806a39e3e5ffb2d396e2391e9535e587213841ec6021e",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "0643f3bd6aa6c46e036d8848f7ffa10a58e91a3b284711adf17cdcee303cf634",
       "sourcePath": "assets/models/bosses/enemy-9_twin_dragon.glb",
       "sourceSha256": "db051a141cc5296e2d4f95be9896aa43eba11ec2109f9e8d516d4f3f371abadd",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/bosses/enemy-9_twin_dragon.glb",
-      "runtimeSha256": "0ae281985dc3a8ac7e1ed3e5d75f81ddcb833b1abe956f0a17fcceb9099db3c0",
-      "byteLength": 324440,
-      "triangleCount": 5000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/bosses/enemy-9_twin_dragon.glb",
+      "runtimeSha256": "24c149852bf4f1b0847e65074302e0e8bb5cedaa834bd28d5876a8c928776eb1",
+      "byteLength": 707732,
+      "triangleCount": 14000,
       "bbox": {
         "min": [
-          -0.4816407859325409,
+          -0.479766845703125,
           0.0,
-          -0.4982708990573883
+          -0.4991862177848816
         ],
         "max": [
-          0.48115143179893494,
-          0.9722360372543335,
-          0.4986925423145294
+          0.4830322265625,
+          0.9724884629249573,
+          0.49953487515449524
         ]
       },
       "pivot": "minY=0",
@@ -598,7 +598,7 @@
       "pbr": {
         "metallicFactor": 0.002841,
         "roughnessFactor": 0.90703,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -617,24 +617,24 @@
     {
       "assetId": "part-dragon-left",
       "role": "part",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "da27e276794c1910943a74488dff79c87e565842314835d7f813df5b452c7271",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "be6afe9ec95f5e2ce4cdd30358906c62793e3c43397d7eab141bf936760f86bf",
       "sourcePath": "assets/models/bosses/part-dragon-left.glb",
       "sourceSha256": "b66b9aaa25c2fdf5c644f44fc5b22e09060742271133c0cc11d559ee0444d1b9",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/bosses/part-dragon-left.glb",
-      "runtimeSha256": "ff243a2887fcf7cb91a0ca73a6778545048a14fb26acf5b06aa29d56c3caef4d",
-      "byteLength": 294796,
-      "triangleCount": 5000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/bosses/part-dragon-left.glb",
+      "runtimeSha256": "998670715f5ac9d3438a441d82e597d4536a6e9a35a43c6a82d5a6a3e5182da1",
+      "byteLength": 544196,
+      "triangleCount": 10000,
       "bbox": {
         "min": [
-          -0.3621942698955536,
+          -0.3612474203109741,
           0.0,
           -0.49959084391593933
         ],
         "max": [
-          0.3621247112751007,
-          0.9960778951644897,
-          0.49751099944114685
+          0.36209824681282043,
+          0.9951785802841187,
+          0.49807122349739075
         ]
       },
       "pivot": "minY=0",
@@ -645,7 +645,7 @@
       "pbr": {
         "metallicFactor": 0.011635,
         "roughnessFactor": 0.676122,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -664,24 +664,24 @@
     {
       "assetId": "part-dragon-right",
       "role": "part",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "da27e276794c1910943a74488dff79c87e565842314835d7f813df5b452c7271",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "be6afe9ec95f5e2ce4cdd30358906c62793e3c43397d7eab141bf936760f86bf",
       "sourcePath": "assets/models/bosses/part-dragon-right.glb",
       "sourceSha256": "be6bbcde4b7397c78988922f3c0193894ea0c7ddb8a3d370e44f4af82d7e5855",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/bosses/part-dragon-right.glb",
-      "runtimeSha256": "40e4962326c3c38a93fe7710616a5d0dee104d3b8c92971d11cd9107bc16a0da",
-      "byteLength": 252188,
-      "triangleCount": 5000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/bosses/part-dragon-right.glb",
+      "runtimeSha256": "4245ce3f123d710dfc82c9709e50c8bbf8bd67e9454a5b2bc2a79b48d4eb4521",
+      "byteLength": 466184,
+      "triangleCount": 10000,
       "bbox": {
         "min": [
-          -0.35730403661727905,
+          -0.3562859296798706,
           0.0,
-          -0.500084400177002
+          -0.4998176395893097
         ],
         "max": [
-          0.3571031391620636,
-          0.9776227474212646,
-          0.5007476210594177
+          0.35606247186660767,
+          0.9792092442512512,
+          0.4994467794895172
         ]
       },
       "pivot": "minY=0",
@@ -692,7 +692,7 @@
       "pbr": {
         "metallicFactor": 0.013295,
         "roughnessFactor": 0.74949,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -711,23 +711,23 @@
     {
       "assetId": "part-golem-small",
       "role": "part",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "da27e276794c1910943a74488dff79c87e565842314835d7f813df5b452c7271",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "be6afe9ec95f5e2ce4cdd30358906c62793e3c43397d7eab141bf936760f86bf",
       "sourcePath": "assets/models/bosses/part-golem-small.glb",
       "sourceSha256": "955817825ce76267c3df8cd4517695fa23114e242a209f67ce8029a5eccf72fd",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/bosses/part-golem-small.glb",
-      "runtimeSha256": "61f6fa3e04431d648c724ff36066cd13ec9742a3b7ff75e99064415474d304bd",
-      "byteLength": 244128,
-      "triangleCount": 5000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/bosses/part-golem-small.glb",
+      "runtimeSha256": "f5bbf05233a7427d6598893f251ccbdb5e4a32afb435d223f7c35aae38e4e3be",
+      "byteLength": 459872,
+      "triangleCount": 10000,
       "bbox": {
         "min": [
-          -0.3904415965080261,
+          -0.3905493915081024,
           0.0,
-          -0.49977055191993713
+          -0.4998766779899597
         ],
         "max": [
-          0.3894902765750885,
-          1.0012973546981812,
+          0.390267550945282,
+          1.0007538795471191,
           0.49998021125793457
         ]
       },
@@ -739,7 +739,7 @@
       "pbr": {
         "metallicFactor": 0.25,
         "roughnessFactor": 0.737844,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -758,24 +758,24 @@
     {
       "assetId": "part-hydra-left",
       "role": "part",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "da27e276794c1910943a74488dff79c87e565842314835d7f813df5b452c7271",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "be6afe9ec95f5e2ce4cdd30358906c62793e3c43397d7eab141bf936760f86bf",
       "sourcePath": "assets/models/bosses/part-hydra-left.glb",
       "sourceSha256": "da031c941f85bef9240325830dd9d8c5d9254c14b8a700d355d5935126bb75c4",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/bosses/part-hydra-left.glb",
-      "runtimeSha256": "6818d8ae24908d58a69405c5300a1de0a66f01f49c93652d3287d73a3185125d",
-      "byteLength": 283976,
-      "triangleCount": 5000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/bosses/part-hydra-left.glb",
+      "runtimeSha256": "d0413eda874755dea42f9f0d889368274d74735a2fc945b910a9830e294e1970",
+      "byteLength": 525164,
+      "triangleCount": 10000,
       "bbox": {
         "min": [
-          -0.32117214798927307,
+          -0.32108259201049805,
           0.0,
-          -0.27593183517456055
+          -0.276386022567749
         ],
         "max": [
-          0.3240054249763489,
-          1.0014233589172363,
-          0.27856165170669556
+          0.32323306798934937,
+          1.000082015991211,
+          0.2785739004611969
         ]
       },
       "pivot": "minY=0",
@@ -786,7 +786,7 @@
       "pbr": {
         "metallicFactor": 0.020324,
         "roughnessFactor": 0.939397,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -805,24 +805,24 @@
     {
       "assetId": "part-hydra-right",
       "role": "part",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "da27e276794c1910943a74488dff79c87e565842314835d7f813df5b452c7271",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "be6afe9ec95f5e2ce4cdd30358906c62793e3c43397d7eab141bf936760f86bf",
       "sourcePath": "assets/models/bosses/part-hydra-right.glb",
       "sourceSha256": "ae317e5f24aaab7f3b8b21893c07d39932a3ade06a3f51256cca6dcec14b673a",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/bosses/part-hydra-right.glb",
-      "runtimeSha256": "2a8cc67aafb6e0c9bd03745ac82ad49f665bb1c9a4a7545c813da36467453fea",
-      "byteLength": 274760,
-      "triangleCount": 5000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/bosses/part-hydra-right.glb",
+      "runtimeSha256": "fa7b0a7f3b346dffd31685d60d76600ba446fdedd4ebef0ab90bbf4447a102a8",
+      "byteLength": 506716,
+      "triangleCount": 10000,
       "bbox": {
         "min": [
-          -0.38684070110321045,
+          -0.38673827052116394,
           0.0,
-          -0.29100319743156433
+          -0.2912934422492981
         ],
         "max": [
-          0.3912718594074249,
-          1.0011357069015503,
-          0.29231733083724976
+          0.3930138349533081,
+          1.0004404783248901,
+          0.2920752167701721
         ]
       },
       "pivot": "minY=0",
@@ -833,7 +833,7 @@
       "pbr": {
         "metallicFactor": 0.017171,
         "roughnessFactor": 0.844183,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -852,24 +852,24 @@
     {
       "assetId": "part-omega-robot",
       "role": "part",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "da27e276794c1910943a74488dff79c87e565842314835d7f813df5b452c7271",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "be6afe9ec95f5e2ce4cdd30358906c62793e3c43397d7eab141bf936760f86bf",
       "sourcePath": "assets/models/bosses/part-omega-robot.glb",
       "sourceSha256": "3974f192df491e38ceedf57ebb0d0c0dc926bb1bcffeac4e8434954fc1c9f8a8",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/bosses/part-omega-robot.glb",
-      "runtimeSha256": "305715c591a65efa4a45291a7673f9f081de1b083f1bbd83f77782f9c0a20ef7",
-      "byteLength": 262536,
-      "triangleCount": 5000,
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/bosses/part-omega-robot.glb",
+      "runtimeSha256": "839e741a0c27bff2ac05b921fadc25b5c115021fbaf272125dd8c36d881f8e6f",
+      "byteLength": 492968,
+      "triangleCount": 10000,
       "bbox": {
         "min": [
-          -0.46037033200263977,
+          -0.4606451690196991,
           0.0,
-          -0.47375354170799255
+          -0.4737129807472229
         ],
         "max": [
-          0.46214497089385986,
-          0.9997270107269287,
-          0.473951131105423
+          0.46203991770744324,
+          0.9994500279426575,
+          0.473854660987854
         ]
       },
       "pivot": "minY=0",
@@ -880,7 +880,7 @@
       "pbr": {
         "metallicFactor": 0.25,
         "roughnessFactor": 0.657,
-        "envMapIntensity": 0.65
+        "envMapIntensity": 1.05
       },
       "variants": {},
       "topology": {
@@ -899,11 +899,11 @@
     {
       "assetId": "hero-4",
       "role": "hero",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "b6eed2734a7d84748e826636974126034fc4f896d79a4afb49dcaa913ba831eb",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "a52b756b9a9b2dbc811c5f8b591606656601c81cfaf75399f19d01662142557c",
       "sourcePath": "assets/models/heroes/hero-4.glb",
       "sourceSha256": "8127c7b6737c9afa4239044fda6a495ae23617ab5d711cc3a2ff21ab774b7011",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/heroes/hero-4.glb",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/heroes/hero-4.glb",
       "runtimeSha256": "8127c7b6737c9afa4239044fda6a495ae23617ab5d711cc3a2ff21ab774b7011",
       "byteLength": 1205452,
       "triangleCount": 11991,
@@ -930,11 +930,11 @@
     {
       "assetId": "pet-0",
       "role": "pet",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "c7b4888a85ab4bc4235ddfdd283770f30ece1c6d9c75bdccb91dc8b7ade12819",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "d78c81579d3d7cbbd159cb40c08ae2bdcf04bf8bf183125ee99b9a90bd8f65d1",
       "sourcePath": "assets/models/pets/pet-0.glb",
       "sourceSha256": "cfa154e5037adf28e99db3a32369c4427b80e561ae2ebe8261881fcf0d4dc884",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/pets/pet-0.glb",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/pets/pet-0.glb",
       "runtimeSha256": "cfa154e5037adf28e99db3a32369c4427b80e561ae2ebe8261881fcf0d4dc884",
       "byteLength": 1527940,
       "triangleCount": 10562,
@@ -961,11 +961,11 @@
     {
       "assetId": "pet-1",
       "role": "pet",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "c7b4888a85ab4bc4235ddfdd283770f30ece1c6d9c75bdccb91dc8b7ade12819",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "d78c81579d3d7cbbd159cb40c08ae2bdcf04bf8bf183125ee99b9a90bd8f65d1",
       "sourcePath": "assets/models/pets/pet-1.glb",
       "sourceSha256": "17e33a7b5b20509651e66c5341d459ea16536d7f8a3cbab03cee312d0b84a6c9",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/pets/pet-1.glb",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/pets/pet-1.glb",
       "runtimeSha256": "17e33a7b5b20509651e66c5341d459ea16536d7f8a3cbab03cee312d0b84a6c9",
       "byteLength": 1434656,
       "triangleCount": 10280,
@@ -992,11 +992,11 @@
     {
       "assetId": "pet-2",
       "role": "pet",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "c7b4888a85ab4bc4235ddfdd283770f30ece1c6d9c75bdccb91dc8b7ade12819",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "d78c81579d3d7cbbd159cb40c08ae2bdcf04bf8bf183125ee99b9a90bd8f65d1",
       "sourcePath": "assets/models/pets/pet-2.glb",
       "sourceSha256": "bae83259f9f7becaad921f5d38c2b16bef3aaf93a71092ec0dd0abb40d5545d1",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/pets/pet-2.glb",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/pets/pet-2.glb",
       "runtimeSha256": "bae83259f9f7becaad921f5d38c2b16bef3aaf93a71092ec0dd0abb40d5545d1",
       "byteLength": 1396796,
       "triangleCount": 10392,
@@ -1023,11 +1023,11 @@
     {
       "assetId": "pet-3",
       "role": "pet",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "c7b4888a85ab4bc4235ddfdd283770f30ece1c6d9c75bdccb91dc8b7ade12819",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "d78c81579d3d7cbbd159cb40c08ae2bdcf04bf8bf183125ee99b9a90bd8f65d1",
       "sourcePath": "assets/models/pets/pet-3.glb",
       "sourceSha256": "bf5bbcfc46ccbc3ed64da08fbd118d24d9eb00af7b4ac9459d065fe4ad18dacf",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/pets/pet-3.glb",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/pets/pet-3.glb",
       "runtimeSha256": "bf5bbcfc46ccbc3ed64da08fbd118d24d9eb00af7b4ac9459d065fe4ad18dacf",
       "byteLength": 1488504,
       "triangleCount": 10354,
@@ -1054,11 +1054,11 @@
     {
       "assetId": "pet-4",
       "role": "pet",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "c7b4888a85ab4bc4235ddfdd283770f30ece1c6d9c75bdccb91dc8b7ade12819",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "d78c81579d3d7cbbd159cb40c08ae2bdcf04bf8bf183125ee99b9a90bd8f65d1",
       "sourcePath": "assets/models/pets/pet-4.glb",
       "sourceSha256": "2ca29fbb59b3bc0d24fd5de167e5cd2f9923a363b8719601a1df4dbaf1c514dd",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/pets/pet-4.glb",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/pets/pet-4.glb",
       "runtimeSha256": "2ca29fbb59b3bc0d24fd5de167e5cd2f9923a363b8719601a1df4dbaf1c514dd",
       "byteLength": 1568816,
       "triangleCount": 10178,
@@ -1085,11 +1085,11 @@
     {
       "assetId": "pet-5",
       "role": "pet",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "c7b4888a85ab4bc4235ddfdd283770f30ece1c6d9c75bdccb91dc8b7ade12819",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "d78c81579d3d7cbbd159cb40c08ae2bdcf04bf8bf183125ee99b9a90bd8f65d1",
       "sourcePath": "assets/models/pets/pet-5.glb",
       "sourceSha256": "9d77831ca715efa8d026b4e5fb398884e0b9c4f63f6817d35267bae82e747fa1",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/pets/pet-5.glb",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/pets/pet-5.glb",
       "runtimeSha256": "9d77831ca715efa8d026b4e5fb398884e0b9c4f63f6817d35267bae82e747fa1",
       "byteLength": 1633216,
       "triangleCount": 10358,
@@ -1116,11 +1116,11 @@
     {
       "assetId": "vfx_blossom_canopy",
       "role": "vfx",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "55e3cb369601fa086b8f99980059c9350b409eda3f713b8ad8ec29d98a134eab",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "0269d90a3942b8971ace2dc180182d6ac00ec4600abc6a76316fbc4252b9ae06",
       "sourcePath": "assets/models/vfx/vfx_blossom_canopy.glb",
       "sourceSha256": "95db27699bf2ca2091a3891f55667de1ed6b4d21174cf22f1e107f640840415a",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/vfx/vfx_blossom_canopy.glb",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/vfx/vfx_blossom_canopy.glb",
       "runtimeSha256": "95db27699bf2ca2091a3891f55667de1ed6b4d21174cf22f1e107f640840415a",
       "byteLength": 29980,
       "triangleCount": 784,
@@ -1144,11 +1144,11 @@
     {
       "assetId": "vfx_breath_cone",
       "role": "vfx",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "55e3cb369601fa086b8f99980059c9350b409eda3f713b8ad8ec29d98a134eab",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "0269d90a3942b8971ace2dc180182d6ac00ec4600abc6a76316fbc4252b9ae06",
       "sourcePath": "assets/models/vfx/vfx_breath_cone.glb",
       "sourceSha256": "f3d58bc44b668d98fdc3e75e7017a86334be17378111fe267c2b2ba3d0b7c1eb",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/vfx/vfx_breath_cone.glb",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/vfx/vfx_breath_cone.glb",
       "runtimeSha256": "f3d58bc44b668d98fdc3e75e7017a86334be17378111fe267c2b2ba3d0b7c1eb",
       "byteLength": 25340,
       "triangleCount": 864,
@@ -1172,11 +1172,11 @@
     {
       "assetId": "vfx_dome_shield",
       "role": "vfx",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "55e3cb369601fa086b8f99980059c9350b409eda3f713b8ad8ec29d98a134eab",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "0269d90a3942b8971ace2dc180182d6ac00ec4600abc6a76316fbc4252b9ae06",
       "sourcePath": "assets/models/vfx/vfx_dome_shield.glb",
       "sourceSha256": "35d49b58dac4e53ef6b83da19eee140f5cddd761afc7f40da085e11d66a2c01f",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/vfx/vfx_dome_shield.glb",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/vfx/vfx_dome_shield.glb",
       "runtimeSha256": "35d49b58dac4e53ef6b83da19eee140f5cddd761afc7f40da085e11d66a2c01f",
       "byteLength": 25976,
       "triangleCount": 868,
@@ -1200,11 +1200,11 @@
     {
       "assetId": "vfx_pillar_vortex",
       "role": "vfx",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "55e3cb369601fa086b8f99980059c9350b409eda3f713b8ad8ec29d98a134eab",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "0269d90a3942b8971ace2dc180182d6ac00ec4600abc6a76316fbc4252b9ae06",
       "sourcePath": "assets/models/vfx/vfx_pillar_vortex.glb",
       "sourceSha256": "71f8425fca7ac13dc2186cd6546639610a83f1b961b8c8ce25a132d02b8f5a94",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/vfx/vfx_pillar_vortex.glb",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/vfx/vfx_pillar_vortex.glb",
       "runtimeSha256": "71f8425fca7ac13dc2186cd6546639610a83f1b961b8c8ce25a132d02b8f5a94",
       "byteLength": 25936,
       "triangleCount": 816,
@@ -1228,11 +1228,11 @@
     {
       "assetId": "vfx_shock_crown",
       "role": "vfx",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "55e3cb369601fa086b8f99980059c9350b409eda3f713b8ad8ec29d98a134eab",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "0269d90a3942b8971ace2dc180182d6ac00ec4600abc6a76316fbc4252b9ae06",
       "sourcePath": "assets/models/vfx/vfx_shock_crown.glb",
       "sourceSha256": "935a96f23a6760e94272aaf8ea96e9cce5305136b7935770491d16fa257fde9d",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/vfx/vfx_shock_crown.glb",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/vfx/vfx_shock_crown.glb",
       "runtimeSha256": "935a96f23a6760e94272aaf8ea96e9cce5305136b7935770491d16fa257fde9d",
       "byteLength": 27348,
       "triangleCount": 896,
@@ -1256,11 +1256,11 @@
     {
       "assetId": "vfx_slash_crescent",
       "role": "vfx",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "55e3cb369601fa086b8f99980059c9350b409eda3f713b8ad8ec29d98a134eab",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "0269d90a3942b8971ace2dc180182d6ac00ec4600abc6a76316fbc4252b9ae06",
       "sourcePath": "assets/models/vfx/vfx_slash_crescent.glb",
       "sourceSha256": "4efc9d6bee3f82364d38b13bdd3700365460ae157adf57600e4bf1a22e375619",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/vfx/vfx_slash_crescent.glb",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/vfx/vfx_slash_crescent.glb",
       "runtimeSha256": "4efc9d6bee3f82364d38b13bdd3700365460ae157adf57600e4bf1a22e375619",
       "byteLength": 23256,
       "triangleCount": 752,
@@ -1284,11 +1284,11 @@
     {
       "assetId": "vfx_thrust_lance",
       "role": "vfx",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "55e3cb369601fa086b8f99980059c9350b409eda3f713b8ad8ec29d98a134eab",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "0269d90a3942b8971ace2dc180182d6ac00ec4600abc6a76316fbc4252b9ae06",
       "sourcePath": "assets/models/vfx/vfx_thrust_lance.glb",
       "sourceSha256": "cd05ad3e51661f75fdecba13a205c44341daa935b9d55876456bbe0ee0a95672",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/models/vfx/vfx_thrust_lance.glb",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/models/vfx/vfx_thrust_lance.glb",
       "runtimeSha256": "cd05ad3e51661f75fdecba13a205c44341daa935b9d55876456bbe0ee0a95672",
       "byteLength": 23280,
       "triangleCount": 760,
@@ -1312,11 +1312,11 @@
     {
       "assetId": "portrait-boss_dragon",
       "role": "portrait",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "c1f73652756c94130fb14a69b308e1102a49e957c18b695a19ff2942f58f003b",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "f6e709a25f737568b8485400d8bd4cff9b5d2dbe7de0a345eb20c9720f2fa1fb",
       "sourcePath": "assets/portraits/boss_dragon.png",
       "sourceSha256": "f7fdc0a7b0e5b161164831ddbad7125e0b9de2a5a8a5913eb32fc095b3b8a432",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/portraits/boss_dragon.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/portraits/boss_dragon.png",
       "runtimeSha256": "f7fdc0a7b0e5b161164831ddbad7125e0b9de2a5a8a5913eb32fc095b3b8a432",
       "byteLength": 182309,
       "triangleCount": null,
@@ -1332,11 +1332,11 @@
     {
       "assetId": "portrait-boss_golem",
       "role": "portrait",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "c1f73652756c94130fb14a69b308e1102a49e957c18b695a19ff2942f58f003b",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "f6e709a25f737568b8485400d8bd4cff9b5d2dbe7de0a345eb20c9720f2fa1fb",
       "sourcePath": "assets/portraits/boss_golem.png",
       "sourceSha256": "cde5745cc2fc26c0cb884e918fb9662c29133a7f4a8abcb06d01315aa308befe",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/portraits/boss_golem.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/portraits/boss_golem.png",
       "runtimeSha256": "cde5745cc2fc26c0cb884e918fb9662c29133a7f4a8abcb06d01315aa308befe",
       "byteLength": 201332,
       "triangleCount": null,
@@ -1352,11 +1352,11 @@
     {
       "assetId": "portrait-boss_hydra",
       "role": "portrait",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "c1f73652756c94130fb14a69b308e1102a49e957c18b695a19ff2942f58f003b",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "f6e709a25f737568b8485400d8bd4cff9b5d2dbe7de0a345eb20c9720f2fa1fb",
       "sourcePath": "assets/portraits/boss_hydra.png",
       "sourceSha256": "6adc36b2663edadf6d834e4339d17e6c3aa648700e0f8bdb0af3534766bba8a8",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/portraits/boss_hydra.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/portraits/boss_hydra.png",
       "runtimeSha256": "6adc36b2663edadf6d834e4339d17e6c3aa648700e0f8bdb0af3534766bba8a8",
       "byteLength": 186869,
       "triangleCount": null,
@@ -1372,11 +1372,11 @@
     {
       "assetId": "portrait-boss_omega",
       "role": "portrait",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "c1f73652756c94130fb14a69b308e1102a49e957c18b695a19ff2942f58f003b",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "f6e709a25f737568b8485400d8bd4cff9b5d2dbe7de0a345eb20c9720f2fa1fb",
       "sourcePath": "assets/portraits/boss_omega.png",
       "sourceSha256": "fb3d368532c08d47e4430fb47e9ea73a102460d089b34a9a4d098d697c33d90e",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/portraits/boss_omega.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/portraits/boss_omega.png",
       "runtimeSha256": "fb3d368532c08d47e4430fb47e9ea73a102460d089b34a9a4d098d697c33d90e",
       "byteLength": 217254,
       "triangleCount": null,
@@ -1392,11 +1392,11 @@
     {
       "assetId": "portrait-hero-4",
       "role": "portrait",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "c1f73652756c94130fb14a69b308e1102a49e957c18b695a19ff2942f58f003b",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "f6e709a25f737568b8485400d8bd4cff9b5d2dbe7de0a345eb20c9720f2fa1fb",
       "sourcePath": "assets/portraits/hero-4.png",
       "sourceSha256": "1452372bea78e9a2c356fe4c263cd1082504202eb31193c4983dac7ee64ebed5",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/portraits/hero-4.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/portraits/hero-4.png",
       "runtimeSha256": "1452372bea78e9a2c356fe4c263cd1082504202eb31193c4983dac7ee64ebed5",
       "byteLength": 245754,
       "triangleCount": null,
@@ -1412,11 +1412,11 @@
     {
       "assetId": "equip_bg_blue",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/bg/equip_bg_blue.png",
       "sourceSha256": "7e699792bda38d889fba7fc7185bf225e294b87901373df5b4d8ca5d96579327",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/bg/equip_bg_blue.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/bg/equip_bg_blue.png",
       "runtimeSha256": "7e699792bda38d889fba7fc7185bf225e294b87901373df5b4d8ca5d96579327",
       "byteLength": 9880,
       "triangleCount": null,
@@ -1432,11 +1432,11 @@
     {
       "assetId": "equip_bg_gold",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/bg/equip_bg_gold.png",
       "sourceSha256": "f9dacc4503426958a97d27a4b9724384aa2c70f6654177a5d01dedb1a1f25866",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/bg/equip_bg_gold.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/bg/equip_bg_gold.png",
       "runtimeSha256": "f9dacc4503426958a97d27a4b9724384aa2c70f6654177a5d01dedb1a1f25866",
       "byteLength": 11316,
       "triangleCount": null,
@@ -1452,11 +1452,11 @@
     {
       "assetId": "equip_bg_green",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/bg/equip_bg_green.png",
       "sourceSha256": "e3888f63c47ea8cd4a731c998adaa74ebc6c49982507f2a45b3334616f0d2f99",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/bg/equip_bg_green.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/bg/equip_bg_green.png",
       "runtimeSha256": "e3888f63c47ea8cd4a731c998adaa74ebc6c49982507f2a45b3334616f0d2f99",
       "byteLength": 6505,
       "triangleCount": null,
@@ -1472,11 +1472,11 @@
     {
       "assetId": "equip_bg_rainbow",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/bg/equip_bg_rainbow.png",
       "sourceSha256": "2839cedd0a834b320c9e2ac8398314f2d41a021957773b9702dcfe3884ae5d73",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/bg/equip_bg_rainbow.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/bg/equip_bg_rainbow.png",
       "runtimeSha256": "2839cedd0a834b320c9e2ac8398314f2d41a021957773b9702dcfe3884ae5d73",
       "byteLength": 8105,
       "triangleCount": null,
@@ -1492,11 +1492,11 @@
     {
       "assetId": "equip_bg_white",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/bg/equip_bg_white.png",
       "sourceSha256": "34678b2596ad324ca1473a0301ab2335b2ce1c3a220ec86dfb0f9de83eca63df",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/bg/equip_bg_white.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/bg/equip_bg_white.png",
       "runtimeSha256": "34678b2596ad324ca1473a0301ab2335b2ce1c3a220ec86dfb0f9de83eca63df",
       "byteLength": 6864,
       "triangleCount": null,
@@ -1512,11 +1512,11 @@
     {
       "assetId": "equip_frame_blue",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/frames/equip_frame_blue.png",
       "sourceSha256": "2ef3155fc8c9d8a70e35b191099b50c0c580dc2e5f20a2453c376344a937f4f1",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/frames/equip_frame_blue.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/frames/equip_frame_blue.png",
       "runtimeSha256": "2ef3155fc8c9d8a70e35b191099b50c0c580dc2e5f20a2453c376344a937f4f1",
       "byteLength": 6579,
       "triangleCount": null,
@@ -1532,11 +1532,11 @@
     {
       "assetId": "equip_frame_blue@2x",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/frames/equip_frame_blue@2x.png",
       "sourceSha256": "f4f044ce0ba6fd507c4acc831bbcea4ccf7e281bd66afa608110a6dcf9a0e024",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/frames/equip_frame_blue@2x.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/frames/equip_frame_blue@2x.png",
       "runtimeSha256": "f4f044ce0ba6fd507c4acc831bbcea4ccf7e281bd66afa608110a6dcf9a0e024",
       "byteLength": 35421,
       "triangleCount": null,
@@ -1552,11 +1552,11 @@
     {
       "assetId": "equip_frame_gold",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/frames/equip_frame_gold.png",
       "sourceSha256": "9d5c485665deaed2a5639c0478fc41b9945527902da79783a1e6e6d833111e3a",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/frames/equip_frame_gold.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/frames/equip_frame_gold.png",
       "runtimeSha256": "9d5c485665deaed2a5639c0478fc41b9945527902da79783a1e6e6d833111e3a",
       "byteLength": 6249,
       "triangleCount": null,
@@ -1572,11 +1572,11 @@
     {
       "assetId": "equip_frame_gold@2x",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/frames/equip_frame_gold@2x.png",
       "sourceSha256": "beaabd14685c09a0a02f7f8b8bfda0083f8ad2e98d5221f7ae442ddc0f9604aa",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/frames/equip_frame_gold@2x.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/frames/equip_frame_gold@2x.png",
       "runtimeSha256": "beaabd14685c09a0a02f7f8b8bfda0083f8ad2e98d5221f7ae442ddc0f9604aa",
       "byteLength": 36256,
       "triangleCount": null,
@@ -1592,11 +1592,11 @@
     {
       "assetId": "equip_frame_green",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/frames/equip_frame_green.png",
       "sourceSha256": "f0d6a4bcedc6c3e9df7258ff6cafbeacc0357ef57305fbe511827fb3ae46b415",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/frames/equip_frame_green.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/frames/equip_frame_green.png",
       "runtimeSha256": "f0d6a4bcedc6c3e9df7258ff6cafbeacc0357ef57305fbe511827fb3ae46b415",
       "byteLength": 4333,
       "triangleCount": null,
@@ -1612,11 +1612,11 @@
     {
       "assetId": "equip_frame_green@2x",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/frames/equip_frame_green@2x.png",
       "sourceSha256": "8fe1ec28f8d11a41d0042aad726d38a3e96c84ee940137c871affa3c0628289f",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/frames/equip_frame_green@2x.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/frames/equip_frame_green@2x.png",
       "runtimeSha256": "8fe1ec28f8d11a41d0042aad726d38a3e96c84ee940137c871affa3c0628289f",
       "byteLength": 29624,
       "triangleCount": null,
@@ -1632,11 +1632,11 @@
     {
       "assetId": "equip_frame_rainbow",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/frames/equip_frame_rainbow.png",
       "sourceSha256": "5b07c7e24c8ee203a58bdc89e79f4d616b61424e89cd7d280dff2bccf82cdf51",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/frames/equip_frame_rainbow.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/frames/equip_frame_rainbow.png",
       "runtimeSha256": "5b07c7e24c8ee203a58bdc89e79f4d616b61424e89cd7d280dff2bccf82cdf51",
       "byteLength": 6512,
       "triangleCount": null,
@@ -1652,11 +1652,11 @@
     {
       "assetId": "equip_frame_rainbow@2x",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/frames/equip_frame_rainbow@2x.png",
       "sourceSha256": "e0bafd8fc63eb9247b9a8b3441b03d176629ba991c38cb25466f9aaf57cff131",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/frames/equip_frame_rainbow@2x.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/frames/equip_frame_rainbow@2x.png",
       "runtimeSha256": "e0bafd8fc63eb9247b9a8b3441b03d176629ba991c38cb25466f9aaf57cff131",
       "byteLength": 36773,
       "triangleCount": null,
@@ -1672,11 +1672,11 @@
     {
       "assetId": "equip_frame_white",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/frames/equip_frame_white.png",
       "sourceSha256": "7eccbd0e725ecc2020c3c875fd89d27edb9fcdee40628055f282095111dabad5",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/frames/equip_frame_white.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/frames/equip_frame_white.png",
       "runtimeSha256": "7eccbd0e725ecc2020c3c875fd89d27edb9fcdee40628055f282095111dabad5",
       "byteLength": 3947,
       "triangleCount": null,
@@ -1692,11 +1692,11 @@
     {
       "assetId": "equip_frame_white@2x",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/frames/equip_frame_white@2x.png",
       "sourceSha256": "a4ccac7ca1433fe5f924ed3a9911bed8549d693da48011404c1f36573375aa01",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/frames/equip_frame_white@2x.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/frames/equip_frame_white@2x.png",
       "runtimeSha256": "a4ccac7ca1433fe5f924ed3a9911bed8549d693da48011404c1f36573375aa01",
       "byteLength": 27371,
       "triangleCount": null,
@@ -1712,11 +1712,11 @@
     {
       "assetId": "equip_accessory_blue",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_accessory_blue.png",
       "sourceSha256": "9d683a9b03b9086c4ae07c39647845dec5b16583018662caacbe09dde3de1294",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_accessory_blue.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_accessory_blue.png",
       "runtimeSha256": "9d683a9b03b9086c4ae07c39647845dec5b16583018662caacbe09dde3de1294",
       "byteLength": 45006,
       "triangleCount": null,
@@ -1732,11 +1732,11 @@
     {
       "assetId": "equip_accessory_gold",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_accessory_gold.png",
       "sourceSha256": "1c03924f93b1815b88fcd2c25ed9fd7cc607859c19c38ac11de24d2c248a41a5",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_accessory_gold.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_accessory_gold.png",
       "runtimeSha256": "1c03924f93b1815b88fcd2c25ed9fd7cc607859c19c38ac11de24d2c248a41a5",
       "byteLength": 47326,
       "triangleCount": null,
@@ -1752,11 +1752,11 @@
     {
       "assetId": "equip_accessory_green",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_accessory_green.png",
       "sourceSha256": "413a39ced0ac12df4ca8e943e0212e50d00b3171a51c4b52fdcd5975943cf0a2",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_accessory_green.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_accessory_green.png",
       "runtimeSha256": "413a39ced0ac12df4ca8e943e0212e50d00b3171a51c4b52fdcd5975943cf0a2",
       "byteLength": 41659,
       "triangleCount": null,
@@ -1772,11 +1772,11 @@
     {
       "assetId": "equip_accessory_rainbow",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_accessory_rainbow.png",
       "sourceSha256": "6b1586b0b4c66a691ae32a4336c171d84e016bdab49452310625a9867379286f",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_accessory_rainbow.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_accessory_rainbow.png",
       "runtimeSha256": "6b1586b0b4c66a691ae32a4336c171d84e016bdab49452310625a9867379286f",
       "byteLength": 48633,
       "triangleCount": null,
@@ -1792,11 +1792,11 @@
     {
       "assetId": "equip_accessory_white",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_accessory_white.png",
       "sourceSha256": "c6f78f4fcbe1009e909b981bf949d441704fc1a6ecc5dd054f8b693f9e11797f",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_accessory_white.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_accessory_white.png",
       "runtimeSha256": "c6f78f4fcbe1009e909b981bf949d441704fc1a6ecc5dd054f8b693f9e11797f",
       "byteLength": 40248,
       "triangleCount": null,
@@ -1812,11 +1812,11 @@
     {
       "assetId": "equip_clothes_blue",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_clothes_blue.png",
       "sourceSha256": "41ebf0f46a156601e2bc6a0899a6493daa1d9c53469739de6afbd057ceed412a",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_clothes_blue.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_clothes_blue.png",
       "runtimeSha256": "41ebf0f46a156601e2bc6a0899a6493daa1d9c53469739de6afbd057ceed412a",
       "byteLength": 46640,
       "triangleCount": null,
@@ -1832,11 +1832,11 @@
     {
       "assetId": "equip_clothes_gold",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_clothes_gold.png",
       "sourceSha256": "b5364c844b3642e543dd55987ffbca7732823903774019916ca785f7c0ec6e8c",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_clothes_gold.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_clothes_gold.png",
       "runtimeSha256": "b5364c844b3642e543dd55987ffbca7732823903774019916ca785f7c0ec6e8c",
       "byteLength": 48902,
       "triangleCount": null,
@@ -1852,11 +1852,11 @@
     {
       "assetId": "equip_clothes_green",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_clothes_green.png",
       "sourceSha256": "f09db21eed4e3d8c08c5c920de049d74d2711c36b98c6af05b6d9376abb911b6",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_clothes_green.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_clothes_green.png",
       "runtimeSha256": "f09db21eed4e3d8c08c5c920de049d74d2711c36b98c6af05b6d9376abb911b6",
       "byteLength": 44272,
       "triangleCount": null,
@@ -1872,11 +1872,11 @@
     {
       "assetId": "equip_clothes_rainbow",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_clothes_rainbow.png",
       "sourceSha256": "594be2f52202dbe3ea1d4d53edf24d75b10f57cec999e1b36a619210c2261a11",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_clothes_rainbow.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_clothes_rainbow.png",
       "runtimeSha256": "594be2f52202dbe3ea1d4d53edf24d75b10f57cec999e1b36a619210c2261a11",
       "byteLength": 50885,
       "triangleCount": null,
@@ -1892,11 +1892,11 @@
     {
       "assetId": "equip_clothes_white",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_clothes_white.png",
       "sourceSha256": "a494723fca80ac11b3d72edff96c23633cca5f4e9a5e1d54b4bca68c4c2c7926",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_clothes_white.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_clothes_white.png",
       "runtimeSha256": "a494723fca80ac11b3d72edff96c23633cca5f4e9a5e1d54b4bca68c4c2c7926",
       "byteLength": 44328,
       "triangleCount": null,
@@ -1912,11 +1912,11 @@
     {
       "assetId": "equip_shoes_blue",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_shoes_blue.png",
       "sourceSha256": "115e63e4934f8c65bac5048dd28ceb4fa2653496bf2ea89579623da2c500bfb3",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_shoes_blue.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_shoes_blue.png",
       "runtimeSha256": "115e63e4934f8c65bac5048dd28ceb4fa2653496bf2ea89579623da2c500bfb3",
       "byteLength": 40021,
       "triangleCount": null,
@@ -1932,11 +1932,11 @@
     {
       "assetId": "equip_shoes_gold",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_shoes_gold.png",
       "sourceSha256": "4f6843b2688de702ae0d93f14c84d9f57bb1933bf74743b85ee66540af4b91a7",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_shoes_gold.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_shoes_gold.png",
       "runtimeSha256": "4f6843b2688de702ae0d93f14c84d9f57bb1933bf74743b85ee66540af4b91a7",
       "byteLength": 42168,
       "triangleCount": null,
@@ -1952,11 +1952,11 @@
     {
       "assetId": "equip_shoes_green",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_shoes_green.png",
       "sourceSha256": "9773956305f5c1f7f1755a1297c1db3fd70da2733f66a5f5bb5b2b159b73c111",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_shoes_green.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_shoes_green.png",
       "runtimeSha256": "9773956305f5c1f7f1755a1297c1db3fd70da2733f66a5f5bb5b2b159b73c111",
       "byteLength": 38689,
       "triangleCount": null,
@@ -1972,11 +1972,11 @@
     {
       "assetId": "equip_shoes_rainbow",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_shoes_rainbow.png",
       "sourceSha256": "3ffdcb1ac4a39c1e014dad61b5ace109bf1876a2c2ed5b3835952058c2d030c7",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_shoes_rainbow.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_shoes_rainbow.png",
       "runtimeSha256": "3ffdcb1ac4a39c1e014dad61b5ace109bf1876a2c2ed5b3835952058c2d030c7",
       "byteLength": 43562,
       "triangleCount": null,
@@ -1992,11 +1992,11 @@
     {
       "assetId": "equip_shoes_white",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_shoes_white.png",
       "sourceSha256": "e89f7399e2f2c2c769def623ad7ca781e7f538b000a191029b0724d870439d6f",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_shoes_white.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_shoes_white.png",
       "runtimeSha256": "e89f7399e2f2c2c769def623ad7ca781e7f538b000a191029b0724d870439d6f",
       "byteLength": 38241,
       "triangleCount": null,
@@ -2012,11 +2012,11 @@
     {
       "assetId": "equip_weapon_blue",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_weapon_blue.png",
       "sourceSha256": "7a5eb73918da74f210be6603e0489c6901c14e4dd36f744c0cd4eb3bab9f6019",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_weapon_blue.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_weapon_blue.png",
       "runtimeSha256": "7a5eb73918da74f210be6603e0489c6901c14e4dd36f744c0cd4eb3bab9f6019",
       "byteLength": 41299,
       "triangleCount": null,
@@ -2032,11 +2032,11 @@
     {
       "assetId": "equip_weapon_gold",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_weapon_gold.png",
       "sourceSha256": "5d6a0d37764cde1fe4d7401995c2dda4c75fd4818ac39e83340301fa5afcc9c5",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_weapon_gold.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_weapon_gold.png",
       "runtimeSha256": "5d6a0d37764cde1fe4d7401995c2dda4c75fd4818ac39e83340301fa5afcc9c5",
       "byteLength": 42733,
       "triangleCount": null,
@@ -2052,11 +2052,11 @@
     {
       "assetId": "equip_weapon_green",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_weapon_green.png",
       "sourceSha256": "88e55357e8290c113fe625852ded50ad8cf0bd74e9290936e24b9a182dc0abd7",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_weapon_green.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_weapon_green.png",
       "runtimeSha256": "88e55357e8290c113fe625852ded50ad8cf0bd74e9290936e24b9a182dc0abd7",
       "byteLength": 39878,
       "triangleCount": null,
@@ -2072,11 +2072,11 @@
     {
       "assetId": "equip_weapon_rainbow",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_weapon_rainbow.png",
       "sourceSha256": "f467db6f706d8e8581106a41a3ca72bd18eb3273d4cbdb6b74d7b8444430a95e",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_weapon_rainbow.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_weapon_rainbow.png",
       "runtimeSha256": "f467db6f706d8e8581106a41a3ca72bd18eb3273d4cbdb6b74d7b8444430a95e",
       "byteLength": 44545,
       "triangleCount": null,
@@ -2092,11 +2092,11 @@
     {
       "assetId": "equip_weapon_white",
       "role": "equipment",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "d051d45d4a94cf5e87692db225ebecb18375a01c59b0344504dc13e916c4df60",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "541e7010ce693693277a990095d67985ca32fbc87542995ffdff416003d7cd5f",
       "sourcePath": "assets/equipment/items/equip_weapon_white.png",
       "sourceSha256": "fa87a4600b27c2daac2f5c868072d04a80812efe973eb449556acb4183ad5de0",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/equipment/items/equip_weapon_white.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/equipment/items/equip_weapon_white.png",
       "runtimeSha256": "fa87a4600b27c2daac2f5c868072d04a80812efe973eb449556acb4183ad5de0",
       "byteLength": 39228,
       "triangleCount": null,
@@ -2112,11 +2112,11 @@
     {
       "assetId": "badge-earth",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/badge-earth.png",
       "sourceSha256": "4206f05f5055ed971703b8382fb841c810492ee4b887cf3a72e646c67179ac94",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/badge-earth.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/badge-earth.png",
       "runtimeSha256": "4206f05f5055ed971703b8382fb841c810492ee4b887cf3a72e646c67179ac94",
       "byteLength": 21132,
       "triangleCount": null,
@@ -2132,11 +2132,11 @@
     {
       "assetId": "badge-fire",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/badge-fire.png",
       "sourceSha256": "8a90e0a7a1ccae5b2fb2c380921d09d865dcfb411d8d5df586c2d4c065ba1299",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/badge-fire.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/badge-fire.png",
       "runtimeSha256": "8a90e0a7a1ccae5b2fb2c380921d09d865dcfb411d8d5df586c2d4c065ba1299",
       "byteLength": 21617,
       "triangleCount": null,
@@ -2152,11 +2152,11 @@
     {
       "assetId": "badge-water",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/badge-water.png",
       "sourceSha256": "90ff46f9723641ac341142d3d82bf8be8a8f361f9ba2ad13c3e6a64ec208cefe",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/badge-water.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/badge-water.png",
       "runtimeSha256": "90ff46f9723641ac341142d3d82bf8be8a8f361f9ba2ad13c3e6a64ec208cefe",
       "byteLength": 21602,
       "triangleCount": null,
@@ -2172,11 +2172,11 @@
     {
       "assetId": "badge-wind",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/badge-wind.png",
       "sourceSha256": "ed2f7bfd0fe20c6f75ac027ae5bd3a2ff7e01612c62b5ef82502ebdb6198a7ea",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/badge-wind.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/badge-wind.png",
       "runtimeSha256": "ed2f7bfd0fe20c6f75ac027ae5bd3a2ff7e01612c62b5ef82502ebdb6198a7ea",
       "byteLength": 22422,
       "triangleCount": null,
@@ -2192,11 +2192,11 @@
     {
       "assetId": "coin",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/coin.svg",
       "sourceSha256": "18b5a9def4c0efa4e9fa6efbc71273a9a6085c230d4a24c5378e840a931fed26",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/coin.svg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/coin.svg",
       "runtimeSha256": "18b5a9def4c0efa4e9fa6efbc71273a9a6085c230d4a24c5378e840a931fed26",
       "byteLength": 537,
       "triangleCount": null,
@@ -2209,11 +2209,11 @@
     {
       "assetId": "core-dread",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/core-dread.png",
       "sourceSha256": "9fe50b1a38422ba932671455bb177c1b10c91b8c9e64b1fe5ad42a1d8b19278f",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/core-dread.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/core-dread.png",
       "runtimeSha256": "9fe50b1a38422ba932671455bb177c1b10c91b8c9e64b1fe5ad42a1d8b19278f",
       "byteLength": 27028,
       "triangleCount": null,
@@ -2229,11 +2229,11 @@
     {
       "assetId": "core-fragile",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/core-fragile.png",
       "sourceSha256": "c4b4e41099999974afb3b8f207bece4cd7ad17a2a9721975468d279eca4a4d18",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/core-fragile.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/core-fragile.png",
       "runtimeSha256": "c4b4e41099999974afb3b8f207bece4cd7ad17a2a9721975468d279eca4a4d18",
       "byteLength": 18718,
       "triangleCount": null,
@@ -2249,11 +2249,11 @@
     {
       "assetId": "core-nightmare",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/core-nightmare.png",
       "sourceSha256": "01bc13926ed9611569a446b953edabbc19d12f7c24adb9692493f2f305c54af2",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/core-nightmare.png",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/core-nightmare.png",
       "runtimeSha256": "01bc13926ed9611569a446b953edabbc19d12f7c24adb9692493f2f305c54af2",
       "byteLength": 25649,
       "triangleCount": null,
@@ -2269,11 +2269,11 @@
     {
       "assetId": "equipment",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/equipment.svg",
       "sourceSha256": "954967bd92b3dce25c770d327b4094252be871109de0662d8d686ee7808d63da",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/equipment.svg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/equipment.svg",
       "runtimeSha256": "954967bd92b3dce25c770d327b4094252be871109de0662d8d686ee7808d63da",
       "byteLength": 363,
       "triangleCount": null,
@@ -2286,11 +2286,11 @@
     {
       "assetId": "essence",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/essence.svg",
       "sourceSha256": "550f3a410bf020eb485ac3cf559ddf57ac89188e0435ab499909395e3cc89a43",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/essence.svg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/essence.svg",
       "runtimeSha256": "550f3a410bf020eb485ac3cf559ddf57ac89188e0435ab499909395e3cc89a43",
       "byteLength": 2591,
       "triangleCount": null,
@@ -2303,11 +2303,11 @@
     {
       "assetId": "experience",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/experience.svg",
       "sourceSha256": "4e590f00c46559adc23ba1e1bd533d72fd867c5d8495018d9f48e2fec0c2b2a2",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/experience.svg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/experience.svg",
       "runtimeSha256": "4e590f00c46559adc23ba1e1bd533d72fd867c5d8495018d9f48e2fec0c2b2a2",
       "byteLength": 799,
       "triangleCount": null,
@@ -2320,11 +2320,11 @@
     {
       "assetId": "lock",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/lock.svg",
       "sourceSha256": "7d4b9e159d603076bacde3b33010dd1202991f1fc53ff20caeac6a98a366b860",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/lock.svg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/lock.svg",
       "runtimeSha256": "7d4b9e159d603076bacde3b33010dd1202991f1fc53ff20caeac6a98a366b860",
       "byteLength": 317,
       "triangleCount": null,
@@ -2337,11 +2337,11 @@
     {
       "assetId": "role_clear",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/role_clear.svg",
       "sourceSha256": "ec33bd304b671b3b265a7ec7528e5beabbda0c7494c1c63cd254318c5586cebb",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/role_clear.svg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/role_clear.svg",
       "runtimeSha256": "ec33bd304b671b3b265a7ec7528e5beabbda0c7494c1c63cd254318c5586cebb",
       "byteLength": 3396,
       "triangleCount": null,
@@ -2354,11 +2354,11 @@
     {
       "assetId": "role_control",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/role_control.svg",
       "sourceSha256": "290b931b861f0a2f679275ed2d8bd76b4cc781cdd76397fe89f0b8f88b5e1551",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/role_control.svg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/role_control.svg",
       "runtimeSha256": "290b931b861f0a2f679275ed2d8bd76b4cc781cdd76397fe89f0b8f88b5e1551",
       "byteLength": 2352,
       "triangleCount": null,
@@ -2371,11 +2371,11 @@
     {
       "assetId": "role_shield",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/role_shield.svg",
       "sourceSha256": "561652342f80273ce2f00718ef924a7c9e2c47f1324e135b85b15f2f0fb94b76",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/role_shield.svg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/role_shield.svg",
       "runtimeSha256": "561652342f80273ce2f00718ef924a7c9e2c47f1324e135b85b15f2f0fb94b76",
       "byteLength": 2270,
       "triangleCount": null,
@@ -2388,11 +2388,11 @@
     {
       "assetId": "save",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/save.svg",
       "sourceSha256": "6c9fdee5bf3cb03cab61b254fe133592070be914254f1c460bc678d2308c2731",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/save.svg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/save.svg",
       "runtimeSha256": "6c9fdee5bf3cb03cab61b254fe133592070be914254f1c460bc678d2308c2731",
       "byteLength": 503,
       "triangleCount": null,
@@ -2405,11 +2405,11 @@
     {
       "assetId": "shard",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/shard.svg",
       "sourceSha256": "c5323a676f963bf2b724a871024ec1dc11a9de84989731df5c4e883c8583e49f",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/shard.svg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/shard.svg",
       "runtimeSha256": "c5323a676f963bf2b724a871024ec1dc11a9de84989731df5c4e883c8583e49f",
       "byteLength": 558,
       "triangleCount": null,
@@ -2422,11 +2422,11 @@
     {
       "assetId": "stats5",
       "role": "icon",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "6a1efa467f383bfea38f643cad622c1d73a09467d2214aa0b4669485e95cb801",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "5c42054dda10a28d31583b0385d62ca3dc4b7ccc27e2af5219eaf2dc903689c6",
       "sourcePath": "assets/icons/stats5.svg",
       "sourceSha256": "1b8296700a63ad609fbeb6c17a1eafe5c2640197b27f1d93dd66821d19c51982",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/icons/stats5.svg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/icons/stats5.svg",
       "runtimeSha256": "1b8296700a63ad609fbeb6c17a1eafe5c2640197b27f1d93dd66821d19c51982",
       "byteLength": 296,
       "triangleCount": null,
@@ -2439,11 +2439,11 @@
     {
       "assetId": "bgm_battle_boss",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/bgm_battle_boss.ogg",
       "sourceSha256": "c98d705e36b75d4c413d242a3a229c06ef33c026e4465a35fc2e67076ddec764",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/bgm_battle_boss.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/bgm_battle_boss.ogg",
       "runtimeSha256": "c98d705e36b75d4c413d242a3a229c06ef33c026e4465a35fc2e67076ddec764",
       "byteLength": 1076911,
       "triangleCount": null,
@@ -2453,13 +2453,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/bgm_battle_boss.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/bgm_battle_boss.ogg",
           "codec": "vorbis",
           "sha256": "c98d705e36b75d4c413d242a3a229c06ef33c026e4465a35fc2e67076ddec764",
           "byteLength": 1076911
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/bgm_battle_boss.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/bgm_battle_boss.m4a",
           "codec": "mp4a.40.2",
           "sha256": "aafd1640d89934a41c6d8444553fb26b0ececd2f2bd801e911ead0f8b77f5f86",
           "byteLength": 972082
@@ -2469,11 +2469,11 @@
     {
       "assetId": "bgm_battle_dungeon",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/bgm_battle_dungeon.ogg",
       "sourceSha256": "24ffbfa46b4db6335954cdefbf899c0567fae5b0664079281f4551e1cddfc818",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/bgm_battle_dungeon.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/bgm_battle_dungeon.ogg",
       "runtimeSha256": "24ffbfa46b4db6335954cdefbf899c0567fae5b0664079281f4551e1cddfc818",
       "byteLength": 1013724,
       "triangleCount": null,
@@ -2483,13 +2483,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/bgm_battle_dungeon.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/bgm_battle_dungeon.ogg",
           "codec": "vorbis",
           "sha256": "24ffbfa46b4db6335954cdefbf899c0567fae5b0664079281f4551e1cddfc818",
           "byteLength": 1013724
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/bgm_battle_dungeon.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/bgm_battle_dungeon.m4a",
           "codec": "mp4a.40.2",
           "sha256": "b872ee7f4b0c821c0be9edb95fd5bcb729a89e34e6fe4b7a9c146891bd8dd226",
           "byteLength": 933142
@@ -2499,11 +2499,11 @@
     {
       "assetId": "bgm_battle_wild",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/bgm_battle_wild.ogg",
       "sourceSha256": "2a63a2ae652eadc0ea6d7fb6e4c7f013e690d9b375f462344fa46fbe3348adf7",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/bgm_battle_wild.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/bgm_battle_wild.ogg",
       "runtimeSha256": "2a63a2ae652eadc0ea6d7fb6e4c7f013e690d9b375f462344fa46fbe3348adf7",
       "byteLength": 927274,
       "triangleCount": null,
@@ -2513,13 +2513,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/bgm_battle_wild.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/bgm_battle_wild.ogg",
           "codec": "vorbis",
           "sha256": "2a63a2ae652eadc0ea6d7fb6e4c7f013e690d9b375f462344fa46fbe3348adf7",
           "byteLength": 927274
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/bgm_battle_wild.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/bgm_battle_wild.m4a",
           "codec": "mp4a.40.2",
           "sha256": "8b2a0c0b1cda750ecdd16b24b9334e3b63c042289bf7ab9ef2c8c330b9b8f457",
           "byteLength": 778156
@@ -2529,11 +2529,11 @@
     {
       "assetId": "bgm_main_menu",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/bgm_main_menu.ogg",
       "sourceSha256": "c01f41c94fa83e9fede4148a3de6ba3fc939fff809135fbcbe378af60f9edfa3",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/bgm_main_menu.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/bgm_main_menu.ogg",
       "runtimeSha256": "c01f41c94fa83e9fede4148a3de6ba3fc939fff809135fbcbe378af60f9edfa3",
       "byteLength": 971137,
       "triangleCount": null,
@@ -2543,13 +2543,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/bgm_main_menu.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/bgm_main_menu.ogg",
           "codec": "vorbis",
           "sha256": "c01f41c94fa83e9fede4148a3de6ba3fc939fff809135fbcbe378af60f9edfa3",
           "byteLength": 971137
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/bgm_main_menu.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/bgm_main_menu.m4a",
           "codec": "mp4a.40.2",
           "sha256": "8a8f7c8e4158d384964676296efd524de90572fbf0becf707c76a033f96015b6",
           "byteLength": 780826
@@ -2559,11 +2559,11 @@
     {
       "assetId": "jingle_defeat",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/jingle_defeat.ogg",
       "sourceSha256": "a9c4f8eb8fe7a06f1a7531dbee141dd6c5dddb45b225f5f0253caa10de5475a4",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/jingle_defeat.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/jingle_defeat.ogg",
       "runtimeSha256": "a9c4f8eb8fe7a06f1a7531dbee141dd6c5dddb45b225f5f0253caa10de5475a4",
       "byteLength": 60240,
       "triangleCount": null,
@@ -2573,13 +2573,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/jingle_defeat.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/jingle_defeat.ogg",
           "codec": "vorbis",
           "sha256": "a9c4f8eb8fe7a06f1a7531dbee141dd6c5dddb45b225f5f0253caa10de5475a4",
           "byteLength": 60240
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/jingle_defeat.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/jingle_defeat.m4a",
           "codec": "mp4a.40.2",
           "sha256": "26fa751c01588236ebf2737abb01c02d4c95bb0df52723c34574f697c8708b5b",
           "byteLength": 50012
@@ -2589,11 +2589,11 @@
     {
       "assetId": "jingle_victory",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/jingle_victory.ogg",
       "sourceSha256": "8c2fbc065457d83eae09532dd38149e1e1ceba8d47e399bc30e233a319ee54c6",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/jingle_victory.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/jingle_victory.ogg",
       "runtimeSha256": "8c2fbc065457d83eae09532dd38149e1e1ceba8d47e399bc30e233a319ee54c6",
       "byteLength": 65879,
       "triangleCount": null,
@@ -2603,13 +2603,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/jingle_victory.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/jingle_victory.ogg",
           "codec": "vorbis",
           "sha256": "8c2fbc065457d83eae09532dd38149e1e1ceba8d47e399bc30e233a319ee54c6",
           "byteLength": 65879
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/jingle_victory.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/jingle_victory.m4a",
           "codec": "mp4a.40.2",
           "sha256": "5cf3d42d55fa2c046b17a36ddbbb652bc51ce1b33c9e578f151e69b0b922b68d",
           "byteLength": 54919
@@ -2619,11 +2619,11 @@
     {
       "assetId": "sfx_boss_break",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_boss_break.ogg",
       "sourceSha256": "36500d13db8a8c64c7b7d1bdb9fc703c4bd96be9a8a9e7d2b89fa08847bb382e",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_boss_break.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_boss_break.ogg",
       "runtimeSha256": "36500d13db8a8c64c7b7d1bdb9fc703c4bd96be9a8a9e7d2b89fa08847bb382e",
       "byteLength": 9020,
       "triangleCount": null,
@@ -2633,13 +2633,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_boss_break.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_boss_break.ogg",
           "codec": "vorbis",
           "sha256": "36500d13db8a8c64c7b7d1bdb9fc703c4bd96be9a8a9e7d2b89fa08847bb382e",
           "byteLength": 9020
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_boss_break.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_boss_break.m4a",
           "codec": "mp4a.40.2",
           "sha256": "9272960298c3db1306fcc7a2053933f8d3517fbbe19497622f0eb3e5813ff77f",
           "byteLength": 5392
@@ -2649,11 +2649,11 @@
     {
       "assetId": "sfx_boss_roar_alert",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_boss_roar_alert.ogg",
       "sourceSha256": "8457da25d8a49dc196a42781d7fb974e52101bca1dc81038fecbb7116199af55",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_boss_roar_alert.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_boss_roar_alert.ogg",
       "runtimeSha256": "8457da25d8a49dc196a42781d7fb974e52101bca1dc81038fecbb7116199af55",
       "byteLength": 27849,
       "triangleCount": null,
@@ -2663,13 +2663,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_boss_roar_alert.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_boss_roar_alert.ogg",
           "codec": "vorbis",
           "sha256": "8457da25d8a49dc196a42781d7fb974e52101bca1dc81038fecbb7116199af55",
           "byteLength": 27849
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_boss_roar_alert.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_boss_roar_alert.m4a",
           "codec": "mp4a.40.2",
           "sha256": "ca0381acdb568aec547dcb69640fcbbb569b8aa1964c6c8fc945ab5d6115b97e",
           "byteLength": 27461
@@ -2679,11 +2679,11 @@
     {
       "assetId": "sfx_chest_open",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_chest_open.ogg",
       "sourceSha256": "82e5b0c0e5f87f1c1faff30bdc295d799a49937f601a2b032066034ba013e738",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_chest_open.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_chest_open.ogg",
       "runtimeSha256": "82e5b0c0e5f87f1c1faff30bdc295d799a49937f601a2b032066034ba013e738",
       "byteLength": 20386,
       "triangleCount": null,
@@ -2693,13 +2693,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_chest_open.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_chest_open.ogg",
           "codec": "vorbis",
           "sha256": "82e5b0c0e5f87f1c1faff30bdc295d799a49937f601a2b032066034ba013e738",
           "byteLength": 20386
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_chest_open.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_chest_open.m4a",
           "codec": "mp4a.40.2",
           "sha256": "acef64caca1a61bbfa7d603ac26cd067c727a9339dda96192da1020781ebd1b2",
           "byteLength": 15642
@@ -2709,11 +2709,11 @@
     {
       "assetId": "sfx_dash_whoosh",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_dash_whoosh.ogg",
       "sourceSha256": "ca42c45bb1ac3758c4a4ccc08eeaf702eceaf5d66df1a53de099a224dc112568",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_dash_whoosh.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_dash_whoosh.ogg",
       "runtimeSha256": "ca42c45bb1ac3758c4a4ccc08eeaf702eceaf5d66df1a53de099a224dc112568",
       "byteLength": 6941,
       "triangleCount": null,
@@ -2723,13 +2723,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_dash_whoosh.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_dash_whoosh.ogg",
           "codec": "vorbis",
           "sha256": "ca42c45bb1ac3758c4a4ccc08eeaf702eceaf5d66df1a53de099a224dc112568",
           "byteLength": 6941
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_dash_whoosh.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_dash_whoosh.m4a",
           "codec": "mp4a.40.2",
           "sha256": "c0e8f95d456460a42b359cb0e4c95999b9be9a6460321d034bf6db3431bf364b",
           "byteLength": 4289
@@ -2739,11 +2739,11 @@
     {
       "assetId": "sfx_equip_drop_rare",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_equip_drop_rare.ogg",
       "sourceSha256": "70afa0aced4bb8b15427f02ff2fe074b6c1400923c4a48817f1494543e699da0",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_equip_drop_rare.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_equip_drop_rare.ogg",
       "runtimeSha256": "70afa0aced4bb8b15427f02ff2fe074b6c1400923c4a48817f1494543e699da0",
       "byteLength": 21934,
       "triangleCount": null,
@@ -2753,13 +2753,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_equip_drop_rare.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_equip_drop_rare.ogg",
           "codec": "vorbis",
           "sha256": "70afa0aced4bb8b15427f02ff2fe074b6c1400923c4a48817f1494543e699da0",
           "byteLength": 21934
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_equip_drop_rare.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_equip_drop_rare.m4a",
           "codec": "mp4a.40.2",
           "sha256": "137b7ff6f5f433bfe27eb47a609d0169278179193c6f0d89218ec60c2dfb94b3",
           "byteLength": 14320
@@ -2769,11 +2769,11 @@
     {
       "assetId": "sfx_gold_collect",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_gold_collect.ogg",
       "sourceSha256": "b3095667a1517490cfb91d656912b152c1a1c9a9cc1c06ed719adc65d634f017",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_gold_collect.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_gold_collect.ogg",
       "runtimeSha256": "b3095667a1517490cfb91d656912b152c1a1c9a9cc1c06ed719adc65d634f017",
       "byteLength": 12966,
       "triangleCount": null,
@@ -2783,13 +2783,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_gold_collect.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_gold_collect.ogg",
           "codec": "vorbis",
           "sha256": "b3095667a1517490cfb91d656912b152c1a1c9a9cc1c06ed719adc65d634f017",
           "byteLength": 12966
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_gold_collect.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_gold_collect.m4a",
           "codec": "mp4a.40.2",
           "sha256": "63cf027e2dbd5516e562335a78cf8b3c12202ca759066448647fad0eaf9d6df5",
           "byteLength": 9369
@@ -2799,11 +2799,11 @@
     {
       "assetId": "sfx_hit_crit",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_hit_crit.ogg",
       "sourceSha256": "a73505a288a179f86df8bbea91fec7e3ceca10640f859c206aafa6a35ad13c9e",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_hit_crit.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_hit_crit.ogg",
       "runtimeSha256": "a73505a288a179f86df8bbea91fec7e3ceca10640f859c206aafa6a35ad13c9e",
       "byteLength": 12436,
       "triangleCount": null,
@@ -2813,13 +2813,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_hit_crit.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_hit_crit.ogg",
           "codec": "vorbis",
           "sha256": "a73505a288a179f86df8bbea91fec7e3ceca10640f859c206aafa6a35ad13c9e",
           "byteLength": 12436
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_hit_crit.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_hit_crit.m4a",
           "codec": "mp4a.40.2",
           "sha256": "c94f4ed0300e7abfd834c030e9826ee3d64646691b49b972bd9480762907a84d",
           "byteLength": 6323
@@ -2829,11 +2829,11 @@
     {
       "assetId": "sfx_level_up",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_level_up.ogg",
       "sourceSha256": "c1dcc3a3b3937c2590808d3004a0fe005d9a565a3a82a9bb692ef62c2253aef6",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_level_up.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_level_up.ogg",
       "runtimeSha256": "c1dcc3a3b3937c2590808d3004a0fe005d9a565a3a82a9bb692ef62c2253aef6",
       "byteLength": 17628,
       "triangleCount": null,
@@ -2843,13 +2843,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_level_up.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_level_up.ogg",
           "codec": "vorbis",
           "sha256": "c1dcc3a3b3937c2590808d3004a0fe005d9a565a3a82a9bb692ef62c2253aef6",
           "byteLength": 17628
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_level_up.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_level_up.m4a",
           "codec": "mp4a.40.2",
           "sha256": "79cfc43d38037274a08970bcff0850d34c27415820f294ea19edb0d7d93966db",
           "byteLength": 15198
@@ -2859,11 +2859,11 @@
     {
       "assetId": "sfx_mage_fire",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_mage_fire.ogg",
       "sourceSha256": "90a16c48e986904f4224cac8504091078c450b71f536dfc64c20c5a2ba297769",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_mage_fire.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_mage_fire.ogg",
       "runtimeSha256": "90a16c48e986904f4224cac8504091078c450b71f536dfc64c20c5a2ba297769",
       "byteLength": 30658,
       "triangleCount": null,
@@ -2873,13 +2873,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_mage_fire.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_mage_fire.ogg",
           "codec": "vorbis",
           "sha256": "90a16c48e986904f4224cac8504091078c450b71f536dfc64c20c5a2ba297769",
           "byteLength": 30658
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_mage_fire.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_mage_fire.m4a",
           "codec": "mp4a.40.2",
           "sha256": "9d0d9caf27a77fb56bad315f3797de12c43aebf5e8e66e3aac5d017c607caa09",
           "byteLength": 13064
@@ -2889,11 +2889,11 @@
     {
       "assetId": "sfx_mage_ice",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_mage_ice.ogg",
       "sourceSha256": "2ab4e80d5a7b30fa0cf5158ecc6b57b6afc9eaec4263f0cfbae1d470cc5ea6ae",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_mage_ice.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_mage_ice.ogg",
       "runtimeSha256": "2ab4e80d5a7b30fa0cf5158ecc6b57b6afc9eaec4263f0cfbae1d470cc5ea6ae",
       "byteLength": 19743,
       "triangleCount": null,
@@ -2903,13 +2903,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_mage_ice.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_mage_ice.ogg",
           "codec": "vorbis",
           "sha256": "2ab4e80d5a7b30fa0cf5158ecc6b57b6afc9eaec4263f0cfbae1d470cc5ea6ae",
           "byteLength": 19743
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_mage_ice.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_mage_ice.m4a",
           "codec": "mp4a.40.2",
           "sha256": "fcbd7f3ae83bbe9a2e0f11425177721e007eaf1c2615b5958b218791503552ef",
           "byteLength": 9592
@@ -2919,11 +2919,11 @@
     {
       "assetId": "sfx_melee_contact",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_melee_contact.ogg",
       "sourceSha256": "40572bb16ff0f19cd464175e2139238cd20376892a2bda077ef257c896324828",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_melee_contact.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_melee_contact.ogg",
       "runtimeSha256": "40572bb16ff0f19cd464175e2139238cd20376892a2bda077ef257c896324828",
       "byteLength": 5285,
       "triangleCount": null,
@@ -2933,13 +2933,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_melee_contact.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_melee_contact.ogg",
           "codec": "vorbis",
           "sha256": "40572bb16ff0f19cd464175e2139238cd20376892a2bda077ef257c896324828",
           "byteLength": 5285
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_melee_contact.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_melee_contact.m4a",
           "codec": "mp4a.40.2",
           "sha256": "27d099f66544e70e54a01b1e756559607a1b13d5395057d4dfc243ac30cd0169",
           "byteLength": 2299
@@ -2949,11 +2949,11 @@
     {
       "assetId": "sfx_priest_heal",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_priest_heal.ogg",
       "sourceSha256": "4b6dc4e9d3902a3f6f8c0051ba7078d6256400cf94e0154936c9bb6c12f5d13d",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_priest_heal.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_priest_heal.ogg",
       "runtimeSha256": "4b6dc4e9d3902a3f6f8c0051ba7078d6256400cf94e0154936c9bb6c12f5d13d",
       "byteLength": 33077,
       "triangleCount": null,
@@ -2963,13 +2963,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_priest_heal.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_priest_heal.ogg",
           "codec": "vorbis",
           "sha256": "4b6dc4e9d3902a3f6f8c0051ba7078d6256400cf94e0154936c9bb6c12f5d13d",
           "byteLength": 33077
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_priest_heal.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_priest_heal.m4a",
           "codec": "mp4a.40.2",
           "sha256": "ab582cb7a94bf68520edf0d9c09e9651aa531d6527e19e5c3cd42b4d00e16703",
           "byteLength": 23221
@@ -2979,11 +2979,11 @@
     {
       "assetId": "sfx_shield_guard",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_shield_guard.ogg",
       "sourceSha256": "8b41041d662206aad238d4c1691fb429ba2c6db73ccd217aa09ca15bf68ade7c",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_shield_guard.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_shield_guard.ogg",
       "runtimeSha256": "8b41041d662206aad238d4c1691fb429ba2c6db73ccd217aa09ca15bf68ade7c",
       "byteLength": 11340,
       "triangleCount": null,
@@ -2993,13 +2993,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_shield_guard.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_shield_guard.ogg",
           "codec": "vorbis",
           "sha256": "8b41041d662206aad238d4c1691fb429ba2c6db73ccd217aa09ca15bf68ade7c",
           "byteLength": 11340
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_shield_guard.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_shield_guard.m4a",
           "codec": "mp4a.40.2",
           "sha256": "da23dc6c7ed426671a3b6c71d6d10ae20828e84042d0343c84df29d6c3aadd78",
           "byteLength": 7303
@@ -3009,11 +3009,11 @@
     {
       "assetId": "sfx_summon_resident",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_summon_resident.ogg",
       "sourceSha256": "54645ef3f48d94c68bffe26f38b7ebe2f36ac893e37d796d58bea72d59c1e19a",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_summon_resident.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_summon_resident.ogg",
       "runtimeSha256": "54645ef3f48d94c68bffe26f38b7ebe2f36ac893e37d796d58bea72d59c1e19a",
       "byteLength": 19059,
       "triangleCount": null,
@@ -3023,13 +3023,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_summon_resident.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_summon_resident.ogg",
           "codec": "vorbis",
           "sha256": "54645ef3f48d94c68bffe26f38b7ebe2f36ac893e37d796d58bea72d59c1e19a",
           "byteLength": 19059
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_summon_resident.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_summon_resident.m4a",
           "codec": "mp4a.40.2",
           "sha256": "f238cc3823ba58597e6d04b3b64fd89024ba083d39ee0a2f7adb22c1c1d5a745",
           "byteLength": 14871
@@ -3039,11 +3039,11 @@
     {
       "assetId": "sfx_ui_click",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_ui_click.ogg",
       "sourceSha256": "fc9d35d632f1671e4ca58512bfcb614b855731b30a99eda0c02dd32885c5857b",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_click.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_click.ogg",
       "runtimeSha256": "fc9d35d632f1671e4ca58512bfcb614b855731b30a99eda0c02dd32885c5857b",
       "byteLength": 5142,
       "triangleCount": null,
@@ -3053,13 +3053,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_click.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_click.ogg",
           "codec": "vorbis",
           "sha256": "fc9d35d632f1671e4ca58512bfcb614b855731b30a99eda0c02dd32885c5857b",
           "byteLength": 5142
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_click.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_click.m4a",
           "codec": "mp4a.40.2",
           "sha256": "d7448751469126655e4e0c31f586c8753774f2824e9d0b09559e66d10a326f6d",
           "byteLength": 1238
@@ -3069,11 +3069,11 @@
     {
       "assetId": "sfx_ui_error",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_ui_error.ogg",
       "sourceSha256": "1afd4a8af8c21f7ceb22cde6093badcc98c6a2c5d8feb76f775777329664796a",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_error.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_error.ogg",
       "runtimeSha256": "1afd4a8af8c21f7ceb22cde6093badcc98c6a2c5d8feb76f775777329664796a",
       "byteLength": 6175,
       "triangleCount": null,
@@ -3083,13 +3083,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_error.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_error.ogg",
           "codec": "vorbis",
           "sha256": "1afd4a8af8c21f7ceb22cde6093badcc98c6a2c5d8feb76f775777329664796a",
           "byteLength": 6175
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_error.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_error.m4a",
           "codec": "mp4a.40.2",
           "sha256": "64ae13993f915e4bd4dc76ff7752e882b9a9596c0feab0c9d85fa960044d690c",
           "byteLength": 3669
@@ -3099,11 +3099,11 @@
     {
       "assetId": "sfx_ui_notice",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_ui_notice.ogg",
       "sourceSha256": "fe7b2d9f3abd1c5ab4b0ecb730b59f89c6b65809223d3c5d7fbe5012dce0ae25",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_notice.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_notice.ogg",
       "runtimeSha256": "fe7b2d9f3abd1c5ab4b0ecb730b59f89c6b65809223d3c5d7fbe5012dce0ae25",
       "byteLength": 11218,
       "triangleCount": null,
@@ -3113,13 +3113,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_notice.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_notice.ogg",
           "codec": "vorbis",
           "sha256": "fe7b2d9f3abd1c5ab4b0ecb730b59f89c6b65809223d3c5d7fbe5012dce0ae25",
           "byteLength": 11218
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_notice.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_notice.m4a",
           "codec": "mp4a.40.2",
           "sha256": "5d6b60c184074e46f87a9d3e9b027c358d28603a334f5cbea98c8356510f79db",
           "byteLength": 9092
@@ -3129,11 +3129,11 @@
     {
       "assetId": "sfx_ui_panel_close",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_ui_panel_close.ogg",
       "sourceSha256": "37bb15c514c5162cd133d26dc4da147f7dcb9027619c8c95ff5ae4f44af91b1d",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_panel_close.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_panel_close.ogg",
       "runtimeSha256": "37bb15c514c5162cd133d26dc4da147f7dcb9027619c8c95ff5ae4f44af91b1d",
       "byteLength": 9577,
       "triangleCount": null,
@@ -3143,13 +3143,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_panel_close.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_panel_close.ogg",
           "codec": "vorbis",
           "sha256": "37bb15c514c5162cd133d26dc4da147f7dcb9027619c8c95ff5ae4f44af91b1d",
           "byteLength": 9577
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_panel_close.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_panel_close.m4a",
           "codec": "mp4a.40.2",
           "sha256": "706e26e82b68aad1e006c1869d2b9c54f6a9cf22ea4be2c50b3a4b7f236b89fc",
           "byteLength": 6127
@@ -3159,11 +3159,11 @@
     {
       "assetId": "sfx_ui_panel_open",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_ui_panel_open.ogg",
       "sourceSha256": "5df48ceb17e174b7696c1bf79e6bf7f2b6ae17fbee88b1a47625d8b0f38a962e",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_panel_open.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_panel_open.ogg",
       "runtimeSha256": "5df48ceb17e174b7696c1bf79e6bf7f2b6ae17fbee88b1a47625d8b0f38a962e",
       "byteLength": 10816,
       "triangleCount": null,
@@ -3173,13 +3173,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_panel_open.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_panel_open.ogg",
           "codec": "vorbis",
           "sha256": "5df48ceb17e174b7696c1bf79e6bf7f2b6ae17fbee88b1a47625d8b0f38a962e",
           "byteLength": 10816
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_panel_open.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_panel_open.m4a",
           "codec": "mp4a.40.2",
           "sha256": "10fc6e9f31932f5a44e619000800c7597c739d1fcc32a2d814820cf23cda2afc",
           "byteLength": 7472
@@ -3189,11 +3189,11 @@
     {
       "assetId": "sfx_ui_tab",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_ui_tab.ogg",
       "sourceSha256": "a822a32c6e254fc6df5349f97208d2f870869c34912fd5bcecb4aa442fef8632",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_tab.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_tab.ogg",
       "runtimeSha256": "a822a32c6e254fc6df5349f97208d2f870869c34912fd5bcecb4aa442fef8632",
       "byteLength": 4935,
       "triangleCount": null,
@@ -3203,13 +3203,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_tab.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_tab.ogg",
           "codec": "vorbis",
           "sha256": "a822a32c6e254fc6df5349f97208d2f870869c34912fd5bcecb4aa442fef8632",
           "byteLength": 4935
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ui_tab.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ui_tab.m4a",
           "codec": "mp4a.40.2",
           "sha256": "89203c16b13f8a4ef4963240d66df81574b17694ad1d16540b240fb492dc7607",
           "byteLength": 1455
@@ -3219,11 +3219,11 @@
     {
       "assetId": "sfx_ult_scroll",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_ult_scroll.ogg",
       "sourceSha256": "470ccfacc77ac8619ca1a3b93e66b66daf2b4ba02ee3e88c80ee6f4386b04908",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ult_scroll.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ult_scroll.ogg",
       "runtimeSha256": "470ccfacc77ac8619ca1a3b93e66b66daf2b4ba02ee3e88c80ee6f4386b04908",
       "byteLength": 10236,
       "triangleCount": null,
@@ -3233,13 +3233,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ult_scroll.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ult_scroll.ogg",
           "codec": "vorbis",
           "sha256": "470ccfacc77ac8619ca1a3b93e66b66daf2b4ba02ee3e88c80ee6f4386b04908",
           "byteLength": 10236
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_ult_scroll.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_ult_scroll.m4a",
           "codec": "mp4a.40.2",
           "sha256": "2574b116c0bc3294531a40b2f3da84b606cb6c56b7724010a38d858d2661acc6",
           "byteLength": 7207
@@ -3249,11 +3249,11 @@
     {
       "assetId": "sfx_unit_death",
       "role": "audio",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "af90eaf78a5a0637519dec9cc80551ec6b0e38b96859501eb2c06f1b9dd7a282",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "b058d72282724632b1aa025f8f4852ff2fde80f6b35370c20884d9d042b254a9",
       "sourcePath": "assets/audio/sfx_unit_death.ogg",
       "sourceSha256": "37fa94ca29746e4089057933b1f219ac52340a9ac9f2c054de92eb709c766499",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_unit_death.ogg",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_unit_death.ogg",
       "runtimeSha256": "37fa94ca29746e4089057933b1f219ac52340a9ac9f2c054de92eb709c766499",
       "byteLength": 10037,
       "triangleCount": null,
@@ -3263,13 +3263,13 @@
       "pbr": null,
       "variants": {
         "ogg": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_unit_death.ogg",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_unit_death.ogg",
           "codec": "vorbis",
           "sha256": "37fa94ca29746e4089057933b1f219ac52340a9ac9f2c054de92eb709c766499",
           "byteLength": 10037
         },
         "m4a": {
-          "url": "assets/runtime/versions/e011de87cd2eff398db5/audio/sfx_unit_death.m4a",
+          "url": "assets/runtime/versions/8642a761e0e20c34e250/audio/sfx_unit_death.m4a",
           "codec": "mp4a.40.2",
           "sha256": "c81a57aee79a5657b052c714fd0501294f517b93fff15a526f39c851db3f036a",
           "byteLength": 8128
@@ -3279,13 +3279,13 @@
     {
       "assetId": "vfx_tex_arcane_rune",
       "role": "particle",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "f59f58ef388df5d959d9a3975e1fa01605e3d8696f2014877c74098666362f9c",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "7de8f99e18b1dec0f250bd94b96a5ad340f28edd197d709ab96f31b67de56367",
       "sourcePath": "scripts/generate-vfx-textures.py",
-      "sourceSha256": "e221cb2abf9f59e1e0511783355218d04caa2da4b598c0aa0740b5edfc2bf7a1",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/vfx_textures/vfx_tex_arcane_rune.png",
-      "runtimeSha256": "fe39daeef80ac93d2e2c8f1fdb36fbef769bc37a34ffe0672d553afcf04c4f42",
-      "byteLength": 287512,
+      "sourceSha256": "729a9be6646e5d5162a2db350d65412dc4c76be847528807fcd12e10cbdd47f2",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/vfx_textures/vfx_tex_arcane_rune.png",
+      "runtimeSha256": "9eb283c1b290fbd89ee0af1f6490080708e5b83cae59f02369b1676b5a634c3b",
+      "byteLength": 255284,
       "triangleCount": null,
       "bbox": null,
       "pivot": null,
@@ -3298,24 +3298,24 @@
       "borderAlphaMax": 0,
       "fadeRadius": 0.48,
       "outerAlphaMax": 0,
-      "marginPixels": 32
+      "marginPixels": 33
     },
     {
       "assetId": "vfx_tex_fire_ember",
       "role": "particle",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "f59f58ef388df5d959d9a3975e1fa01605e3d8696f2014877c74098666362f9c",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "7de8f99e18b1dec0f250bd94b96a5ad340f28edd197d709ab96f31b67de56367",
       "sourcePath": "scripts/generate-vfx-textures.py",
-      "sourceSha256": "e221cb2abf9f59e1e0511783355218d04caa2da4b598c0aa0740b5edfc2bf7a1",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/vfx_textures/vfx_tex_fire_ember.png",
-      "runtimeSha256": "3fa919e89fc292dadd2a6ae74c74164c070b5c5d2c4a7ebfcc04d194019b4cee",
-      "byteLength": 52815,
+      "sourceSha256": "729a9be6646e5d5162a2db350d65412dc4c76be847528807fcd12e10cbdd47f2",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/vfx_textures/vfx_tex_fire_ember.png",
+      "runtimeSha256": "0b4cd1b50409ddaab0c8b9ecee2768f5e3adc0ec3c97a2ee4b121e09ca01ab40",
+      "byteLength": 77479,
       "triangleCount": null,
       "bbox": null,
       "pivot": null,
       "textureSize": [
-        256,
-        256
+        512,
+        512
       ],
       "pbr": null,
       "variants": {},
@@ -3324,19 +3324,19 @@
     {
       "assetId": "vfx_tex_frost_crystal",
       "role": "particle",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "f59f58ef388df5d959d9a3975e1fa01605e3d8696f2014877c74098666362f9c",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "7de8f99e18b1dec0f250bd94b96a5ad340f28edd197d709ab96f31b67de56367",
       "sourcePath": "scripts/generate-vfx-textures.py",
-      "sourceSha256": "e221cb2abf9f59e1e0511783355218d04caa2da4b598c0aa0740b5edfc2bf7a1",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/vfx_textures/vfx_tex_frost_crystal.png",
-      "runtimeSha256": "38fb6a12e01ce71e90e0924b5dc596c061b6df0ea7840ea57c526bdeff348877",
-      "byteLength": 60298,
+      "sourceSha256": "729a9be6646e5d5162a2db350d65412dc4c76be847528807fcd12e10cbdd47f2",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/vfx_textures/vfx_tex_frost_crystal.png",
+      "runtimeSha256": "23e937b8f72b147354aa6df4d619703281800f8bedd0c55d5a6cd862640c5399",
+      "byteLength": 150721,
       "triangleCount": null,
       "bbox": null,
       "pivot": null,
       "textureSize": [
-        256,
-        256
+        512,
+        512
       ],
       "pbr": null,
       "variants": {},
@@ -3347,19 +3347,19 @@
     {
       "assetId": "vfx_tex_lightning_arc",
       "role": "particle",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "f59f58ef388df5d959d9a3975e1fa01605e3d8696f2014877c74098666362f9c",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "7de8f99e18b1dec0f250bd94b96a5ad340f28edd197d709ab96f31b67de56367",
       "sourcePath": "scripts/generate-vfx-textures.py",
-      "sourceSha256": "e221cb2abf9f59e1e0511783355218d04caa2da4b598c0aa0740b5edfc2bf7a1",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/vfx_textures/vfx_tex_lightning_arc.png",
-      "runtimeSha256": "feb237ae1c2e4d5163683d24ce3087133578b3ef4af7916dd08857f5ea9dc705",
-      "byteLength": 57992,
+      "sourceSha256": "729a9be6646e5d5162a2db350d65412dc4c76be847528807fcd12e10cbdd47f2",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/vfx_textures/vfx_tex_lightning_arc.png",
+      "runtimeSha256": "a1ec774ea208e68e04c30601fcf2dc47ca5d2b2c8b23bbac06584cbef20155f6",
+      "byteLength": 104572,
       "triangleCount": null,
       "bbox": null,
       "pivot": null,
       "textureSize": [
-        512,
-        128
+        1024,
+        256
       ],
       "pbr": null,
       "variants": {},
@@ -3368,19 +3368,19 @@
     {
       "assetId": "vfx_tex_prism_star",
       "role": "particle",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "f59f58ef388df5d959d9a3975e1fa01605e3d8696f2014877c74098666362f9c",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "7de8f99e18b1dec0f250bd94b96a5ad340f28edd197d709ab96f31b67de56367",
       "sourcePath": "scripts/generate-vfx-textures.py",
-      "sourceSha256": "e221cb2abf9f59e1e0511783355218d04caa2da4b598c0aa0740b5edfc2bf7a1",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/vfx_textures/vfx_tex_prism_star.png",
-      "runtimeSha256": "026f374cec7157195aa78e5ffae469f8de2499dcafdda8b8b285423374e081b5",
-      "byteLength": 50530,
+      "sourceSha256": "729a9be6646e5d5162a2db350d65412dc4c76be847528807fcd12e10cbdd47f2",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/vfx_textures/vfx_tex_prism_star.png",
+      "runtimeSha256": "d595545b6f4550d42e16a284f7af816dad79696e44790d6a26c41997f057c675",
+      "byteLength": 102423,
       "triangleCount": null,
       "bbox": null,
       "pivot": null,
       "textureSize": [
-        256,
-        256
+        512,
+        512
       ],
       "pbr": null,
       "variants": {},
@@ -3391,19 +3391,19 @@
     {
       "assetId": "vfx_tex_smoke_steam",
       "role": "particle",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "f59f58ef388df5d959d9a3975e1fa01605e3d8696f2014877c74098666362f9c",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "7de8f99e18b1dec0f250bd94b96a5ad340f28edd197d709ab96f31b67de56367",
       "sourcePath": "scripts/generate-vfx-textures.py",
-      "sourceSha256": "e221cb2abf9f59e1e0511783355218d04caa2da4b598c0aa0740b5edfc2bf7a1",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/vfx_textures/vfx_tex_smoke_steam.png",
-      "runtimeSha256": "9ad6ed7e832156d41c93dfbe9a5f57732d6a825c0f7ebb258069b51c7a47660a",
-      "byteLength": 75977,
+      "sourceSha256": "729a9be6646e5d5162a2db350d65412dc4c76be847528807fcd12e10cbdd47f2",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/vfx_textures/vfx_tex_smoke_steam.png",
+      "runtimeSha256": "12db80ff92fa128ff8fe6bfeeba07cea1d458fe8af5cc8cc22c4d11ae69fdf9b",
+      "byteLength": 101605,
       "triangleCount": null,
       "bbox": null,
       "pivot": null,
       "textureSize": [
-        256,
-        256
+        512,
+        512
       ],
       "pbr": null,
       "variants": {},
@@ -3412,19 +3412,19 @@
     {
       "assetId": "vfx_tex_soft_glow",
       "role": "particle",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "f59f58ef388df5d959d9a3975e1fa01605e3d8696f2014877c74098666362f9c",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "7de8f99e18b1dec0f250bd94b96a5ad340f28edd197d709ab96f31b67de56367",
       "sourcePath": "scripts/generate-vfx-textures.py",
-      "sourceSha256": "e221cb2abf9f59e1e0511783355218d04caa2da4b598c0aa0740b5edfc2bf7a1",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/vfx_textures/vfx_tex_soft_glow.png",
-      "runtimeSha256": "0ba97506d83cc65f328e7b674c0656929f7802acf9b801de55c1b50896bd580e",
-      "byteLength": 7697,
+      "sourceSha256": "729a9be6646e5d5162a2db350d65412dc4c76be847528807fcd12e10cbdd47f2",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/vfx_textures/vfx_tex_soft_glow.png",
+      "runtimeSha256": "b964bdb826709697d41d46a8febf9a0848847966a973aec5a08d81bec95d90e1",
+      "byteLength": 17191,
       "triangleCount": null,
       "bbox": null,
       "pivot": null,
       "textureSize": [
-        256,
-        256
+        512,
+        512
       ],
       "pbr": null,
       "variants": {},
@@ -3433,19 +3433,19 @@
     {
       "assetId": "vfx_tex_water_ripple",
       "role": "particle",
-      "optimizerVersion": "2.0.0",
-      "parametersHash": "f59f58ef388df5d959d9a3975e1fa01605e3d8696f2014877c74098666362f9c",
+      "optimizerVersion": "2.1.0",
+      "parametersHash": "7de8f99e18b1dec0f250bd94b96a5ad340f28edd197d709ab96f31b67de56367",
       "sourcePath": "scripts/generate-vfx-textures.py",
-      "sourceSha256": "e221cb2abf9f59e1e0511783355218d04caa2da4b598c0aa0740b5edfc2bf7a1",
-      "runtimePath": "assets/runtime/versions/e011de87cd2eff398db5/vfx_textures/vfx_tex_water_ripple.png",
-      "runtimeSha256": "c11a146bff296f37ee3bf8fd9f8bd6bddda0bffd10528fe683aed53ed387dcb8",
-      "byteLength": 59954,
+      "sourceSha256": "729a9be6646e5d5162a2db350d65412dc4c76be847528807fcd12e10cbdd47f2",
+      "runtimePath": "assets/runtime/versions/8642a761e0e20c34e250/vfx_textures/vfx_tex_water_ripple.png",
+      "runtimeSha256": "b1cef90a0e78530f556d4423484abceb359029f9372ecef61e795477789aa3fb",
+      "byteLength": 197560,
       "triangleCount": null,
       "bbox": null,
       "pivot": null,
       "textureSize": [
-        256,
-        256
+        512,
+        512
       ],
       "pbr": null,
       "variants": {},

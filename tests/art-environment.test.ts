@@ -200,15 +200,15 @@ describe('environment lifetime and visibility', () => {
 
 describe('battle camera and four quality profiles', () => {
   it('uses the expanded ground footprint in CSS pixels, with no loss of the pulse on lower tiers', () => {
-    expect(TIER_PROFILES.map(t=>t.bloomScale)).toEqual([.5,.35,0,0]);
-    expect(TIER_PROFILES.map(t=>t.dprCap)).toEqual([1.25,1,1,.75]);
+    expect(TIER_PROFILES.map(t=>t.bloomScale)).toEqual([.75,.5,0,0]);
+    expect(TIER_PROFILES.map(t=>t.dprCap)).toEqual([2,1.5,1.25,1]);
     const { env, mesh, uniforms } = fixture(true);
     for (const [width,height,top,right,bottom,left] of [[1440,810,0,0,0,0],[390,844,47,0,34,0],[844,390,0,47,21,47]]) {
       const rect = calculatePlayfieldRect(width,height,{top,right,bottom,left});
       const view = new PlayfieldProjection(width,height,rect);
       expect(view.getSafeInscribedRadius()).toBeGreaterThanOrEqual(7.5-1e-8);
       expect(view.camera.position.x).toBe(0);
-      expect(Math.atan2(view.camera.position.y,view.camera.position.z)).toBeCloseTo(Math.PI/3,8);
+      expect(Math.atan2(view.camera.position.y,view.camera.position.z)).toBeCloseTo(52 * Math.PI / 180,8);
       const bounds = view.getGroundCullBounds(player,1.6,2.5,1);
       for (const tier of TIER_PROFILES) {
         env.applyPerfTier(tier);

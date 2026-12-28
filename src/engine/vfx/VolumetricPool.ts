@@ -67,8 +67,12 @@ const fragment = `
     vec3 rgb=mod(floor(hex/vec3(65536.,256.,1.)),256.)/255.;
     return sRGBTransferEOTF(vec4(rgb,1.)).rgb;
   }
+  // Filter the signed distance before folding it around the centreline. Preserve
+  // coverage when the whole stroke projects to less than one physical pixel.
   float ridge(float d, float width) {
-    return 1.-smoothstep(0.,width*uDetailWidth,abs(d));
+    float px=max(.00001,.5*fwidth(d));
+    float w=width*uDetailWidth, r=max(w,px);
+    return (1.-smoothstep(r-px,r+px,abs(d)))*w/r;
   }
   void main() {
     vec3 N=normalize(vNormal), V=normalize(cameraPosition-vWorld);
@@ -90,35 +94,88 @@ const finish = `
 
 const fireVertex = `
     float age=aData.x, seed=aData.y;
-    vec3 q=position*(1.55+.85*age)+vec3(seed,-uTime*1.8,seed*.74);
-    float lobe=turbulence(q);
-    float flare=smoothstep(-.15,.68,lobe);
-    p*=1.+lobe*(.14+.24*age)+.065*flare;
-    p.y+=flare*flare*(.14+.26*age)*smoothstep(-.6,.8,position.y);
+    vec3 q=position*vec3(1.6,.96,1.6)+vec3(seed,-uTime*1.32,seed*.74);
+    float lobe=simplex3(q);
+    float flare=smoothstep(-.22,.55,lobe)*smoothstep(-.6,.8,position.y);
+    p*=1.+lobe*(.046+.058*age);
+    p.y+=flare*(.16+.17*age);
+    p.x+=flare*.11*sin(position.y*3.7+seed-uTime*2.4);
+    p.z-=flare*.08;
     p=aOrigin.xyz+p*aOrigin.w;
 `;
 const fireFragment = `
     float age=vData.x, seed=vData.y;
     vec3 mid=linearTint(vColors.w);
-    vec3 q=vLocal*2.6+vec3(seed,-uTime*1.95,seed*.74);
-    float swirl=turbulence(q);
-    float flame=turbulence(q*1.92+swirl*1.33-vec3(0.,uTime*.85,0.));
-    float heat=clamp(.085+.68*facing+.5*swirl+.32*flame-.48*age,0.,1.);
-    // Keep the cool lobes dark. Only the hottest pockets reach white gold.
-    vec3 soot=vec3(.012,.008,.009)*(.9+.54*swirl);
-    vec3 plasma=mix(soot,edge*1.18,smoothstep(.12,.32,heat));
-    plasma=mix(plasma,mid*1.24,smoothstep(.32,.64,heat));
-    plasma=mix(plasma,core*vec3(1.78,.84,.19),smoothstep(.62,.84,heat));
-    plasma=mix(plasma,core*vec3(2.12,1.8,1.18),smoothstep(.82,1.,heat));
-    light=plasma*min(1.18,vData.z*.54);
-    float ash=smoothstep(.13,.39,.6+swirl*.52+flame*.39-1.1*smoothstep(.48,1.,age));
-    opacity=ash*(1.-smoothstep(.87,1.,age))*(.54+.46*smoothstep(.08,.44,heat))
-           *smoothstep(.0,.28,facing+.13*flame);
+    float rise=dot(vLocal.yz,vec2(3.7,-3.1))-uTime*3.2+seed;
+    vec3 q=vLocal*vec3(2.2,1.32,2.2)+vec3(seed,-uTime*1.82,seed*.74);
+    float curl=simplex3(q+vec3(.36*sin(rise),0.,.24*cos(rise)));
+    float eddy=simplex3(q.zxy*1.87+vec3(.33*curl,.7,-.51*uTime));
+    float tongue=sin(10.2*vLocal.x+2.45*curl+1.35*sin(rise));
+    float up=dot(vLocal.yz,vec2(.5,-.8660254));
+    float notch=smoothstep(-.35,.86,up)*(.29-.26*tongue);
+    float density=facing+.23*curl+.12*eddy-notch-.13;
+    float aa=.5*fwidth(density);
+    float filament=.5+.5*sin(3.6*rise+5.2*curl+1.5*eddy);
+    float heat=.055+.94*facing*facing*facing+.32*curl+.13*eddy+.105*tongue
+              +.15*filament*filament-.51*notch-.39*age;
+    float warm=smoothstep(.08,.52,mid.r-max(mid.g,mid.b));
+    // Radiance falls off continuously into transparent crimson. Only the
+    // hottest filaments reach white, even when adjacent vents overlap.
+    vec3 crimson=mix(edge*1.38,vec3(.72,.002,.001),warm);
+    vec3 orange=mix(mid*1.68,vec3(1.60,.095,.001),warm);
+    vec3 gold=mix(core*1.86,vec3(2.53,.76,.008),warm);
+    vec3 white=mix(core,vec3(1.,.95,.55),warm)*2.78;
+    light=mix(crimson,orange,smoothstep(.12,.48,heat));
+    light=mix(light,gold,smoothstep(.57,.79,heat));
+    light=mix(light,white,smoothstep(.90,1.12,heat));
+    light*=min(1.13,.48+.38*vData.z);
+    float convection=smoothstep(.035,.55,density+.25*tongue+.21*eddy-age*.71);
+    opacity=smoothstep(.01-aa,.56+aa,density)*(.11+.89*convection)
+           *(1.-smoothstep(.4,1.,age))*min(1.,vData.z);
+    // Without the HDR composer, blending happens after display conversion.
+    // Reserve headroom for the trail and the contact sparks in that path.
+    #ifdef TONE_MAPPING
+      opacity*=.64;
+    #endif
+`;
+
+// The strip is anchored in world space. Bend only its cross-section in the
+// camera plane so the projected trail stays joined through a steep descent.
+const plasmaVertex = `
+    float t=uv.x, seed=aData.y;
+    vec3 axis=aPose.xyz-aOrigin.xyz;
+    vec3 side=cross(cameraPosition-aOrigin.xyz,axis);
+    side=dot(side,side)>.00001 ? normalize(side) : vec3(1.,0.,0.);
+    float flow=seed+8.*t-6.*uTime;
+    float bend=t*(1.-t)*(.38*sin(flow)+.17*sin(1.81*flow));
+    float width=(1.-t*t)*(1.21+.11*sin(1.5*flow));
+    p=aOrigin.xyz+t*axis+side*aOrigin.w*(bend+(uv.y*2.-1.)*width);
+    n=normalize(cameraPosition-p);
+`;
+const plasmaFragment = `
+    float t=vUv.x, lateral=vUv.y*2.-1.;
+    float flow=10.*t-8.*uTime+vData.y;
+    float x=lateral+.14*sin(flow)*t;
+    float strand=x+.47*sin(flow*.63+.4)+.07*sin(flow*1.52);
+    float wisp=x-.57*cos(flow*.48+.24);
+    float column=exp(-7.*x*x);
+    float silk=exp(-92.*strand*strand)+.76*exp(-120.*wisp*wisp);
+    float heat=clamp((.72*column+.52*silk)*(1.-.72*t),0.,1.);
+    vec3 mid=linearTint(vColors.w);
+    light=mix(edge*1.18,mid*1.88,smoothstep(.04,.52,heat));
+    light=mix(light,core*2.16,smoothstep(.72,1.,heat));
+    opacity=(.55*column+.54*silk+.13)*(1.-smoothstep(.61,1.,abs(lateral)))
+           *smoothstep(.0,.16,t)*(1.-smoothstep(.32,1.,t));
+    #ifdef TONE_MAPPING
+      opacity*=.7;
+    #endif
 `;
 
 // Duplicated corners preserve the razor-sharp face normals. U runs across each
 // individual facet so the luminous bevel follows the six longitudinal seams.
-function crystalGeometry() {
+function crystalGeometry(enclosure = false) {
+  const base = enclosure ? 1 : .61, shoulder = enclosure ? .96 : .68;
+  const crown = enclosure ? .72 : .81;
   const positions: number[] = [], uvs: number[] = [];
   function corner(i: number, r: number, y: number, u: number) {
     const a = (i % 6) * Math.PI / 3;
@@ -127,12 +184,12 @@ function crystalGeometry() {
   }
   for (let i = 0; i < 6; i++) {
     const j = i + 1;
-    corner(i, .61, 0, 0); corner(j, .61, 0, 1); corner(0, 0, 0, .5);
-    corner(i, .61, 0, 0); corner(i, 1, .61, 0); corner(j, 1, .61, 1);
-    corner(i, .61, 0, 0); corner(j, 1, .61, 1); corner(j, .61, 0, 1);
-    corner(i, 1, .61, 0); corner(i, .68, .81, 0); corner(j, .68, .81, 1);
-    corner(i, 1, .61, 0); corner(j, .68, .81, 1); corner(j, 1, .61, 1);
-    corner(i, .68, .81, 0); corner(0, 0, 1, .5); corner(j, .68, .81, 1);
+    corner(i, base, 0, 0); corner(j, base, 0, 1); corner(0, 0, 0, .5);
+    corner(i, base, 0, 0); corner(i, 1, .61, 0); corner(j, 1, .61, 1);
+    corner(i, base, 0, 0); corner(j, 1, .61, 1); corner(j, base, 0, 1);
+    corner(i, 1, .61, 0); corner(i, shoulder, crown, 0); corner(j, shoulder, crown, 1);
+    corner(i, 1, .61, 0); corner(j, shoulder, crown, 1); corner(j, 1, .61, 1);
+    corner(i, shoulder, crown, 0); corner(0, 0, 1, .5); corner(j, shoulder, crown, 1);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -145,34 +202,51 @@ const crystalVertex = `
     vec3 size=vec3(aOrigin.w,aData.x,aData.y);
     p=aOrigin.xyz+basis*(position*size);
     n=basis*(normal/max(vec3(.0001),size));
+    // The adjacent hexagonal faces are rotated by +/- 60 degrees. Flag only
+    // back-facing neighbours, so internal bevels never open transparent cracks.
+    vec3 eye=transpose(basis)*(cameraPosition-p)/size;
+    float side=.5*dot(normal.xz,eye.xz)+normal.y*eye.y;
+    float turn=.8660254*dot(vec2(normal.z,-normal.x),eye.xz);
+    vData.xy=step(vec2(side+turn,side-turn),vec2(0.));
 `;
 const crystalFragment = `
     vec3 ray=refract(-V,N,.755);
     vec3 reflected=reflect(-V,N);
     vec3 key=normalize(vec3(-.47,.79,.39));
-    float flash=pow(max(0.,dot(reflected,key)),28.);
-    float pane=clamp(.5+.52*dot(N,key)+.21*ray.y,.0,1.);
+    float flash=pow(max(0.,dot(reflected,key)),38.);
+    float pane=clamp(.51+.46*dot(N,key)+.12*ray.y,.0,1.);
     float depth=vLocal.y;
-    float tip=max(0.,(depth-.81)/.19);
-    float border=max(0.,min(vUv.x,1.-vUv.x)-tip*.5);
-    // Filter subpixel bevels without lighting an entire narrow facet.
-    vec2 width=max(vec2(.059,.012)*uDetailWidth,.92*fwidth(vUv));
-    vec2 weight=min(vec2(1.),vec2(.092,.017)/width);
-    float seam=1.-smoothstep(.0,width.x,border);
-    float cuts=max(.51*(1.-smoothstep(.0,width.y,abs(depth-.81))),
-                   .23*(1.-smoothstep(.0,width.y,abs(depth-.61))));
-    float bevel=max(seam*weight.x,cuts*weight.y);
-    float path=vUv.x+ray.x*.33+.17*sin(8.*depth+ray.z*4.+uTime*1.7);
-    float vein=ridge(path-.48,.076)+.43*ridge(path-.64+.18*sin(depth*16.),.043);
-    float inner=pow(max(0.,1.-abs(2.*vUv.x-1.)),1.6);
-    // Even a near-white ice tint absorbs red through the thick facets.
-    float ice=smoothstep(.0,.24,min(edge.g,edge.b)-edge.r);
-    vec3 transmitted=mix(edge,core,.15)*mix(vec3(1.),vec3(.075,.45,.94),ice);
-    vec3 glass=transmitted*(.04+.56*pane*pane)*(.6+.4*depth);
-    float glint=bevel*(.29+.46*pane+.36*fresnel)+.66*flash*inner+.42*tip*tip*tip;
-    light=glass+transmitted*(.055*inner+.19*vein+.12*fresnel)
-          +mix(edge,core,.42+.38*pane)*min(2.45,vColors.w*glint);
-    opacity=clamp(.76+.11*pane+.22*bevel+.13*tip,0.,1.);
+    float crown=mode>.5 ? .72 : .81;
+    float tip=clamp((depth-crown)/(1.-crown),0.,1.);
+    vec2 border=vec2(vUv.x,1.-vUv.x)-.5*tip;
+    float seamWidth=mode>.5 ? .010 : .041;
+    float seam=max(ridge(border.x,seamWidth),ridge(border.y,seamWidth));
+    float cuts=max(.75*ridge(depth-.81,.007),.42*ridge(depth-.61,.005));
+    float bevel=max(seam,cuts);
+    float path=vUv.x+.36*ray.x-.54*depth+.075*sin(4.*depth+ray.z*3.+uTime*1.3);
+    float refraction=ridge(path-.17,.036)+.35*ridge(path-.32,.018);
+    float ice=smoothstep(.025,.23,edge.b-edge.r)*smoothstep(.0,.065,edge.g-edge.r);
+    vec3 deep=mix(edge*.21,vec3(.003,.018,.21),ice);
+    vec3 shallow=mix(mix(edge,core,.42),vec3(.022,.7,1.19),ice);
+    float transmission=smoothstep(.24,1.09,.63*depth+.48*pane+.16*ray.x);
+    vec3 glass=mix(deep,shallow,transmission)*(.29+.64*pane);
+    float glint=bevel*(.48+.44*pane+.27*fresnel)+flash*.81+.38*tip*tip;
+    light=glass+shallow*(.29*refraction+.12*fresnel)
+          +mix(edge,core,.74+.25*pane)*min(2.36,vColors.w*glint);
+    vec2 silhouette=mix(vec2(1.),smoothstep(vec2(0.),max(vec2(.0001),.78*fwidth(border)),border),vData.xy);
+    if(mode>.5) {
+      // Vertical, translucent panes leave the trapped actor visible. The
+      // six converging cap edges and beveled foot carry the brightest light.
+      float lines=max(max(seam,.72*ridge(depth-crown,.003)),ridge(depth-.012,.004));
+      float gleam=clamp(.68*lines+.24*refraction+.21*tip,0.,1.);
+      float crownLight=smoothstep(crown-.02,crown+.02,depth);
+      vec3 plane=mix(deep,edge,.1+.86*pane);
+      light=mix(plane*(.81+.42*crownLight),core*1.65,gleam);
+      opacity=.115+.105*pane+.36*lines+.105*tip+.085*refraction;
+    } else {
+      opacity=min(1.,.74+.15*pane+.23*bevel+.14*tip+.1*fresnel);
+    }
+    opacity*=min(silhouette.x,silhouette.y);
 `;
 
 const domeVertex = `
@@ -180,8 +254,8 @@ const domeVertex = `
     float expansion=1.-pow(1.-phase,3.);
     float width=aOrigin.w*(.14+.86*expansion);
     float lift=aData.y*(.23+.77*sin(phase*2.72));
-    float roll=turbulence(position*3.2-vec3(0.,uTime*1.8,0.));
-    float ripple=1.+roll*.075*smoothstep(.03,.62,position.y);
+    float roll=simplex3(position*1.85-vec3(0.,uTime*1.15,0.));
+    float ripple=1.+roll*.045*smoothstep(.03,.62,position.y);
     vec3 scale=vec3(width,lift,width);
     p=aOrigin.xyz+position*scale*ripple;
     n=normal/max(vec3(.0001),scale);
@@ -191,24 +265,23 @@ const domeFragment = `
     float ice=step(.5,mode)*(1.-step(1.5,mode));
     float arc=step(1.5,mode)*(1.-step(2.5,mode));
     float steam=step(2.5,mode);
-    float flow=uTime*(1.35+arc*1.94+steam*.4);
-    float n=turbulence(vLocal*vec3(3.7,2.3,3.7)-vec3(0.,flow,0.));
+    float flow=uTime*(1.32+arc*1.43+steam*.38);
+    float roll=sin(3.8*vLocal.x+flow)*cos(3.2*vLocal.z-flow*.61);
     float angle=atan(vLocal.z,vLocal.x+.0001);
-    float facets=abs(cos(angle*3.));
-    float phaseBand=h*15.+n*(4.3+arc*7.)+ice*facets*2.6-flow*3.;
-    float band=pow(.5+.5*cos(phaseBand),3.+arc*6.);
-    float filament=ridge(sin(.48*phaseBand),.13);
-    float frost=ice*ridge(facets,.12)*(1.-smoothstep(.53,.98,h));
-    // Feather before the equator, including the grazing back of the shell.
-    float radial=length(vLocal.xz)+.13*n;
-    float feather=(1.-smoothstep(.80,.995,radial))*smoothstep(.0,.25,h);
-    float mist=smoothstep(.57,.91,radial)*smoothstep(-.26,.34,n);
-    float breakup=smoothstep(.01,.33,.88+.57*n+.13*band-phase*(.64+max(0.,h)*.56));
-    float plasma=band*.42+filament*.5+frost+smoothstep(.31,.69,n)*.28;
-    float hot=clamp(.31*plasma+.24*filament+.16*frost,0.,1.);
-    light=mix(edge*(.64+.28*band),core*1.38,hot*hot);
-    float density=.024+.043*steam+.38*plasma+.14*mist+.11*fresnel*band;
-    opacity=min(.54,density)*breakup*feather*smoothstep(.015,.28,facing)*(1.-smoothstep(.61,1.,phase));
+    float facet=cos(angle*3.);
+    float skirt=1.-smoothstep(.56,.96,h);
+    float phaseBand=h*(10.8+arc*2.8)+roll*(1.22+arc*.67)+ice*abs(facet)*skirt-flow*2.;
+    float band=pow(.5+.5*cos(phaseBand),3.);
+    float thread=ridge(sin(phaseBand*.5),.086+.09*steam);
+    float frost=ice*ridge(facet,.052)*skirt;
+    float rim=ridge(facing-.17,.085);
+    float shell=fresnel*.72+rim*.45;
+    float accent=clamp(.67*shell+.58*thread+.44*frost,0.,1.);
+    light=mix(edge*(.81+.33*band),core*1.76,accent);
+    float feather=smoothstep(.0,.135+.5*fwidth(h),h)*smoothstep(.0,.084,facing);
+    float mist=steam*(.075+.05*roll);
+    opacity=min(.62,.035+mist+.33*shell+.12*band+.21*thread+.22*frost)
+           *feather*(1.-smoothstep(.56,1.,phase));
 `;
 
 const ringVertex = `
@@ -228,33 +301,42 @@ const ringFragment = `
     float blade=step(.5,mode)*(1.-step(1.5,mode));
     float water=step(1.5,mode)*(1.-step(2.5,mode));
     float lava=step(2.5,mode);
-    float spin=time+log(.19+r)*(2.24+water*.84-blade*.72);
-    float c=cos(spin),s=sin(spin);
-    vec2 q=mat2(c,s,-s,c)*dir;
-    float stream=turbulence(vec3(q*(1.55+r),r*7.-time*.35));
-    float armPhase=atan(q.y,q.x)*(3.+blade*3.+water+lava)+stream*(1.7+lava*1.8);
-    float arms=pow(.5+.5*cos(armPhase),3.6+blade*5.);
-    float lace=ridge(sin(r*39.+stream*3.7+armPhase),.17);
-    float filament=clamp(.68*arms+lace*.41+.37*stream,.0,1.);
-    float crescent=pow(max(0.,dot(dir,vec2(-.8,.6))),2.1);
-    float inner=exp(-r*22.), orbit=ridge(r-.105,.019);
-    float hot=clamp(filament*.51+inner+.2*orbit+crescent*.6,0.,1.);
-    light=mix(edge*edge*(1.69+.49*stream),core*2.45,hot*hot)+core*(.58*orbit+.45*inner);
-    light+=vec3(.22,.48,.82)*crescent*filament*(1.-lava);
-    float density=.102+.77*filament+.79*inner+.38*orbit+.12*crescent;
-    opacity=density*(1.-smoothstep(.54,1.,r+.09*stream))*(.72+.28*facing);
+    float angle=atan(dir.y,dir.x);
+    float spin=time+log(.24+r)*(1.61+.54*water-.65*blade);
+    if(mode<.5) spin=time*.64+log(.25+r)*2.43;
+    float sweep=sin(2.*angle+time+4.*r);
+    float phase=(angle+spin)*(3.+3.*blade+water+lava)+sweep*(.43+.48*lava);
+    float arms=pow(.5+.5*cos(phase),3.+4.*blade);
+    // Use periodic distances for the strokes so the angular seam stays invisible.
+    float silk=ridge(sin(phase),.21+.07*water)*smoothstep(.2,.8,cos(phase));
+    float wake=phase-.94-1.06*r;
+    float strand=ridge(sin(wake),.092)*smoothstep(.2,.8,cos(wake));
+    float crescent=smoothstep(-.3,.95,dot(dir,vec2(-.8,.6)));
+    float orbit=ridge(r-.064,.022);
+    float inner=exp(-r*12.);
+    float filament=.47*arms+.37*silk+.19*strand;
+    float hot=clamp(.7*inner+.83*orbit+.78*filament+.12*crescent,0.,1.);
+    light=mix(edge*.88,core*1.92,hot*hot)+core*(.61*orbit+.24*silk);
+    float aa=.5*fwidth(r);
+    float feather=smoothstep(.0,.033+aa,r)*(1.-smoothstep(.67-aa,.997,r));
+    opacity=min(.94,.044+filament*(.68+.32*crescent)+.68*inner+.56*orbit)
+           *feather*(.78+.22*facing);
+    if(mode<.5){
+      float thread=ridge(sin(phase+.18+.23*r),.052)*smoothstep(.18,.84,cos(phase));
+      float ribbon=.48*pow(arms,2.)+.76*silk+.32*thread+.21*strand;
+      light=mix(edge*1.53,core*2.17,clamp(ribbon+.27*inner,0.,1.));
+      opacity=(.09*arms+ribbon+.28*inner)*feather*(1.-.47*r);
+    }
 `;
 
 const boulderVertex = `
     mat3 basis=orientation(aPose.xyz);
-    float gravity=step(.5,aData.w)*(1.-step(1.5,aData.w));
     float ice=step(1.5,aData.w);
-    float crag=turbulence(position*2.7+vec3(1.8,3.6,.52));
-    float ridgeHeight=abs(simplex3(position*5.3))-.35;
-    vec3 rock=position*(1.+.22*crag+.095*ridgeHeight);
-    if(aData.w<.5) rock*=1.+.14*crag+.11*ridgeHeight;
+    float crag=simplex3(position*1.85+vec3(1.8,3.6,.52));
+    float ridgeHeight=abs(simplex3(position*3.1))-.35;
+    vec3 rock=position*(1.+(.24-.09*ice)*crag+.084*ridgeHeight);
     rock.y*=1.+.24*ice;
-    p=aOrigin.xyz+basis*mix(rock,position,gravity)*aOrigin.w;
+    p=aOrigin.xyz+basis*rock*aOrigin.w;
     n=basis*normal;
 `;
 
@@ -277,47 +359,74 @@ const boulderFragment = `
     vec3 facet=normalize(cross(dFdx(vWorld),dFdy(vWorld)));
     vec3 key=normalize(vec3(-.48,.78,.54));
     float diffuse=clamp(.24+.76*dot(facet,key),.0,1.);
-    if(mode>.5 && mode<1.5) {
-      // Deflect the virtual sky around the photon orbit. The center absorbs it.
-      vec3 bent=reflect(-V,N);
-      float angle=atan(bent.z,bent.x+.0001);
-      float lens=angle*3.+1.3*log(max(.018,facing))-uTime*1.72;
-      float streak=.52+.48*cos(lens+1.54*turbulence(bent*2.6+uTime*.3));
-      float halo=pow(1.-facing,2.32), orbit=ridge(facing-.29,.084);
-      float secondary=ridge(facing-.5,.025);
-      light=edge*(halo*(1.31+streak)+.38*secondary)+mix(edge,core,.47)
-           *orbit*(1.58+.93*streak)+vec3(1.15)*pow(halo,3.);
+    float fold=simplex3(vLocal.zxy*1.64+3.1);
+    vec3 rock=vLocal*vec3(1.44,1.83,1.53)+fold*vec3(.13,-.16,.11);
+    float gap=cracks(rock);
+    float gloss=pow(max(.0,dot(reflect(-V,facet),key)),23.);
+    if(mode<.5) {
+      float pressure=smoothstep(-.51,.43,fold);
+      float width=.021+.058*pressure;
+      float fissure=ridge(gap,width)*(.26+.74*pressure);
+      float embers=exp(-gap*10.)*(.25+.75*pressure);
+      vec3 basalt=core*(.32+1.19*diffuse)+vec3(.082,.061,.056)*diffuse*diffuse;
+      float molten=fissure*(.93+.07*sin(uTime*2.7+fold*4.));
+      light=basalt+edge*(.22*gloss+.14*fresnel+.46*embers+1.35*molten)
+           +mix(edge,vec3(1.),.22)*molten*molten;
     } else {
-      float mineral=turbulence(vLocal*6.3);
-      float gloss=pow(max(.0,dot(reflect(-V,facet),key)),29.);
-      if(mode<.5) {
-        // Warp the faults with the rock. Vary their aperture so some seal over.
-        float fold=simplex3(vLocal.zxy*2.65+3.1);
-        float chips=simplex3(vLocal.yzx*18.7+mineral);
-        vec3 rock=vLocal*vec3(1.74,2.47,1.63)+vec3(mineral,fold,-mineral)*.47;
-        float gap=cracks(rock+chips*.023);
-        float pressure=smoothstep(-.34,.29,fold+.62*mineral+.19*chips);
-        float width=.026+.108*pressure;
-        float aperture=max(width*uDetailWidth,.68*fwidth(gap));
-        float fissure=(1.-smoothstep(.0,aperture,gap))*smoothstep(.015,.47,pressure)
-                      *(width*uDetailWidth/aperture);
-        float ledge=ridge(gap-width*1.35,.054)*pressure;
-        float grit=clamp(.44+mineral+.51*abs(chips),.04,1.);
-        vec3 basalt=core*(.17+.97*diffuse)*grit+vec3(.073,.055,.047)*diffuse*diffuse*grit*grit;
-        basalt*=smoothstep(.0,width,gap)+.42*ledge;
-        float molten=fissure*(.88+.12*sin(uTime*3.2+mineral*6.));
-        light=basalt+edge*(.085*gloss+.053*fresnel+.13*ledge+1.85*molten)
-             +vec3(1.1,.56,.054)*molten*molten;
-      } else {
-        float gap=cracks(vLocal*2.19+mineral*.24);
-        float vein=ridge(gap,.088), seam=exp(-gap*8.);
-        vec3 ray=refract(-V,facet,.76);
-        float strata=.5+.5*cos(dot(vLocal+ray*.37,vec3(8.,13.,2.))+mineral*4.);
-        light=mix(core*.29,edge*.94,.25+.51*diffuse+.19*strata)
-             +edge*(.53*seam+1.32*vein+fresnel)+vec3(1.92)*gloss;
-        opacity=.71+.25*fresnel+.21*seam;
-      }
+      float vein=ridge(gap,.036), seam=exp(-gap*8.);
+      vec3 ray=refract(-V,facet,.76);
+      float strata=.5+.5*cos(dot(vLocal+ray*.32,vec3(4.,6.,2.))+fold);
+      light=mix(core*.32,edge*.86,.12+.52*diffuse+.19*strata)
+           +edge*(.19*seam+.82*vein+.73*fresnel)+vec3(1.68)*gloss;
+      opacity=.74+.18*fresnel+.14*vein;
     }
+`;
+
+// Resolve the horizon and the front/back of its tilted photon orbit together.
+// This keeps the far arc behind the sphere without a depth-writing alpha pass.
+const horizonVertex = `
+    vec2 local=(uv*2.-1.)*2.4;
+    mat3 eyeToWorld=transpose(mat3(viewMatrix));
+    p=aOrigin.xyz+eyeToWorld*vec3(local*aOrigin.w,0.);
+    n=eyeToWorld[2];
+    float c=cos(aPose.z), s=sin(aPose.z);
+    vLocal=vec3(mat2(c,-s,s,c)*local,0.);
+`;
+const horizonFragment = `
+    vec2 q=vLocal.xy;
+    float d=length(q), px=max(.0001,fwidth(d));
+    float sphere=1.-smoothstep(1.-px,1.+px,d);
+    float facingZ=sqrt(max(0.,1.-d*d));
+    float angle=atan(q.y,q.x+.0001);
+    float caustic=.5+.5*cos(3.*angle+uTime*2.9);
+    float lens=pow(1.-facingZ,3.);
+    vec3 violet=vec3(.36,.023,1.68), gold=vec3(2.62,1.06,.105);
+    vec3 obsidian=core+vec3(.005,.002,.033)*d*d+violet*(.045+.18*caustic)*lens;
+    float horizon=ridge(d-.994,.022);
+    float image=ridge(d-1.081,.008)*(.28+.48*caustic);
+    float halo=exp(-abs(d-1.)*9.);
+    // Project a tilted, thin disk. Light from the rear limb is bent above
+    // the pole while the near limb crosses the lower third of the void.
+    vec2 polar=vec2(q.x,q.y*2.94);
+    float radial=length(polar);
+    float theta=atan(polar.y,polar.x+.0001);
+    float turn=theta*3.+radial*6.+uTime*3.4;
+    float hot=smoothstep(-.73,.91,-q.x+.22*cos(turn));
+    // During collapse only the indigo event horizon flashes back into view.
+    float nearSide=mode>2.5 ? 0. : 1.-smoothstep(-.03,.03,q.y)*sphere;
+    float orbit=radial-1.72;
+    float bandLight=ridge(orbit,.044)+.43*ridge(orbit-.14,.017);
+    float vapor=exp(-abs(orbit)*4.5)*(.52+.28*cos(turn));
+    float disk=nearSide*(bandLight+.77*vapor);
+    float arc=ridge(d-1.145,.019)*smoothstep(.08,.97,q.y)*.87;
+    vec3 orbitTint=mix(violet,gold,hot);
+    vec3 corona=mix(violet,edge*1.65,caustic);
+    float rim=horizon+image+.36*halo+arc;
+    float alpha=max(sphere,clamp(rim+disk,0.,1.));
+    vec3 radiance=obsidian*sphere+corona*rim+vec3(1.24,.79,1.31)*horizon
+                 +orbitTint*disk+vec3(.62,.46,.5)*nearSide*bandLight;
+    light=radiance/max(.001,alpha);
+    opacity=alpha*(1.-smoothstep(2.14,2.38,d));
 `;
 
 const gemVertex = `
@@ -325,75 +434,68 @@ const gemVertex = `
     float soul=step(1.5,aData.w)*(1.-step(2.5,aData.w));
     float relic=step(2.5,aData.w);
     vec3 size=mix(vec3(1.,1.46+soul*.44+relic*.23,1.),vec3(1.14,1.1,.32),coin);
+    size*=1.+.11*(1.-step(.5,aData.w));
     mat3 basis=orientation(vec3(0.,-.93,relic*.21))*orientation(vec3(aPose.x,0.,0.));
     p=aOrigin.xyz+basis*(position*size)*aOrigin.w;
     n=basis*(normal/size);
+    // Adjacent octahedral faces differ in the sign of one normal component.
+    vec3 incidence=sign(normal)*(transpose(basis)*(cameraPosition-p))/size;
+    vData.xyz=step(vec3(dot(incidence,vec3(1.))),2.*incidence);
 `;
 const gemFragment = `
     float coin=step(.5,mode)*(1.-step(1.5,mode));
     float soul=step(1.5,mode)*(1.-step(2.5,mode));
     float relic=step(2.5,mode);
-    vec3 L=normalize(vec3(cos(uTime*2.1),.44,sin(uTime*2.1)));
-    vec3 R=reflect(-V,N);
-    float flash=pow(max(.0,dot(R,L)),29.);
-    float pane=.5+.5*dot(N,normalize(vec3(-.76,.15,-.77)));
+    vec3 L=normalize(vec3(-.64,.74,.21));
+    float flash=pow(max(.0,dot(reflect(-V,N),L)),34.);
+    float pane=clamp(.45+.58*dot(N,L),0.,1.);
     vec3 bary=abs(vLocal)/.32;
-    float seam=ridge(min(bary.x,min(bary.y,bary.z)),.048);
-    // Three reflected triangular cuts per facet. Their relative brightness
-    // changes as the gem turns, with a narrow moving highlight along each cut.
-    vec3 cuts=step(bary.yzx,bary)*step(bary.zxy,bary);
-    float bevel=dot(cuts,vec3(.31,1.,.63));
-    float glint=ridge(dot(bary,vec3(.37,1.,-.49))-.19-.52*sin(uTime*2.6+1.4*N.x),.086);
-    float glow=pow(1.-clamp(bary.y,0.,1.),3.)*(.36+.33*soul);
-    vec3 cut=mix(core*core*.105,core*1.63,pane*pane)*(.16+bevel);
-    light=cut+edge*(flash*2.4+glint*(.13+.36*coin)+fresnel*.14+seam*(.16+relic*.41))
-         +mix(core*core,edge,.097)*(glow+seam*.61+bevel*.16);
+    float seam=max(ridge(bary.x,.045),max(ridge(bary.y,.056),ridge(bary.z,.045)));
+    // Broad crown and pavilion planes survive minification. Only the moving
+    // reflection and the upper edges get near-white specular light.
+    float cut=bary.y-max(bary.x,bary.z);
+    float aa=max(.0001,.48*fwidth(cut));
+    float crown=smoothstep(-aa,aa,cut);
+    float upper=smoothstep(-.28,.34,vLocal.y/.32);
+    float glint=ridge(dot(bary,vec3(.37,1.,-.49))-.27-.58*sin(uTime*2.1+1.4*N.x),.054);
+    float shine=.09+.94*pane*pane+.31*upper+.25*crown*(2.*upper-1.);
+    vec3 jewel=mix(core*core*.21,core*1.42,clamp(shine*.74,.04,1.));
+    float sparkle=flash*(.18+.83*glint+.54*seam);
+    light=jewel+core*(.27*seam+.12*soul+.08*coin)
+         +edge*(sparkle+glint*(.20+.25*coin)+seam*(.08+.18*upper+.07*relic));
+    light*=1.-.49*smoothstep(.52,.95,fresnel);
+    vec3 edgePx=mix(vec3(1.),bary/max(vec3(.0001),fwidth(bary)),vData.xyz);
+    opacity=smoothstep(.0,.72,min(edgePx.x,min(edgePx.y,edgePx.z)));
 `;
 
 const waveVertex = `
     float t=position.y+.5, phase=aData.x;
     vec2 dir=normalize(position.xz);
     float lift=.32+.68*sin(phase*2.94);
-    float churn=turbulence(vec3(dir*3.4,-uTime*2.15));
+    float churn=simplex3(vec3(dir*2.16,-uTime*1.62));
     float crown=smoothstep(-.19,.58,churn);
     float radius=aOrigin.w*(.43+.57*(1.-pow(1.-phase,3.)));
-    float roll=.16*sin(t*3.84)+t*t*(.23+.12*crown);
+    float roll=.087*sin(t*3.1)+t*t*(.23+.052*crown);
     p.xz=dir*radius*(length(position.xz)+roll);
-    p.y=t*aData.y*lift*(.73+.54*t*crown+.23*churn);
+    p.y=t*aData.y*lift*(.84+.29*t*crown+.095*churn);
     p=aOrigin.xyz+orientation(aPose.xyz)*p;
     n=orientation(aPose.xyz)*vec3(dir.x,.33-.67*t,dir.y);
     vLocal=vec3(dir.x,t,dir.y);
 `;
 
-const caustics = `
-  float causticGap(vec2 p, float time) {
-    vec2 cell=floor(p), f=fract(p), best=vec2(10.);
-    for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++) {
-      vec2 offset=vec2(float(i),float(j));
-      vec2 key=cell+offset;
-      key.x=mod(key.x,16.);
-      vec2 h=fract(sin(vec2(dot(key,vec2(27.6,51.3)),dot(key,vec2(65.2,13.4))))*5931.42);
-      vec2 d=offset+.5+.38*sin(h*6.283185+time*2.62)-f;
-      float dist=dot(d,d);
-      best=vec2(min(best.x,dist),min(best.y,max(best.x,dist)));
-    }
-    return sqrt(best.y)-sqrt(best.x);
-  }
-`;
 const waveFragment = `
     float h=vLocal.y, phase=vData.x;
-    float mixFlow=turbulence(vLocal*4.3-vec3(0.,uTime*2.,0.));
-    float gap=causticGap(vec2(vUv.x*16.,h*2.96-uTime*1.17)+mixFlow*.39,uTime);
-    float net=ridge(gap,.13), inner=ridge(gap,.047);
-    float roll=h+.17*mixFlow+.055*net;
-    float crest=smoothstep(.61,.91,roll);
-    float lip=ridge(roll-.9,.083);
-    float foam=clamp(lip*(.28+.72*net)+crest*(.56*inner+.19*net),0.,1.);
-    vec3 ocean=core*vec3(.045,.19,.56)*(.62+.55*h+.24*mixFlow);
-    vec3 caustic=vec3(.018,.33,.64)*(net*.44+inner*.4+.23*fresnel);
-    light=mix(ocean+caustic,edge*1.12,foam);
-    opacity=(.24+.14*net+.065*fresnel+.30*foam)*smoothstep(.0,.28,h)
-           *(1.-smoothstep(.89,1.,h))*(1.-smoothstep(.57,1.,phase));
+    float a=vUv.x*6.2831853, flow=uTime*2.1;
+    float swell=sin(4.*a+flow+.62*sin(3.*a-flow));
+    float roll=h+.058*swell+.023*sin(9.*a-flow);
+    float lip=ridge(roll-.854,.042);
+    float curl=sin(5.*a+4.3*h-flow+1.22*swell);
+    float caustic=ridge(roll-.56-.13*curl,.017)+.57*ridge(roll-.35+.11*curl,.013);
+    float foam=smoothstep(.64,.99,roll)*(.43+.19*curl)+.68*lip;
+    vec3 ocean=mix(core*vec3(.26,.47,.81),core*1.16,smoothstep(.08,.86,h));
+    light=mix(ocean,edge*1.58,min(1.,foam))+edge*(.23*caustic+.19*fresnel);
+    opacity=(.27+.13*caustic+.11*fresnel+.39*foam)*smoothstep(.0,.21,h)
+           *(1.-smoothstep(.92-.42*fwidth(h),1.,h))*(1.-smoothstep(.57,1.,phase));
 `;
 
 const boltVertex = `
@@ -404,21 +506,30 @@ const boltVertex = `
     float pin=min(1.,19.*t*(1.-t));
     // Correlated large bends and small, sharp branches. All vertices of an
     // axial slice share the center. The offset AND width vanish at either end.
-    vec3 q=vec3(t*5.6,seed,uTime*6.8);
-    float lateral=turbulence(q)+.27*simplex3(q*vec3(5.,1.,1.7));
-    float depth=turbulence(q.zxy+4.88)+.27*simplex3(q*vec3(6.,1.,1.1)+7.43);
+    vec3 q=vec3(t*5.6,seed,uTime*4.8);
+    float lateral=turbulence(q);
+    float depth=turbulence(q.zxy+4.88);
     vec3 center=mix(aOrigin.xyz,aPose.xyz,t)+pin*aData.y*(lateral*right+depth*front);
     n=right*normal.x+front*normal.z;
-    p=center+n*aOrigin.w*pin*(.94+.16*simplex3(q*3.));
+    p=center+n*aOrigin.w*pin*(.94+.08*sin(t*17.-uTime*7.+seed));
+    // Project across the tube, independent of the foreshortening of its axis.
+    vec3 eye=cameraPosition-center;
+    vec2 sight=vec2(dot(eye,right),dot(eye,front));
+    vUv.x=dot(normal.xz,vec2(-sight.y,sight.x))/max(.0001,length(sight));
+    vData.z=aOrigin.w;
     vLocal.y=t;
 `;
 const boltFragment = `
-    float current=.83+.17*cos(vLocal.y*46.-uTime*32.+vData.x);
-    float filament=pow(facing,4.8);
-    float ion=pow(facing,.54);
-    light=mix(edge*1.83,core*2.8,filament)+vec3(.6,.63,.86)*pow(filament,3.);
-    light*=current;
-    opacity=clamp(.14+.82*ion+.25*filament,0.,1.);
+    float t=vLocal.y, x=vUv.x;
+    float pulse=.93+.07*cos(t*19.-uTime*14.+vData.x);
+    // Wide strikes layer a second sheath and crossed beams over the same axis.
+    float column=smoothstep(.14,.36,vData.z);
+    float filament=ridge(x,.29-.12*column);
+    float sheath=exp(-(3.65+2.15*column)*x*x);
+    light=mix(edge*(1.22+.49*sheath),core*2.72,filament)*pulse;
+    float ends=smoothstep(.0,.042,min(t,1.-t));
+    opacity=min(1.,(.18+.65*sheath)*(1.-.31*column)+.32*filament)*ends
+           *(1.-smoothstep(.76-.36*fwidth(x),1.,abs(x)));
 `;
 
 function instanceAttribute(capacity: number) {
@@ -504,21 +615,29 @@ const unit = (value: number) => Math.min(1, Math.max(0, value));
 /** Frame-local primitives. All distances are metres, all angles are radians. */
 export class VolumetricPool {
   private readonly fireballs: VolumeBatch;
+  private readonly plasma: VolumeBatch;
   private readonly crystals: VolumeBatch;
+  private readonly prisons: VolumeBatch;
   private readonly domes: VolumeBatch;
   private readonly rings: VolumeBatch;
   private readonly boulders: VolumeBatch;
+  private readonly horizons: VolumeBatch;
   private readonly gems: VolumeBatch;
   private readonly waves: VolumeBatch;
   private readonly bolts: VolumeBatch;
   private readonly batches: readonly VolumeBatch[];
 
   constructor(scene: THREE.Object3D, mobile: boolean, uTime: THREE.IUniform<number>) {
-    const uniforms = { uTime, uDetailWidth: { value: mobile ? 1.28 : 1 } };
+    const uniforms = { uTime, uDetailWidth: { value: mobile ? 1.12 : 1 } };
     this.fireballs = new VolumeBatch(scene, uniforms, 'fireball', 64,
-      new THREE.IcosahedronGeometry(1, 3), fireVertex, fireFragment, 26, THREE.NormalBlending);
+      new THREE.IcosahedronGeometry(1, 3), fireVertex, fireFragment, 26, THREE.AdditiveBlending);
+    this.plasma = new VolumeBatch(scene, uniforms, 'plasmaTrail', 64,
+      new THREE.PlaneGeometry(1, 1, mobile ? 12 : 24), plasmaVertex, plasmaFragment, 25,
+      THREE.AdditiveBlending, THREE.DoubleSide);
     this.crystals = new VolumeBatch(scene, uniforms, 'crystal', 128,
       crystalGeometry(), crystalVertex, crystalFragment, 26, THREE.NormalBlending);
+    this.prisons = new VolumeBatch(scene, uniforms, 'freezePrism', 80,
+      crystalGeometry(true), crystalVertex, crystalFragment, 27, THREE.NormalBlending);
     this.domes = new VolumeBatch(scene, uniforms, 'shockDome', 48,
       new THREE.SphereGeometry(1, 32, 16, 0, Math.PI * 2, 0, Math.PI * .54),
       domeVertex, domeFragment, 23, THREE.AdditiveBlending, THREE.DoubleSide);
@@ -526,15 +645,17 @@ export class VolumetricPool {
       new THREE.RingGeometry(.18, 1, 64, 4), ringVertex, ringFragment, 24, THREE.AdditiveBlending, THREE.DoubleSide);
     this.boulders = new VolumeBatch(scene, uniforms, 'boulder', 32,
       new THREE.IcosahedronGeometry(1, 3), boulderVertex, boulderFragment, 26, THREE.NormalBlending, THREE.FrontSide, faults);
+    this.horizons = new VolumeBatch(scene, uniforms, 'singularity', 32,
+      new THREE.PlaneGeometry(1, 1), horizonVertex, horizonFragment, 29, THREE.NormalBlending);
     this.gems = new VolumeBatch(scene, uniforms, 'gem', 128,
       new THREE.OctahedronGeometry(.32, 0), gemVertex, gemFragment, 31, THREE.NormalBlending);
     this.waves = new VolumeBatch(scene, uniforms, 'waterWave', 64,
       new THREE.CylinderGeometry(.58, 1, 1, 32, 4, true), waveVertex, waveFragment, 26,
-      THREE.NormalBlending, THREE.DoubleSide, caustics);
+      THREE.NormalBlending, THREE.DoubleSide);
     this.bolts = new VolumeBatch(scene, uniforms, 'boltTube', 96,
       new THREE.CylinderGeometry(1, 1, 1, 12, 48, true), boltVertex, boltFragment, 30, THREE.AdditiveBlending);
-    this.batches = [this.fireballs, this.crystals, this.domes, this.rings,
-      this.boulders, this.gems, this.waves, this.bolts];
+    this.batches = [this.fireballs, this.plasma, this.crystals, this.prisons, this.domes, this.rings,
+      this.boulders, this.horizons, this.gems, this.waves, this.bolts];
   }
 
   begin() {
@@ -542,10 +663,15 @@ export class VolumetricPool {
   }
 
   fireball(x: number, y: number, z: number, radius: number, age: number, intensity: number,
-    colorCore: number, colorMid: number, colorEdge: number, seed: number) {
+    colorCore: number, colorMid: number, colorEdge: number, seed: number,
+    tailX?: number, tailY?: number, tailZ?: number, trailAlpha = 1) {
     if (age >= 1 || intensity <= 0) return;
     this.fireballs.push(x, y, z, radius, 0, 0, 0, unit(age), seed % 1024, intensity, 0,
       colorCore, colorEdge, 1, colorMid);
+    if (tailX !== undefined && tailY !== undefined && tailZ !== undefined) {
+      this.plasma.push(x, y, z, radius, tailX, tailY, tailZ, unit(age), seed % 1024, 0, 0,
+        colorCore, colorEdge, trailAlpha, colorMid);
+    }
   }
 
   /** Base at the anchor, tip along +Y, with independent radial X/Z scales. */
@@ -554,6 +680,11 @@ export class VolumetricPool {
     if (scaleY <= 0 || scaleZ <= 0) return;
     this.crystals.push(x, y, z, scaleX, yaw, pitch, roll, scaleY, scaleZ, 0, 0,
       colorCore, colorEdge, alpha, hdr);
+  }
+
+  freezePrism(x: number, z: number, radius: number, height: number, alpha: number) {
+    this.prisons.push(x, 0, z, radius, .19, 0, 0, height, radius, 0, 1,
+      0xecffff, 0x39bfff, alpha);
   }
 
   shockDome(x: number, y: number, z: number, radius: number, height: number, progress: number,
@@ -572,7 +703,9 @@ export class VolumetricPool {
 
   boulder(x: number, y: number, z: number, radius: number, yaw: number, pitch: number, roll: number,
     colorCrust: number, colorMagma: number, alpha: number, mode: number) {
-    this.boulders.push(x, y, z, radius, yaw, pitch, roll, 0, 0, 0, mode, colorCrust, colorMagma, alpha);
+    // Basalt (0) and ice (2) tumble in 3D. Both singularity phases use the analytical surface.
+    const batch = mode === 1 || mode === 3 ? this.horizons : this.boulders;
+    batch.push(x, y, z, radius, yaw, pitch, roll, 0, 0, 0, mode, colorCrust, colorMagma, alpha);
   }
 
   gem(x: number, y: number, z: number, scale: number, yaw: number, colorMain: number,

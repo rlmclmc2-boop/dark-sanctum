@@ -137,8 +137,13 @@ export class AssetLoader {
   private manifestRequest?: Promise<V2AssetManifest>;
   private requests = new AbortController();
   private disposed = false;
+  private maxAnisotropy = 8;
 
   constructor(private readonly mobile = false) {}
+
+  setMaxAnisotropy(n: number): void {
+    this.maxAnisotropy = Number.isFinite(n) ? n : 1;
+  }
 
   loadManifest(): Promise<V2AssetManifest> {
     if (this.disposed) return Promise.reject(new AssetLoadError('资源读取已停止。'));
@@ -274,7 +279,10 @@ export class AssetLoader {
 
   private sampler(texture: THREE.Texture, color: boolean): void {
     texture.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    texture.anisotropy = this.mobile ? 2 : 4;
+    texture.anisotropy = Math.min(this.mobile ? 2 : 8, Math.max(1, this.maxAnisotropy));
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.generateMipmaps = true;
     texture.needsUpdate = true;
   }
 
@@ -296,9 +304,6 @@ export class AssetLoader {
           throw new AssetLoadError('贴图尺寸与清单不符，请重试。');
         }
         map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
-        map.magFilter = THREE.LinearFilter;
-        map.minFilter = THREE.LinearMipmapLinearFilter;
-        map.generateMipmaps = true;
         this.sampler(map, true);
         return map;
       } finally {

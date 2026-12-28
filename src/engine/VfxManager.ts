@@ -6,7 +6,7 @@ import type {
 import { SpellLights, type TierProfile } from './SceneManager';
 import type { AssetLoader } from './AssetLoader';
 import {
-  fieldInk, footFragment, gateFragment, gateVertex, lootFragment, lootVertex, rainFragment, rainVertex, reserveUpload, upload,
+  fieldInk, footFragment, gateFragment, gateVertex, lootFragment, lootVertex, rainFragment, rainVertex, reserveUpload, SHOCK_RING, upload,
 } from './VfxProfiles';
 import { VolumetricPool } from './vfx/VolumetricPool';
 import {
@@ -77,17 +77,22 @@ const vertexHeader = `
 const fragmentHeader = plasmaNoise + `
   flat varying vec4 vS, vC;
   varying vec2 vUv;
-  uniform float uTime;
+  uniform float uTime, uWarningDpr;
   uniform sampler2D tFire, tIce, tWater, tArc, tRune, tSmoke, tStar, tGlow;
   vec3 tint(float h){
     vec3 rgb = mod(floor(h/vec3(65536.,256.,1.)),256.)/255.;
     return sRGBTransferEOTF(vec4(rgb,1.)).rgb;
   }
-  float band(float d,float w,float aa){return 1.-smoothstep(w,w+aa,abs(d));}
+  // Centre the filter on each edge. Expanding only outwards fattens nested lines.
+  float band(float d,float w,float aa){
+    float px=max(.00001,.5*aa), radius=max(w,px);
+    return (1.-smoothstep(radius-px,radius+px,abs(d)))*w/radius;
+  }
   mat2 turn(float t){float s=sin(t),c=cos(t);return mat2(c,s,-s,c);}
 `;
 const finish = `
     if(gl_FragColor.a<0.002) discard;
+    gl_FragColor=clamp(gl_FragColor,vec4(0.),vec4(2.8,2.8,2.8,1.));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -169,10 +174,11 @@ const pointVertex = `
   void main(){
     vec4 eye = modelViewMatrix*vec4(aP.xyz,1.);
     gl_Position = projectionMatrix*eye;
-    gl_PointSize = clamp(aP.w*uPixels*projectionMatrix[1][1]/max(.01,-eye.z),1.,192.);
+    float diameter=aP.w*uPixels*projectionMatrix[1][1]/max(.01,-eye.z);
+    gl_PointSize=clamp(diameter,2.,192.*uWarningDpr);
     vUv = vec2(0.);
     vS = aS;
-    vC = aC;
+    vC = vec4(aC.x,aC.y*min(1.,diameter*.5),aC.zw);
   }
 `;
 const velocityVertex = `
@@ -213,14 +219,15 @@ const spriteFragment = `
     float spriteKind=vS.x;
     ${sampleSprite}
     vec3 color=mix(tint(vC.x),tint(vC.z),vC.w);
-    float feather=1.-smoothstep(.39,.5,length(uv-.5));
+    float feather=spriteKind==3. ? 1. : 1.-smoothstep(.445,.5,length(uv-.5));
     float lum=max(tex.r,max(tex.g,tex.b));
-    float softAlpha=spriteKind>6.5 ? pow(max(0.,tex.a),1.25) : tex.a;
-    float corePin=pow(max(0.,1.-length(st-.5)*2.),4.);
-    vec3 baseCol=color*(.45+.72*lum);
-    vec3 hotCol=mix(color*1.25,vec3(1.,.96,.88),.55)*1.35;
-    vec3 finalCol=mix(baseCol,hotCol,corePin*.62*softAlpha);
-    float alpha=clamp(softAlpha*min(vC.y,.95)*feather,0.,.95);
+    bool glow=spriteKind>6.5;
+    float softAlpha=glow ? pow(max(0.,tex.a),1.18) : tex.a;
+    float peak=smoothstep(.62,1.,lum*tex.a);
+    vec3 baseCol=color*(.51+.63*lum);
+    vec3 hotCol=mix(color,vec3(1.,.97,.91),spriteKind==6. ? .61 : .33)*1.64;
+    vec3 finalCol=mix(baseCol,hotCol,peak*(glow ? .18 : .8));
+    float alpha=clamp(softAlpha*vC.y*feather,0.,glow ? .74 : .93);
     gl_FragColor=vec4(finalCol,alpha);
 `;
 
@@ -270,6 +277,7 @@ const particleUniforms = `
   varying vec2 vUv;
 `;
 const particleVertex = particleUniforms + `
+  uniform float uPixels;
   void main(){
     int slot=gl_InstanceID+uOffset;
     ivec2 i=ivec2(slot%uCols,slot/uCols),row=ivec2(0,uRows);
@@ -288,9 +296,12 @@ const particleVertex = particleUniforms + `
     float stretch=(colors.w==5.?0.:min(3.6,speed*.19)*(1.-t));
     vec2 dir=stretch>.32 ? vel/max(.001,speed) : vec2(sin(spin),cos(spin));
     vec2 d=uv-.5;
-    eye.xy+=size*(dir*d.y*(1.+stretch)+vec2(dir.y,-dir.x)*d.x/(1.+.47*stretch));
+    float pixel=max(.001,-eye.z)/max(.001,uPixels*projectionMatrix[1][1]);
+    float width=size/(1.+.47*stretch);
+    float span=max(1.35*pixel,width);
+    eye.xy+=max(1.35*pixel,size*(1.+stretch))*dir*d.y+span*vec2(dir.y,-dir.x)*d.x;
     gl_Position=projectionMatrix*eye;
-    vUv=uv; vC=colors; vS=vec4(t,scale.w,fract(velocity.w*.618),stretch);
+    vUv=uv; vC=colors; vS=vec4(t,scale.w*width/span,fract(velocity.w*.618),stretch);
   }
 `;
 const particleFragment = `
@@ -300,40 +311,33 @@ const particleFragment = `
     float age=vS.x, seed=vS.z, kind=vC.w;
     bool mist=kind==5.;
     vec2 p=2.*vUv-1.;
-    float n=fbm(p*1.7+vec2(seed*25.,seed*11.-uTime*(mist?.72:2.6)));
-    float f=noise2(p*3.2+n*1.65+vec2(seed*42.+uTime*.60,-uTime*2.0));
-    vec2 warp=(vec2(n,f)-.5)*(mist?.26:kind==1.?.055:.24);
-    vec2 sampleUv=vUv+warp;
+    // Warp only gas and flame. Faceted, forked and pointed sprites keep the
+    // coverage authored by the supersampled bake, even at the end of a trail.
+    float flow=.5;
+    vec2 sampleUv=vUv;
+    if(mist || kind==0.){
+      flow=noise2(p*1.37+vec2(seed*25.,seed*11.-uTime*(mist?.63:1.74)));
+      sampleUv+=(flow-.5)*vec2(.14,.065)*(mist ? 1. : .57);
+    }
     float spriteKind=kind;
     ${sampleSprite}
     float lum=dot(tex.rgb,vec3(.299,.587,.114));
-    float radius=length(p+warp*.85);
-    float soft=1.-smoothstep(.38,1.,length(p));
-    float plasma=clamp((1.-radius)*.86+.28*lum+.44*(n-.40),0.,1.);
-    float erosion=smoothstep(.10,.48,plasma+.42*f-.62*age*age);
-    float heat=clamp(plasma+.16*(1.-age)-age*.66,0.,1.);
+    float soft=kind==3. ? 1. : 1.-smoothstep(.85,1.,length(p));
+    float heat=clamp(.47*lum+.53*tex.a+.14-.47*age,0.,1.);
     vec3 core=tint(vC.x),mid=tint(vC.y),edge=tint(vC.z);
     vec3 col=vec3(0.);
-    float body=0.;
+    float body=tex.a;
     if(mist){
-      col=mix(edge,mid,clamp(.24+.70*n+.24*f-age*.35,0.,1.));
-      col=mix(col,core,.26*heat*heat);
-      body=max(tex.a*.62,.48*plasma)*(.46+.56*f)*smoothstep(0.,.12,age+.03);
+      col=mix(edge,mid,clamp(.24+.65*flow+.16*lum-age*.29,0.,1.));
+      col=mix(col,core,.21*heat*heat);
+      body*=.68*smoothstep(0.,.12,age+.03);
     }else{
-      col=mix(edge,mid,smoothstep(.04,.50,heat));
-      col=mix(col,core,smoothstep(.48,.92,heat));
-      if(kind==1.){
-        float vein=exp(-abs(p.x+.054*p.y+.045*(f-.5))*21.);
-        float splinter=exp(-p.x*p.x*19.)*(1.-smoothstep(.52,.95,abs(p.y)));
-        body=max(.44*tex.a,splinter*(.54+.46*f)+vein*.58);
-        col=mix(col,core,.72*vein);
-      }else{
-        float texAlpha=kind>6.5 ? pow(max(0.,tex.a),1.25) : tex.a;
-        body=max(texAlpha*.62,.82*pow(max(0.,1.-radius),1.85));
-      }
-      col*=.78+.68*pow(heat,2.2);
+      col=mix(edge,mid,smoothstep(.03,.49,heat));
+      col=mix(col,core,smoothstep(.55,.96,heat));
+      col*=.84+.66*heat*heat;
+      if(kind>6.5) body*=.81;
     }
-    gl_FragColor=vec4(col,clamp(body*erosion*soft*vS.y*(1.-smoothstep(.30,1.,age)),0.,.95));
+    gl_FragColor=vec4(col,clamp(body*soft*vS.y*(1.-smoothstep(.26,1.,age)),0.,.9));
 `;
 
 function floatMap(cols: number, rows: number) {
@@ -555,11 +559,20 @@ const ribbonVertex = `
     vec4 start=modelViewMatrix*vec4(aP.xyz,1.), end=modelViewMatrix*vec4(aV.xyz,1.);
     vec2 dir=end.xy-start.xy;
     vec2 side=length(dir)>.0001?normalize(vec2(-dir.y,dir.x)):vec2(1.,0.);
-    float snap=floor(uTime*18.);
+    // Discrete bends stay pinned to the endpoints. Only the fine detail
+    // restrikes, so a relay remains legible between pulses.
+    float tick=floor(uTime*16.);
+    float joint=uv.x*24.;
     float wave=sin(u*3.141593);
-    float kink=sin(u*17.3+aS.x+snap*4.1)*.52
-              +sin(u*41.7-aS.x*1.7+snap*9.3)*.34
-              +sin(u*89.1+aS.x*2.3-snap*13.7)*.22;
+    float bend=sin(u*17.3+aS.x)*.62+sin(u*34.7-aS.x*1.7)*.26;
+    float jitter=fract(sin(joint*71.31+aS.x+tick)*437.29)-.5;
+    float kink=bend+.82*jitter;
+    if(aS.w<.5){
+      float snap=uTime*2.3;
+      kink=sin(u*17.3+aS.x+snap*4.1)*.52
+          +sin(u*41.7-aS.x*1.7+snap*9.3)*.34
+          +sin(u*30.1+aS.x*2.3-snap*6.7)*.15;
+    }
     vec4 eye=mix(start,end,u);
     eye.xy+=side*aP.w*((uv.y-.5)+wave*kink*aS.y*.55);
     gl_Position=projectionMatrix*eye;
@@ -571,24 +584,36 @@ const ribbonFragment = `
     gl_FragColor=vec4(0.);
     vec2 st=vUv;
     if(vS.z>0.){
-      float core=exp(-pow((st.y-.5)*5.,2.));
+      float v=(st.y-.5)*5.;
+      float core=exp(-v*v);
       gl_FragColor=vec4(tint(vC.x),vC.y*core*sin(st.x*3.141593));
-    }else{
-      float snap=floor(uTime*18.);
-      st.x+=.022*sin(6.283185*st.x)*sin(snap*3.7+vS.x);
+    }else if(vS.w<.5){
+      // Threats, blink and fusion retain their own tint and texture profile.
+      st.x+=.017*sin(6.283185*st.x)*sin(uTime*8.3+vS.x);
       vec4 tex=texture2D(tArc,st);
-      float dy=abs(st.y-.5);
-      float spine=exp(-dy*dy*420.0)*smoothstep(0.12,0.55,tex.a);
-      float sheath=tex.a*(1.0-smoothstep(0.32,0.5,dy));
+      float spine=smoothstep(.28,.91,tex.a)*(.56+.44*tex.r);
+      float sheath=tex.a*(1.-smoothstep(.32,.5,abs(st.y-.5)));
       vec3 base=tint(vC.x);
-      vec3 darkViolet=base*0.65;
-      vec3 brightArc=base*1.15;
-      vec3 hdrSpine=mix(base,vec3(0.96,0.93,1.0),0.72)*1.75;
-      vec3 col=mix(darkViolet,brightArc,smoothstep(0.15,0.65,tex.a));
-      col=mix(col,hdrSpine,clamp(spine,0.0,1.0));
-      float endTaper=smoothstep(0.0,0.08,st.x)*(1.0-smoothstep(0.92,1.0,st.x));
-      float alpha=clamp(vC.y*max(sheath*0.95,spine)*endTaper,0.0,1.0);
-      gl_FragColor=vec4(col,alpha);
+      vec3 col=mix(base*.65,base*1.15,smoothstep(.15,.65,tex.a));
+      col=mix(col,mix(base,vec3(.96,.93,1.),.72)*1.75,spine);
+      float taper=smoothstep(.0,.08,st.x)*(1.-smoothstep(.92,1.,st.x));
+      gl_FragColor=vec4(col,vC.y*max(sheath*.95,spine)*taper);
+    }else{
+      float d=st.y-.5;
+      float aa=max(.0001,fwidth(d));
+      float filament=band(d,.054,aa);
+      float corona=exp(-d*d*68.);
+      float aura=exp(-d*d*14.)*(1.-smoothstep(.33,.5,abs(d)));
+      float forks=texture2D(tArc,st).a*(1.-smoothstep(.34,.5,abs(d)));
+      float pulse=.92+.08*sin(uTime*77.+st.x*19.+vS.x);
+      vec3 base=tint(vC.x);
+      vec3 halo=mix(base,vec3(.105,.004,1.45),.86);
+      vec3 sheath=mix(base,vec3(.008,.44,1.37),.89);
+      vec3 col=mix(halo*1.6,sheath*2.2,corona);
+      col=mix(col,vec3(2.14,2.64,2.8),filament);
+      float ends=smoothstep(.0,.035,min(st.x,1.-st.x));
+      float alpha=min(1.,.46*aura+.48*corona+.76*filament+.28*forks);
+      gl_FragColor=vec4(col,alpha*vC.y*pulse*ends);
     }
 `;
 
@@ -620,20 +645,12 @@ const trailFragment = `
   void main(){
     gl_FragColor=vec4(0.);
     float u=vUv.x,v=vUv.y*2.-1.;
-    float f=fbm(vec2(u*6.5-uTime*8.0,v*2.0+uTime*.75));
-    float t=fbm(vec2(14.*u-uTime*11.0+f*1.4,3.8*v+f));
-    float x=abs(v+.40*(f-.5)*(0.30+u));
-    float fade=pow(max(0.,1.-u),1.55);
-    float flame=smoothstep(.20+.52*u,.78,f*.58+t*.42+(1.-u)*.32);
-    float core=exp(-x*x*38.)*(1.-smoothstep(.0,.52,u));
-    vec3 headCol=tint(vC.z)*1.18;
-    vec3 midCol=tint(vC.y)*0.85;
-    vec3 tailCol=tint(vC.y)*0.32;
-    vec3 color=mix(headCol,midCol,smoothstep(.10,.44,u));
-    color=mix(color,tailCol,smoothstep(.52,.95,u));
-    float body=exp(-x*x*4.2)*flame;
-    float alpha=(core*.85+body*.82)*fade*(1.-smoothstep(.65,1.,abs(v)));
-    gl_FragColor=vec4(color*(.88+core*.35),min(.92,alpha));
+    float x=v+.16*u*sin(10.*u-uTime*6.4);
+    float core=band(x,.16-.08*u,fwidth(x))*(1.-smoothstep(.07,.68,u));
+    float body=exp(-x*x*4.9);
+    float fade=(1.-smoothstep(.0,1.,u))*(1.-smoothstep(.69,1.,abs(v)));
+    vec3 color=mix(tint(vC.y)*(.96-.47*u),tint(vC.z)*1.52,core);
+    gl_FragColor=vec4(color,min(.9,(core*.59+body*.56)*fade));
 `;
 type Trail = { path: Float32Array; length: number; stamp: number };
 class Trails {
@@ -761,11 +778,11 @@ const helixFragment = `
   void main(){
     gl_FragColor=vec4(0.);
     float d=abs(vUv.y-.5)*2.,u=vUv.x;
-    float n=fbm(vec2(u*7.-uTime*2.4,vS.x));
-    float fire=exp(-d*d*44.);
+    float n=.5+.5*sin(u*9.-uTime*2.4+vS.x);
+    float fire=band(d,.13,2.*fwidth(vUv.y));
     vec3 c=mix(tint(vC.x),tint(vC.z),fire);
     float envelope=smoothstep(0.,.14,u)*(1.-smoothstep(.66,1.,u));
-    gl_FragColor=vec4(c,(.3+.87*n)*(fire+.56*exp(-d*d*4.))*vC.y*envelope);
+    gl_FragColor=vec4(c,(.66+.26*n)*(.75*fire+.45*exp(-d*d*5.))*vC.y*envelope);
 `;
 
 const beamVertex = `
@@ -781,16 +798,17 @@ const beamFragment = `
     gl_FragColor=vec4(0.);
     float x=abs(vUv.x-.5), y=vUv.y;
     vec3 col=tint(vC.x);
-    float spine=exp(-x*x*110.0);
-    float aura=exp(-x*x*12.0)*0.36;
+    float column=step(4.5,vS.z);
+    float spine=band(x,.039-.011*column,fwidth(vUv.x));
+    float aura=exp(-x*x*22.)*(.31-.12*column);
     float baseFade=smoothstep(0.0,0.09,y);
     float topFade=pow(max(0.0,1.0-y),1.75);
-    float shimmer=0.86+0.14*sin(24.0*y-uTime*3.8+x*9.0);
+    float shimmer=.93+.07*sin(11.*y-uTime*3.8+x*4.);
     float corePeak=vS.z>4.5 ? 2.10 : vS.z>3.5 ? 1.62 : vS.z>=2.9 ? 1.40 : 1.05;
-    vec3 hot=mix(col,vec3(1.0,0.98,0.92),0.65)*corePeak;
-    vec3 finalCol=mix(col*0.85,hot,spine);
-    float alpha=vC.y*baseFade*topFade*shimmer*(spine*0.92+aura);
-    gl_FragColor=vec4(finalCol,clamp(alpha,0.0,0.96));
+    vec3 hot=mix(col,vec3(1.,.98,.92),.39)*corePeak;
+    vec3 finalCol=mix(col*1.14,hot,spine);
+    float alpha=vC.y*baseFade*topFade*shimmer*(spine*(.72-.22*column)+aura);
+    gl_FragColor=vec4(finalCol,clamp(alpha,0.,.83));
 `;
 
 const groundVertex = `
@@ -810,7 +828,6 @@ const groundVertex = `
 `;
 const warningFragment = `
   flat varying vec2 vWarning;
-  uniform float uWarningDpr;
   void main(){
     gl_FragColor=vec4(0.);
     float kind=vS.x, r=vS.y, inner=vS.z, halfAngle=vS.w, len=vC.z, progress=vC.w;
@@ -825,11 +842,14 @@ const warningFragment = `
       float xNorm=abs(vUv.x)/max(.001,halfWidth);
       float bounds=step(0.,vUv.y)*step(vUv.y,len);
       float bodyFeather=(1.-smoothstep(0.55,1.0,xNorm))*smoothstep(0.0,0.08,arc)*(1.-smoothstep(0.86,1.0,arc));
-      float centerThread=exp(-abs(vUv.x)*26.0)*0.42*smoothstep(0.0,0.05,arc)*(1.-smoothstep(0.88,1.0,arc));
+      vec2 px=max(fwidth(vUv),vec2(.0001));
+      float centerThread=band(vUv.x,max(.025,.52*px.x*uWarningDpr),px.x)*.46
+                         *smoothstep(0.,.05,arc)*(1.-smoothstep(.88,1.,arc));
       float chevSpan=vUv.y-len*progress;
-      float chevDist=abs(abs(vUv.x)+chevSpan*0.65);
-      float chevMask=step(-0.18,chevSpan)*step(chevSpan,0.02)*step(abs(vUv.x),halfWidth*0.92);
-      float chevron=exp(-chevDist*34.0)*chevMask*0.72;
+      float chevDist=abs(vUv.x)+chevSpan*.65;
+      float chevMask=smoothstep(-.18-px.y,-.18,chevSpan)*(1.-smoothstep(.02,.02+px.y,chevSpan))
+                     *(1.-smoothstep(.92*halfWidth,.92*halfWidth+px.x,abs(vUv.x)));
+      float chevron=band(chevDist,.024,fwidth(chevDist))*chevMask*.78;
       float bodyAlpha=mix(0.08,0.24,arc*(0.45+0.55*progress))*bodyFeather;
       float alpha=bounds*clamp(bodyAlpha+centerThread+chevron,0.,0.86);
       vec3 lineCol=mix(red*1.12,vec3(1.04,0.42,0.18),0.25+0.45*urgent);
@@ -856,16 +876,19 @@ const warningFragment = `
       float snap=smoothstep(0.82,1.0,progress);
       float edge=max(.042,(contact ? 2.0 : 1.85)*(1.+.52*snap)*uWarningDpr*pixel);
       float gate=1.-smoothstep(-pixel,.0,sdf);
-      float rim=1.-smoothstep(edge,edge+pixel,-sdf);
+      float rim=1.-smoothstep(edge-.5*pixel,edge+.5*pixel,-sdf);
       float teeth=0.;
       if(kind!=2.){
         float toothCount=contact ? 7. : 12.;
         float tooth=1.-abs(2.*fract(arc*toothCount)-1.);
-        float reach=edge*(1.+mix(contact ? 2.2 : 2.8, 1.85, urgent)*tooth);
+        float toothDepth=edge*mix(contact ? 2.2 : 2.8,1.85,urgent);
+        float reach=edge+toothDepth*tooth;
         float borderDist=kind==1. ? min(r-dist, dist-inner) : r-dist;
-        teeth=(1.-smoothstep(reach,reach+pixel,borderDist))*smoothstep(.38,.62,tooth);
+        float toothEdge=borderDist-reach;
+        float aa=.5*(pixel+toothDepth*fwidth(tooth));
+        teeth=(1.-smoothstep(-aa,aa,toothEdge))*smoothstep(.38,.62,tooth);
       }
-      float sweep=exp(-abs(dist-inward)*14.);
+      float sweep=.63*band(dist-inward,.039,fwidth(dist))+.37*exp(-abs(dist-inward)*13.);
       float fill=smoothstep(inward-pixel,inward+pixel,dist);
       float alpha=mix(.07,.15,progress)+.07*fill+.26*sweep;
       if(kind==2.){
@@ -882,12 +905,12 @@ const warningFragment = `
         float u=fract(vUv.y/pitch)-.66;
         float halfSpan=min(r*.63,pitch*.32);
         float chevron=u*pitch+abs(vUv.x)*.88;
-        arrows=band(chevron,max(.045,1.08*pixel),pixel)
+        arrows=band(chevron,max(.045,1.08*pixel*uWarningDpr),fwidth(vUv.y)+.88*fwidth(vUv.x))
           *(1.-smoothstep(halfSpan-pixel,halfSpan,abs(vUv.x)));
         arrows*=.74+.26*urgent;
       }
       float outline=max(max(rim,teeth*.96),arrows);
-      float keyline=band(sdf+edge+pixel*1.5,pixel*.72,pixel);
+      float keyline=band(sdf+edge+pixel*uWarningDpr,pixel*uWarningDpr*.75,pixel);
       interior=mix(interior,vec3(.075,.004,.006),keyline);
       alpha=max(alpha,.74*keyline);
       border=mix(border,vec3(1.,.54,.29),max(snap*.52,arrows*.88));
@@ -908,58 +931,62 @@ const groundFragment = `
     gl_FragColor=vec4(0.);
     float k=vS.x,r=vS.y,t=vC.w;
     vec2 p=vUv/r;
-    float d=length(p),a=atan(p.x,p.y),aa=max(.003,fwidth(d));
-    float stroke=max(.009,aa);
-    float line=band(d-(1.-stroke),stroke,aa);
+    float d=length(p),a=atan(p.x,p.y+.00001),aa=max(.0001,fwidth(d));
+    float stroke=clamp(.64*uWarningDpr*aa,.0065,.13);
+    float line=band(d-(1.-stroke-.42*aa),stroke,aa);
     float light=0.;
     vec3 col=tint(vC.x);
     ${fieldInk}if(k<4.5){
       float sigil=texture2D(tRune,p*.5+.5).a;
-      float flow=fbm(p*3.6+vec2(.44,-.73)*uTime);
-      light=.42*line+sigil*(.48+.36*flow);
+      float flow=.5+.5*cos(3.*a-uTime*1.8);
+      light=.64*line+sigil*(.75+.2*flow);
     }else if(k==5.){
       vec4 water=texture2D(tWater,p*.5+.5);
-      light=water.a*.92+.36*line;
+      light=water.a*.94+.47*line;
     }else if(k==6. || k==7.){
       // Delicate etched crystalline/thermal geometry with organic stone integration (zero coaster banding).
       float sigil=texture2D(tRune,p*.5+.5).a;
-      float outerHex=band(hex(p)-.84,.013,aa);
-      float innerHex=band(hex(p)-.66,.008,aa)*.45;
-      float radialFade=1.0-smoothstep(0.62,1.0,d);
+      float side=hex(p), sidePx=fwidth(side);
+      float outerHex=band(side-.84,max(.011,.51*sidePx),sidePx);
+      float innerHex=band(side-.66,.008,sidePx)*.53;
+      float radialFade=1.-smoothstep(.87,1.,d);
       if(k==7.){
-        float flow=fbm(p*3.6+vec2(.44,-.73)*uTime);
+        float flow=sin(d*6.-uTime*2.);
         float crackGap=smoothstep(.04,.14,abs(sin(3.*a)));
-        float fissures=exp(-abs(sin(3.0*a+0.35*flow))*18.0)*smoothstep(0.15,0.88,d);
+        float fault=sin(3.*a+.18*flow);
+        float fissures=band(fault,.044,fwidth(fault))*smoothstep(.15,.88,d);
         light=(crackGap*(outerHex+innerHex)+fissures*.68)*radialFade+.22*sigil*radialFade;
       }else{
         light=(outerHex+innerHex)*radialFade+.20*sigil*radialFade;
       }
     }else if(k==8.){
-      float flow=fbm(p*3.6+vec2(.44,-.73)*uTime);
-      float wave=d+.055*(flow-.5)+.012*sin(a*16.+uTime*5.);
-      float shock=exp(-abs(wave-.86)*32.);
+      float flow=.5+.5*sin(5.*a+uTime*3.);
+      float wave=d+.049*(flow-.5)+.009*sin(a*10.+uTime*4.);
+      float shock=band(wave-.86,.018,fwidth(wave))+.19*exp(-abs(wave-.86)*24.);
       float centerFade=smoothstep(0.45,0.82,d);
       light=shock*(.78+.48*flow)*centerFade+.26*exp(-abs(wave-.72)*20.)*centerFade;
       col=mix(col,vec3(1.,.86,.56),.58*shock*flow);
     }else if(k==9.){
       float sigil=texture2D(tRune,p*.5+.5).a;
-      float flow=fbm(p*3.6+vec2(.44,-.73)*uTime);
+      float flow=.5+.5*sin(3.*p.x-4.*p.y-uTime*2.);
       float facet=abs(honeycomb(vUv*1.32)-.5);
-      light=(.72*band(facet,.007,aa*r)+.18*exp(-18.*facet))*(.55+.55*flow)+.56*line+.10*sigil;
+      float cellPx=max(.0001,aa*r*1.32);
+      light=(.72*band(facet,max(.009,.37*cellPx),cellPx)+.12*exp(-21.*facet))*(.65+.35*flow)+.56*line+.10*sigil;
     }else if(k==11.){
       float sigil=texture2D(tRune,p*.5+.5).a;
       float petal=.33+.58*pow(abs(cos(a*3.)),1.5);
-      light=band(d-petal,.020,aa)+.50*band(d-petal*.74,.013,aa)+.36*sigil;
+      light=band(d-petal,.020,fwidth(d-petal))+.50*band(d-petal*.74,.013,fwidth(d-petal*.74))+.36*sigil;
       col=mix(col,vec3(1.,.96,.86),d*.58);
     }else if(k==12.){
       light=band(d-.74,.046,aa);
     }else if(k==17.){
       // Cooling volcanic scorch crater: molten radial crack web fading cleanly into cherry-coal char.
       float cool=clamp(t,0.,1.);
-      float warp=fbm(p*3.5+vec2(1.9,-2.1));
-      float spokes=abs(sin(a*5.+warp*3.0+d*4.2));
-      float web=abs(fbm(p*5.0+warp*1.35)-.5);
-      float cracks=max(exp(-spokes*14.),1.-smoothstep(.018,.082,web));
+      float warp=noise2(p*2.5+vec2(1.9,-2.1));
+      float spokes=sin(a*5.+warp*2.2+d*3.4);
+      float web=noise2(p*3.1+warp*.76)-.5;
+      float cracks=max(band(spokes,.057,fwidth(spokes))*smoothstep(.06,.34,d),
+                       band(web,.027,fwidth(web)));
       float crater=1.-smoothstep(.24,.96,d+.15*(warp-.5));
       float hot=pow(max(0.,1.-cool),1.45);
       float ember=cracks*crater*hot;
@@ -973,7 +1000,7 @@ const groundFragment = `
     // Only friendly fields carry the suppression flag. A crossing edge remains visible outside the gate.
     if(vS.z>0. && uExit.z>0.)
       light*=mix(.22,1.,smoothstep(uExit.z-.22,uExit.z+.20,length(vGround-uExit.xy)));
-    gl_FragColor=vec4(col,min(light,1.)*vC.y*(1.-smoothstep(1.-aa*.55,1.,d)));
+    gl_FragColor=vec4(col,min(light,1.)*vC.y*(1.-smoothstep(1.-aa,1.,d)));
 `;
 
 const maskVertex = `
@@ -1081,7 +1108,7 @@ const maskFragment = plasmaNoise + `
       : (0.28+0.48*dissolve+0.34*fresnel);
     float finalAlpha=clamp(opacity*authoredMask*dissolve*bodyAlpha,0.0,mode>1.5 && mode<2.5 ? 0.42 : 0.92);
     if(finalAlpha<0.002) discard;
-    gl_FragColor=vec4(col,finalAlpha);
+    gl_FragColor=vec4(clamp(col,0.,2.8),finalAlpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -1256,7 +1283,7 @@ const canonical = (kind: string) => aliases.get(kind) ?? kind;
 const durations: Record<string, number> = {
   core_ember: .68, core_meteor: 1.6, core_rain: 3.5, core_icelance: .46, core_tidebolt: .44,
   core_orbitblades: 4, core_gravity: 2.35, core_frostnova: .9, core_thunderpillar: .72,
-  core_chainlightning: .26, vaporize: .68, melt: .58, melt_shatter: .64, freeze: .48, shatter: .58,
+  core_chainlightning: .31, vaporize: .68, melt: .58, melt_shatter: .64, freeze: .48, shatter: .58,
   electro_charged: .28, overload: .62, superconduct: .58, cataclysm_thermal_nova: .99,
   cataclysm_plasma_storm: .94, cataclysm_absolute_zero: 2.64, cataclysm_prism_annihilation: .92,
   astral_colossus_fusion: .75, fusion_channel: 1, boss_part_break: .85, poise_break: .65,
@@ -1406,7 +1433,7 @@ export class VfxManager {
     this.points.material.defines.POINT_SPRITE = 1;
     this.smoke.material.defines.POINT_SPRITE = 1;
     this.velocity = new Batch(scene, caps.billboards, 'vel_quad', u, velocityVertex, spriteFragment, 27);
-    this.arcs = new Batch(scene, VFX_CAPS.arcs, 'arc_ribbon', u, ribbonVertex, ribbonFragment, 30, false, 16);
+    this.arcs = new Batch(scene, VFX_CAPS.arcs, 'arc_ribbon', u, ribbonVertex, ribbonFragment, 30, false, 24);
     this.rings = new Batch(scene, VFX_CAPS.rings, 'ground_rune', u, groundVertex, groundFragment, 16);
     this.gate = new Batch(scene, 2, 'gate', u, gateVertex, gateFragment, 95, true, 1, false, true);
     this.beams = new Batch(scene, VFX_CAPS.rings, 'vert_beam', u, beamVertex, beamFragment, 20);
@@ -1419,7 +1446,9 @@ export class VfxManager {
       particles: this.particles, trails: this.trails, layers: this.layers, lights: this.lights,
       rain: this.rain, lootMarks: this.lootMarks, gate: this.gate, threads: this.threads,
       heatWaves: this.heatWaves, volumetric: this.volumetric, exit: this.exit, project, mobile,
-      point: this.point.bind(this), streak: this.streak.bind(this), arc: this.arc.bind(this),
+      point: this.point.bind(this), streak: this.streak.bind(this),
+      arc: (x, y, z, ex, ey, ez, color, opacity, width, seed) =>
+        this.arc(x, y, z, ex, ey, ez, color, opacity, width, seed, true),
       ring: this.ring.bind(this), beam: this.beam.bind(this), helix: this.helix.bind(this), spray: this.spray.bind(this),
       electricOrigin: this.electricOrigin.bind(this), electricSparks: this.electricSparks.bind(this),
       reactionArc: this.reactionArc.bind(this), reactionArcs: this.reactionArcs.bind(this),
@@ -1625,6 +1654,7 @@ export class VfxManager {
     slot.event = event;
     slot.kind = kind;
     slot.life = event.duration > 0 ? event.duration : durations[kind] ?? .45;
+    if (kind === 'core_chainlightning') slot.life = Math.min(.32, Math.max(.22, slot.life));
     if (kind === 'magma_erupt') slot.life = Math.max(slot.life, .55);
     if (kind.startsWith('cataclysm_')) slot.life = Math.max(slot.life, durations[kind] ?? .94);
     if (!this.reduced && !this.mobile) {
@@ -1834,7 +1864,7 @@ export class VfxManager {
     this.velocity.push(x, y, z, length, vx, vy, vz, 0, tex, width, anchor, 0, color, Math.min(.92, alpha) * this.gain);
   }
   private arc(x: number, y: number, z: number, ex: number, ey: number, ez: number,
-    color: number, opacity = 1, width = .34, seed = 1) {
+    color: number, opacity = 1, width = .34, seed = 1, electric = false) {
     if (this.arcs.count === this.arcs.capacity) {
       // A short, non-animated centreline is cheaper than dropping an entire connection.
       const dx = ex - x, dy = ey - y, dz = ez - z;
@@ -1843,7 +1873,7 @@ export class VfxManager {
         dx, dy, dz, Math.max(.13, width), length, ARC, color, opacity);
       return;
     }
-    this.arcs.push(x, y, z, width, ex, ey, ez, 0, seed * 3.67, 1, 0, 0, color, opacity * this.gain, 0xffffff);
+    this.arcs.push(x, y, z, width, ex, ey, ez, 0, seed * 3.67, 1, 0, +electric, color, opacity * this.gain, 0xffffff);
   }
   private ring(x: number, z: number, radius: number, color: number, mode = SIGIL, opacity = .7, yaw = 0, progress = 0, height = .05) {
     this.rings.push(x, height, z, Math.max(.01, radius), yaw, 0, +this.inFriendlyField, 0, mode, progress, 0, 0, color, opacity);
@@ -2012,29 +2042,29 @@ export class VfxManager {
     if (elapsed < .37) {
       const decay = kind === 'cataclysm_absolute_zero' ? 5.5 : tri ? 6.5 : meteor ? 7 : flash ? 10 : kind === 'core_frostnova' ? 11 : 12;
       const fade = Math.exp(-elapsed * decay);
-      const heatSource = meteor || kind === 'overload' || kind === 'duo_aftershock' || kind === 'cataclysm_thermal_nova'
+      const ember = kind === 'core_ember' && (e.element ?? 'fire') === 'fire';
+      const heatSource = meteor || (ember && elapsed < .19) || kind === 'overload' || kind === 'duo_aftershock' || kind === 'cataclysm_thermal_nova'
         || kind === 'cataclysm_prism_annihilation' || kind === 'magma_erupt' || kind === 'boss_part_break'
         || kind === 'poise_break' || kind === 'astral_colossus_fusion' || kind === 'boss_phase_shift'
         || kind === 'boss_slam' || kind === 'affix_molten_death';
       if (this.gain > .8 && this.waveIndex < this.heatWaves.length && heatSource) {
-        const u = elapsed / .37;
+        const u = elapsed / (ember ? .19 : .37);
         this.heatWaves[this.waveIndex++] = x;
         this.heatWaves[this.waveIndex++] = z;
         this.heatWaves[this.waveIndex++] = radius * (1 - (1 - u) ** 3) * .86;
-        this.heatWaves[this.waveIndex++] = .14 * (1 - u);
+        this.heatWaves[this.waveIndex++] = (ember ? .075 : .14) * (1 - u);
       }
       const dist = kind === 'cataclysm_prism_annihilation' ? 10 : tri ? 9.5 : meteor ? 8.5 : flash ? 7.2 : tap ? 3.8 : 5.6;
       this.lights.offer(x, tri ? 2 : meteor ? 1.82 : 1.15, z, color, power * fade * this.gain, dist,
         tri ? 80 : meteor ? 60 : flash ? 52 : tap ? 20 : 42);
       if (arc && e.endX !== null && e.endZ !== null)
         this.lights.offer(e.endX, .85, e.endZ, VIOLET, 11 * fade, 5.0, 36);
-      const heavyAoE = tri || meteor || kind === 'overload' || kind === 'duo_aftershock'
-        || kind === 'boss_part_break' || kind === 'poise_break' || kind === 'sum_golem';
+      const heavyAoE = kind === 'boss_part_break' || kind === 'poise_break' || kind === 'sum_golem';
       if (heavyAoE && (!persistent || elapsed < .22))
         this.ring(x, z, radius * (.15 + .85 * (1 - (1 - clamp(elapsed / .31)) ** 3)), color, BLAST,
           .62 * (1 - clamp(elapsed / .32)));
     }
-    const dedicated = torsoBursts.has(kind) || arc || meteor || flash || tri || kind === 'core_frostnova'
+    const dedicated = torsoBursts.has(kind) || arc || meteor || flash || tri || kind === 'duo_aftershock' || kind === 'core_frostnova'
       || kind === 'core_gravity' || kind === 'core_rain' || kind === 'core_orbitblades' || kind === 'impact'
       || kind === 'unit_death' || kind === 'chest_open' || kind === 'magma_erupt'
       || kind === 'blink' || kind === 'cast' || kind.startsWith('boss_') || kind.startsWith('affix_')
@@ -2087,9 +2117,13 @@ export class VfxManager {
       if (!this.reduced) this.helix(x, z, size, height, CYAN, 0xeffaff, 2, .74, .38);
     }
     if (e.freezeTint > 0) {
-      const shellR = Math.max(radius * 1.28, height * .44);
-      this.layers.add(DOME, x, .04, z, this.t * .12, shellR, 0x7ae6ff, .46, height * 1.06, .18, 1.25, 0x143d61);
-      if (this.rings.count < this.rings.capacity) this.ring(x, z, radius * 1.45, FROST, HEX, .60);
+      // The hexagon's apothem is .866 R. The widest mesh vertices lie
+      // .80 H from the pivot on beetles, .66 H on the two raised-arm poses
+      // and at most .58 H on the other regular meshes. Leave room for lean.
+      const breadth = e.assetId === 'enemy-stone-beetles' ? 1.05
+        : e.assetId === 'enemy-4_troll' || e.assetId === 'enemy-3_goblin' ? .88 : .75;
+      const shellR = Math.max(radius * 1.82, height * breadth);
+      this.volumetric.freezePrism(x, z, shellR, height * 1.51, clamp(e.freezeTint * 2));
       if (!this.reduced) for (let i = 0; i < 4; i++) {
         const a = i * TAU / 4 + this.t * .42;
         this.point(x + radius * .95 * Math.cos(a), height * (.32 + .14 * (i % 2)), z + radius * .95 * Math.sin(a), .22, ICE, FROST, .58);
@@ -2164,7 +2198,7 @@ export class VfxManager {
     }
     const start = this.electricOrigin(e, world);
     const flicker = this.reduced ? 1 : .80 + .20 * Math.sin(this.t * 91 + i * 2);
-    this.arc(start.x, start.y, start.z, ex, .85, ez, color, fade * flicker, .24, i + 1);
+    this.arc(start.x, start.y, start.z, ex, .85, ez, color, fade * flicker, .72, i + 1, true);
     this.point(ex, .85, ez, .30, STAR, 0x99efff, fade * flicker * .85);
     this.electricSparks(ex, .85, ez, 0x5cd6ff, 5);
   }
@@ -2215,7 +2249,8 @@ export class VfxManager {
         this.point(x, .62, z, .48, STAR, GOLD, .86);
         return;
       case 'core_chainlightning': case 'boss_beam': case 'affix_arcane': case 'boar_charge':
-        if (e.endX !== null && e.endZ !== null) this.arc(x, y, z, e.endX, .72, e.endZ, color, .88, .29);
+        if (e.endX !== null && e.endZ !== null) this.arc(x, y, z, e.endX, .72, e.endZ, color, .88,
+          kind === 'core_chainlightning' ? .67 : .29, 1, kind === 'core_chainlightning');
         else this.point(x, y, z, .54, STAR, color);
         return;
       case 'electro_charged':
@@ -2236,7 +2271,7 @@ export class VfxManager {
       case 'superconduct': this.ring(x, z, r, 0x63e3db, STATIC_ARC, .86); return;
       case 'freeze': case 'shatter': case 'affix_frozen':
         this.ring(x, z, r, FROST, kind === 'shatter' ? STATIC_BLAST : STATIC_ICE, .8); return;
-      case 'melt': case 'melt_shatter': this.ring(x, z, r, 0xffb662, STATIC_ICE, .79); return;
+      case 'melt': case 'melt_shatter': this.ring(x, z, r, 0xffb662, SHOCK_RING, .79); return;
       case 'vaporize': this.point(x, y, z, .72, SMOKE, 0xe0f6ff, .72); return;
       case 'heal': this.point(x, y, z, .66, STAR, 0x39e67e, .8); return;
       case 'shield': case 'affix_shielded': case 'vfx_dome_shield':

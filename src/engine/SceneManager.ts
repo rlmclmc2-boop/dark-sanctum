@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { ArenaId, DeepReadonly, GameSettings, Vec2 } from '../types/game';
 import { arenaLantern } from './EnvironmentBuilder';
@@ -18,17 +19,17 @@ export interface TierProfile {
   readonly dprCap: number;
   readonly bloomScale: number;
   readonly shadows: boolean;
-  readonly shadowSize: 512 | 1024;
+  readonly shadowSize: 512 | 1024 | 2048;
   readonly floorBump: boolean;
   readonly vfxDensityScale: number;
   readonly sanctuaryMaxFps: number;
 }
 
 export const TIER_PROFILES: readonly TierProfile[] = [
-  { tier: 0, dprCap: 1.25, bloomScale: 0.50, shadows: true,  shadowSize: 1024, floorBump: true,  vfxDensityScale: 1.00, sanctuaryMaxFps: 60 },
-  { tier: 1, dprCap: 1.00, bloomScale: 0.35, shadows: true,  shadowSize: 512,  floorBump: false, vfxDensityScale: 0.70, sanctuaryMaxFps: 30 },
-  { tier: 2, dprCap: 1.00, bloomScale: 0.00, shadows: false, shadowSize: 512,  floorBump: false, vfxDensityScale: 0.45, sanctuaryMaxFps: 20 },
-  { tier: 3, dprCap: 0.75, bloomScale: 0.00, shadows: false, shadowSize: 512,  floorBump: false, vfxDensityScale: 0.25, sanctuaryMaxFps: 15 },
+  { tier: 0, dprCap: 2.0,  bloomScale: 0.75, shadows: true,  shadowSize: 2048, floorBump: true,  vfxDensityScale: 1.00, sanctuaryMaxFps: 60 },
+  { tier: 1, dprCap: 1.5,  bloomScale: 0.50, shadows: true,  shadowSize: 1024, floorBump: true,  vfxDensityScale: 0.85, sanctuaryMaxFps: 60 },
+  { tier: 2, dprCap: 1.25, bloomScale: 0.00, shadows: false, shadowSize: 512,  floorBump: false, vfxDensityScale: 0.60, sanctuaryMaxFps: 30 },
+  { tier: 3, dprCap: 1.0,  bloomScale: 0.00, shadows: false, shadowSize: 512,  floorBump: false, vfxDensityScale: 0.40, sanctuaryMaxFps: 20 },
 ];
 
 /** Rolling EMA + hysteresis frame-time governor that steps down cleanly without oscillation or stutter. */
@@ -133,15 +134,15 @@ export class FrameGovernor {
   }
 }
 
-const SIN = Math.sqrt(3) / 2;
-const COS = 0.5;
+const SIN = Math.sin(52 * Math.PI / 180);
+const COS = Math.cos(52 * Math.PI / 180);
 const GROUND = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const EMPTY_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
 
 function preset(width: number, height: number) {
   if (height > width) return { distance: 24.5, fov: 50, top: 80, bottom: 96 };
   if (height <= 500) return { distance: 22, fov: 44, top: 64, bottom: 68 };
-  return { distance: 21, fov: 42, top: 80, bottom: 104 };
+  return { distance: 17.5, fov: 40, top: 72, bottom: 96 };
 }
 
 /** All coordinates are canvas-local CSS pixels, with the origin at the top left. */
@@ -190,14 +191,14 @@ export function releaseContextBindings(root: THREE.Object3D) {
 
 /** Also usable for camera acceptance tests without a WebGL drawing context. */
 export class PlayfieldProjection {
-  readonly camera = new THREE.PerspectiveCamera(42, 1, 0.2, 180);
+  readonly camera = new THREE.PerspectiveCamera(40, 1, 0.2, 180);
   protected readonly target = new THREE.Vector3();
   private readonly point = new THREE.Vector3();
   private readonly ray = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly cullBounds: GroundCullBounds = { minX: -30, maxX: 30, minZ: -30, maxZ: 30 };
   protected rect: PlayfieldRect = { x: 0, y: 0, width: 1, height: 1 };
-  private distance = 21;
+  private distance = 17.5;
   private radiusFactor = 0;
   private halfTanV = 0;
   private halfTanH = 0;
@@ -437,13 +438,8 @@ class OverlayCallbackPass extends Pass {
   }
 }
 
-class PlayfieldOutputPass extends Pass {
-  private readonly outputPass = new OutputPass();
-
-  constructor(private readonly getFrame: () => { rect: PlayfieldRect; bottom: number }) {
-    super();
-    this.needsSwap = false;
-  }
+class PlayfieldSMAAPass extends SMAAPass {
+  private readonly savedColor = new THREE.Color();
 
   override render(
     renderer: THREE.WebGLRenderer,
@@ -452,19 +448,16 @@ class PlayfieldOutputPass extends Pass {
     deltaTime: number,
     maskActive: boolean,
   ): void {
-    const { rect, bottom } = this.getFrame();
-    renderer.setRenderTarget(null);
-    renderer.setScissorTest(false);
-    renderer.clear();
-    renderer.setViewport(rect.x, bottom, rect.width, rect.height);
-    renderer.setScissor(rect.x, bottom, rect.width, rect.height);
-    renderer.setScissorTest(true);
-    this.outputPass.renderToScreen = this.renderToScreen;
-    this.outputPass.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
-  }
-
-  override dispose(): void {
-    this.outputPass.dispose();
+    // The edge shader discards non-edges. Its data target needs a zero background.
+    renderer.getClearColor(this.savedColor);
+    const alpha = renderer.getClearAlpha();
+    renderer.setClearColor(0, 0);
+    this.clear = !renderer.autoClear;
+    try {
+      super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+    } finally {
+      renderer.setClearColor(this.savedColor, alpha);
+    }
   }
 }
 
@@ -477,7 +470,7 @@ const BLOOM_FACTORS = [1.0, 0.72, 0.45, 0.24, 0.10];
  * - Skips redundant render-target reallocations when scaled size is unchanged.
  */
 class ScaledUnrealBloomPass extends UnrealBloomPass {
-  private scale: number;
+  private readonly scale: number;
   private lastBrightW = 0;
   private lastBrightH = 0;
 
@@ -490,12 +483,10 @@ class ScaledUnrealBloomPass extends UnrealBloomPass {
     this.setSize(resolution.x, resolution.y);
   }
 
-  setResolutionScale(scale: number, fullWidth: number, fullHeight: number): void {
-    if (Math.abs(this.scale - scale) < 1e-3) return;
-    this.scale = scale;
-    this.lastBrightW = 0;
-    this.lastBrightH = 0;
-    if (fullWidth > 0 && fullHeight > 0) this.setSize(fullWidth, fullHeight);
+  override dispose(): void {
+    // r174 omits the luminance filter from UnrealBloomPass.dispose().
+    this.materialHighPassFilter.dispose();
+    super.dispose();
   }
 
   override setSize(width: number, height: number): void {
@@ -527,7 +518,6 @@ export class SceneManager extends PlayfieldProjection {
   private width: number;
   private height: number;
   private customRect?: PlayfieldRect;
-  private outputFrameOverride?: { rect: PlayfieldRect; bottom: number };
   private contextLost = false;
   private disposed = false;
   private shakeEnabled = true;
@@ -540,10 +530,12 @@ export class SceneManager extends PlayfieldProjection {
   private renderPass?: RenderPass;
   private overlayPass?: OverlayCallbackPass;
   private bloomPass?: ScaledUnrealBloomPass;
-  private outputPass?: PlayfieldOutputPass;
+  private outputPass?: OutputPass;
+  private smaaPass?: PlayfieldSMAAPass;
   private composerWidth = 0;
   private composerHeight = 0;
   private bloomFailed = false;
+  private msaaFailed = false;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const width = canvas.clientWidth || window.innerWidth;
@@ -554,10 +546,10 @@ export class SceneManager extends PlayfieldProjection {
     this.mobile = window.matchMedia('(pointer: coarse)').matches || Math.min(width, height) <= 500;
     this.perfProfile = TIER_PROFILES[this.mobile ? 2 : 0];
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.mobile, powerPreference: 'high-performance' });
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMapping = THREE.AgXToneMapping;
+    this.renderer.toneMappingExposure = 1.16;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.setClearColor(0x0c0a0f);
     this.ensureEnvironment();
@@ -596,6 +588,7 @@ export class SceneManager extends PlayfieldProjection {
     // battle or rebuild the lighting probe underneath an obscured stage.
     this.contextLost = false;
     this.bloomFailed = false;
+    this.msaaFailed = false;
     this.restoreProbe = true;
     this.resize();
     if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
@@ -607,11 +600,11 @@ export class SceneManager extends PlayfieldProjection {
     this.restoreProbe = false;
     if (this.envRT || this.contextLost || this.disposed) return;
     let pmrem: THREE.PMREMGenerator | undefined;
+    const panels: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[] = [];
     try {
       pmrem = new THREE.PMREMGenerator(this.renderer);
       const envScene = new THREE.Scene();
-      envScene.background = new THREE.Color(0x09080f);
-      const panels: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[] = [];
+      envScene.background = new THREE.Color(0x141626);
       const addPanel = (color: number, intensity: number, x: number, y: number, z: number, sx: number, sy: number) => {
         const mesh = new THREE.Mesh(
           new THREE.PlaneGeometry(sx, sy),
@@ -625,20 +618,20 @@ export class SceneManager extends PlayfieldProjection {
         envScene.add(mesh);
         panels.push(mesh);
       };
-      // Subtle studio gothic lighting probes calibrated so dark stone stays firmly in the 60% value band.
-      addPanel(0x7c9bc8, 0.70, -3, 10, 4, 14, 14);
-      addPanel(0x4a9ed8, 0.62, 9, 5, -9, 10, 8);
-      addPanel(0xc68642, 0.54, -8, 2.5, -6, 9, 6);
-      addPanel(0x161320, 0.42, 0, -8, 0, 20, 20);
+      addPanel(0xb8d4ff, 1.85, -2.5, 11, 5.5, 16, 14);
+      addPanel(0xffae5e, 1.65, -9, 3.2, -3.5, 10, 7);
+      addPanel(0x7ecbff, 1.55, 9.5, 5.5, -7.5, 11, 8);
+      addPanel(0xc69eff, 1.05, 0, 7, -10, 14, 6);
+      addPanel(0x2b2540, 0.65, 0, -8, 0, 22, 22);
       this.envRT = pmrem.fromScene(envScene, 0.04);
       this.scene.environment = this.envRT.texture;
+    } catch {
+      this.disposeEnvironment();
+    } finally {
       for (const panel of panels) {
         panel.geometry.dispose();
         panel.material.dispose();
       }
-    } catch {
-      this.disposeEnvironment();
-    } finally {
       pmrem?.dispose();
     }
   }
@@ -655,35 +648,32 @@ export class SceneManager extends PlayfieldProjection {
     if (!this.shakeEnabled) this.stopShake();
     const qualityChanged = this.quality !== settings.graphicsQuality;
     this.quality = settings.graphicsQuality;
-    if (!this.canBloom()) this.disposeComposer();
-    else if (this.bloomPass) {
-      const high = this.quality === 'high' && this.perfProfile.tier === 0;
-      this.bloomPass.threshold = high ? 0.95 : 1.00;
-      this.bloomPass.strength = high ? 0.34 : 0.25;
-      this.bloomPass.radius = high ? 0.28 : 0.22;
+    if (qualityChanged) {
+      this.disposeComposer();
+      this.resize();
     }
-    if (qualityChanged) this.resize();
   }
 
   applyPerfTier(profile: TierProfile): void {
     const prev = this.perfProfile;
     this.perfProfile = profile;
-    if (!this.canBloom()) {
+    // Rebuild lazily with the new pass list and mip sizes, even at unchanged DPR.
+    if (prev.tier !== profile.tier || prev.bloomScale !== profile.bloomScale) {
       this.disposeComposer();
-    } else if (this.bloomPass) {
-      const high = this.quality === 'high' && profile.tier === 0;
-      this.bloomPass.threshold = high ? 0.95 : 1.00;
-      this.bloomPass.strength = high ? 0.34 : 0.25;
-      this.bloomPass.radius = high ? 0.28 : 0.22;
-      this.bloomPass.setResolutionScale(profile.bloomScale, this.composerWidth, this.composerHeight);
     }
-    if (prev.dprCap !== profile.dprCap || prev.shadows !== profile.shadows) {
+    if (prev.dprCap !== profile.dprCap || prev.shadows !== profile.shadows || prev.shadowSize !== profile.shadowSize) {
       this.resize();
+      // The scene builders own the lights and release outdated shadow targets.
+      if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
     }
   }
 
   getCanvasSize(): { width: number; height: number } {
     return { width: this.width, height: this.height };
+  }
+
+  getMaxAnisotropy(): number {
+    return this.renderer.capabilities.getMaxAnisotropy();
   }
 
   private readInsets(): SafeAreaInsets {
@@ -699,7 +689,7 @@ export class SceneManager extends PlayfieldProjection {
     if (width !== this.width || height !== this.height) this.customRect = undefined;
     this.width = width;
     this.height = height;
-    const qualityCap = this.mobile || this.quality === 'low' ? 1 : this.quality === 'high' ? 1.25 : 1.0;
+    const qualityCap = this.mobile || this.quality === 'low' ? 1 : this.quality === 'high' ? 2.0 : 1.5;
     const cap = Math.min(qualityCap, this.perfProfile.dprCap);
     const dpr = Math.min(window.devicePixelRatio || 1, cap);
     const wantShadows = !this.mobile && this.quality !== 'low' && this.perfProfile.shadows;
@@ -726,11 +716,17 @@ export class SceneManager extends PlayfieldProjection {
   private applyRect(rect: PlayfieldRect): void {
     this.configureProjection(this.width, this.height, rect);
     if (this.contextLost || this.disposed) return;
+    this.setScreenRect(rect);
+  }
+
+  private setScreenRect(rect: PlayfieldRect): void {
     const bottom = this.height - rect.y - rect.height;
-    // WebGL uses a bottom-left origin. Three applies DPR to both calls.
+    // r174 restores these CSS bounds (floored after DPR) whenever a pass binds
+    // the default framebuffer. Offscreen targets have independent full bounds.
     this.renderer.setViewport(rect.x, bottom, rect.width, rect.height);
     this.renderer.setScissor(rect.x, bottom, rect.width, rect.height);
     this.renderer.setScissorTest(true);
+    this.renderer.setRenderTarget(null);
   }
 
   addCameraShake(strength: number, duration = 0.25): void {
@@ -783,60 +779,83 @@ export class SceneManager extends PlayfieldProjection {
       return false;
     }
     const dpr = this.renderer.getPixelRatio();
-    const physW = Math.max(1, Math.round(rect.width * dpr));
-    const physH = Math.max(1, Math.round(rect.height * dpr));
-    const high = this.quality === 'high' && this.perfProfile.tier === 0;
-    const threshold = high ? 0.95 : 1.00;
-    const strength = high ? 0.34 : 0.25;
-    const radius = high ? 0.28 : 0.22;
-    const bloomScale = this.perfProfile.bloomScale;
-    if (this.composer && this.bloomPass) {
-      this.bloomPass.threshold = threshold;
-      this.bloomPass.strength = strength;
-      this.bloomPass.radius = radius;
-      this.bloomPass.setResolutionScale(bloomScale, physW, physH);
-      if (this.composerWidth !== physW || this.composerHeight !== physH) {
-        this.composer.setSize(physW, physH);
-        this.composerWidth = physW;
-        this.composerHeight = physH;
-      }
-      return true;
-    }
-    this.disposeComposer();
+    // Match setRenderTarget(null) and the drawing buffer, including fractional DPR.
+    const physW = Math.max(1, Math.floor(rect.width * dpr));
+    const physH = Math.max(1, Math.floor(rect.height * dpr));
+    if (this.composer && this.composerWidth === physW && this.composerHeight === physH) return true;
+
+    const caps = this.renderer.capabilities;
+    const samples = !this.msaaFailed && caps.isWebGL2 ? Math.min(4, caps.maxSamples || 4) : 0;
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
     try {
-      const baseTarget = new THREE.WebGLRenderTarget(physW, physH, {
-        type: THREE.HalfFloatType, format: THREE.RGBAFormat,
-        depthBuffer: true, stencilBuffer: false,
-      });
-      const composer = new EffectComposer(this.renderer, baseTarget);
-      // baseTarget is already sized in physical pixels; keep pixelRatio=1 so addPass/setSize never double DPR.
-      composer.setPixelRatio(1);
-      const renderPass = new RenderPass(this.scene, this.camera);
-      const overlayPass = new OverlayCallbackPass();
-      const bloomPass = new ScaledUnrealBloomPass(new THREE.Vector2(physW, physH), strength, radius, threshold, bloomScale);
-      (bloomPass.highPassUniforms as Record<string, THREE.IUniform>).smoothWidth.value = 0.14;
-      bloomPass.compositeMaterial.uniforms.bloomFactors.value = BLOOM_FACTORS;
-      const frame = { rect: this.rect, bottom: 0 };
-      const outputPass = new PlayfieldOutputPass(() => {
-        if (this.outputFrameOverride) return this.outputFrameOverride;
-        frame.rect = this.rect;
-        frame.bottom = this.height - this.rect.y - this.rect.height;
-        return frame;
-      });
-      composer.addPass(renderPass);
-      composer.addPass(overlayPass);
-      composer.addPass(bloomPass);
-      composer.addPass(outputPass);
-      this.composer = composer;
-      this.renderPass = renderPass;
-      this.overlayPass = overlayPass;
-      this.bloomPass = bloomPass;
-      this.outputPass = outputPass;
+      if (this.composer) {
+        // EffectComposer forwards the physical size to every pass, including SMAA.
+        this.composer.setSize(physW, physH);
+      } else {
+        // MAX_SAMPLES alone does not guarantee multisampled half-float color + depth.
+        if (samples > 0) {
+          for (const format of [gl.RGBA16F, gl.DEPTH_COMPONENT24]) {
+            const supported: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES);
+            if (!supported.includes(samples)) throw new Error('Unsupported HDR sample count');
+          }
+        }
+        const baseTarget = new THREE.WebGLRenderTarget(physW, physH, {
+          type: THREE.HalfFloatType, format: THREE.RGBAFormat,
+          depthBuffer: true, stencilBuffer: false, samples,
+        });
+        const composer = this.composer = new EffectComposer(this.renderer, baseTarget);
+        composer.setPixelRatio(1);
+        // Keep the scene in the MSAA target. Only SMAA needs the other buffer,
+        // which holds a full-resolution, already tone-mapped image without depth.
+        composer.swapBuffers();
+        composer.writeBuffer.samples = 0;
+        composer.writeBuffer.depthBuffer = false;
+        const high = this.quality === 'high' && this.perfProfile.tier === 0;
+        this.renderPass = new RenderPass(this.scene, this.camera);
+        this.overlayPass = new OverlayCallbackPass();
+        this.bloomPass = new ScaledUnrealBloomPass(
+          new THREE.Vector2(physW, physH), high ? 0.34 : 0.25, high ? 0.32 : 0.24,
+          high ? 0.92 : 1.00, this.perfProfile.bloomScale,
+        );
+        (this.bloomPass.highPassUniforms as Record<string, THREE.IUniform>).smoothWidth.value = 0.16;
+        this.bloomPass.compositeMaterial.uniforms.bloomFactors.value = BLOOM_FACTORS;
+        this.outputPass = new OutputPass();
+        // With SMAA, two swaps return the scene target to readBuffer. Otherwise output goes straight to screen.
+        this.outputPass.needsSwap = high;
+        composer.addPass(this.renderPass);
+        composer.addPass(this.overlayPass);
+        composer.addPass(this.bloomPass);
+        composer.addPass(this.outputPass);
+        if (high) {
+          this.smaaPass = new PlayfieldSMAAPass(physW, physH);
+          composer.addPass(this.smaaPass);
+        }
+      }
+
+      // Three allocates framebuffer attachments lazily. Bind and check them before
+      // the first draw at each size so a failed MSAA allocation cannot reach a pass.
+      const previous = this.renderer.getRenderTarget();
+      try {
+        const targets = [this.composer.readBuffer];
+        if (this.smaaPass) targets.push(this.composer.writeBuffer, this.smaaPass.edgesRT, this.smaaPass.weightsRT);
+        for (const target of targets) {
+          this.renderer.setRenderTarget(target);
+          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+            throw new Error('Incomplete postprocessing framebuffer');
+          }
+        }
+      } finally {
+        this.renderer.setRenderTarget(previous);
+      }
       this.composerWidth = physW;
       this.composerHeight = physH;
       return true;
     } catch {
       this.disposeComposer();
+      if (samples > 0) {
+        this.msaaFailed = true;
+        return this.ensureComposer(rect);
+      }
       this.bloomFailed = true;
       return false;
     }
@@ -847,22 +866,52 @@ export class SceneManager extends PlayfieldProjection {
     this.overlayPass?.dispose();
     this.bloomPass?.dispose();
     this.outputPass?.dispose();
+    this.smaaPass?.dispose();
     this.composer?.dispose();
     this.renderPass = undefined;
     this.overlayPass = undefined;
     this.bloomPass = undefined;
     this.outputPass = undefined;
+    this.smaaPass = undefined;
     this.composer = undefined;
     this.composerWidth = this.composerHeight = 0;
+  }
+
+  private renderFrame(
+    scene: THREE.Scene, camera: THREE.PerspectiveCamera, rect: PlayfieldRect,
+    afterScene: (() => void) | undefined, updateShadow: boolean,
+  ): void {
+    const r = this.renderer;
+    if (updateShadow && r.shadowMap.enabled) r.shadowMap.needsUpdate = true;
+    this.setScreenRect(rect);
+    r.setScissorTest(false);
+    r.clear();
+    r.setScissorTest(true);
+    try {
+      if (this.ensureComposer(rect)) {
+        this.renderPass!.scene = scene;
+        this.renderPass!.camera = camera;
+        this.overlayPass!.callback = afterScene;
+        this.composer!.render();
+      } else {
+        r.render(scene, camera);
+        afterScene?.();
+      }
+    } finally {
+      if (this.overlayPass) this.overlayPass.callback = undefined;
+      if (this.renderPass) {
+        this.renderPass.scene = this.scene;
+        this.renderPass.camera = this.camera;
+      }
+      this.setScreenRect(this.rect);
+    }
   }
 
   /** Render an isolated full-viewport diorama stage without disturbing combat PlayfieldProjection or R. */
   renderCustomStage(stageScene: THREE.Scene, stageCamera: THREE.PerspectiveCamera, afterScene?: () => void, updateShadow = false): void {
     if (this.contextLost || this.disposed) return;
     if (this.restoreProbe) this.ensureEnvironment();
-    const fullRect: PlayfieldRect = { x: 0, y: 0, width: Math.max(1, this.width), height: Math.max(1, this.height) };
-    const combatRect = this.getPlayfieldRect();
-    const combatBottom = this.height - combatRect.y - combatRect.height;
+    const fullRect = { x: 0, y: 0, width: this.width, height: this.height };
     const aspect = fullRect.width / fullRect.height;
     if (Math.abs(stageCamera.aspect - aspect) > 1e-4) {
       stageCamera.aspect = aspect;
@@ -871,42 +920,7 @@ export class SceneManager extends PlayfieldProjection {
     if (this.envRT && stageScene.environment !== this.envRT.texture) {
       stageScene.environment = this.envRT.texture;
     }
-    const r = this.renderer;
-    if (updateShadow && r.shadowMap.enabled) r.shadowMap.needsUpdate = true;
-    if (this.ensureComposer(fullRect)) {
-      this.renderPass!.scene = stageScene;
-      this.renderPass!.camera = stageCamera;
-      this.overlayPass!.callback = afterScene;
-      this.outputFrameOverride = { rect: fullRect, bottom: 0 };
-      r.setScissorTest(false);
-      try {
-        this.composer!.render();
-      } finally {
-        this.outputFrameOverride = undefined;
-        this.overlayPass!.callback = undefined;
-        this.renderPass!.scene = this.scene;
-        this.renderPass!.camera = this.camera;
-        r.setRenderTarget(null);
-        r.setViewport(combatRect.x, combatBottom, combatRect.width, combatRect.height);
-        r.setScissor(combatRect.x, combatBottom, combatRect.width, combatRect.height);
-        r.setScissorTest(true);
-      }
-      return;
-    }
-    r.setRenderTarget(null);
-    r.setScissorTest(false);
-    r.clear();
-    r.setViewport(0, 0, fullRect.width, fullRect.height);
-    r.setScissor(0, 0, fullRect.width, fullRect.height);
-    r.setScissorTest(true);
-    try {
-      r.render(stageScene, stageCamera);
-      afterScene?.();
-    } finally {
-      r.setViewport(combatRect.x, combatBottom, combatRect.width, combatRect.height);
-      r.setScissor(combatRect.x, combatBottom, combatRect.width, combatRect.height);
-      r.setScissorTest(true);
-    }
+    this.renderFrame(stageScene, stageCamera, fullRect, afterScene, updateShadow);
   }
 
   render(afterScene?: () => void, updateShadow = false): void {
@@ -914,36 +928,7 @@ export class SceneManager extends PlayfieldProjection {
     if (this.restoreProbe) this.ensureEnvironment();
     if (!this.targetUpdated && this.shakeDuration) this.advanceCamera();
     this.targetUpdated = false;
-    const rect = this.rect;
-    const bottom = this.height - rect.y - rect.height;
-    const r = this.renderer;
-    if (updateShadow && r.shadowMap.enabled) r.shadowMap.needsUpdate = true;
-    if (this.ensureComposer(rect)) {
-      this.renderPass!.scene = this.scene;
-      this.renderPass!.camera = this.camera;
-      this.outputFrameOverride = undefined;
-      this.overlayPass!.callback = afterScene;
-      // Disable scissor so offscreen linear HDR & bloom targets draw across their full dimensions.
-      r.setScissorTest(false);
-      try {
-        this.composer!.render();
-      } finally {
-        this.overlayPass!.callback = undefined;
-        r.setRenderTarget(null);
-        r.setViewport(rect.x, bottom, rect.width, rect.height);
-        r.setScissor(rect.x, bottom, rect.width, rect.height);
-        r.setScissorTest(true);
-      }
-      return;
-    }
-    r.setRenderTarget(null);
-    r.setScissorTest(false);
-    r.clear();
-    r.setViewport(rect.x, bottom, rect.width, rect.height);
-    r.setScissor(rect.x, bottom, rect.width, rect.height);
-    r.setScissorTest(true);
-    r.render(this.scene, this.camera);
-    afterScene?.();
+    this.renderFrame(this.scene, this.camera, this.rect, afterScene, updateShadow);
   }
 
   dispose(): void {
