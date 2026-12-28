@@ -63,7 +63,7 @@ function raidLoadout(state: AuthorizationState) {
     bringIn: new Set(raid.bringIn.map(b => b.item.uid)),
   }).combat;
   const links = state.links ?? run.links;
-  const options = { capacities: links.map(l => l.capacity), lockedRootUid: 'starter',
+  const options = { capacities: links.map(l => l.capacity),
     owned: state.modules ?? [...links.flatMap(l => l.slots), ...run.pool] };
   // Existing bindings may have become saturated since the last gear change.
   const previous = state.previousCompilation ?? compileLinks(links,rules,options);

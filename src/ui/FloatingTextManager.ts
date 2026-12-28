@@ -48,6 +48,7 @@ const maxVisible = 48;
 
 function textFor(hit: Hit): string {
   const { kind, isKill } = hit.event;
+  if (kind === 'reaction') return hit.event.recipeLabel ?? '';
   if (kind === 'triune' && hit.event.recipeLabel) return hit.event.recipeLabel;
   if (kind === 'triune' || kind === 'fusion' || kind === 'break') return names[kind];
   const value = Math.round(hit.amount);
@@ -83,11 +84,13 @@ export class FloatingTextManager {
   private add(event: FloatingTextEvent, tick: number): void {
     const { kind, isCrit, isKill, targetUid, damageType } = event;
     const tier = kind === 'break' || kind === 'triune' || kind === 'fusion' ? 0
+      : kind === 'reaction' ? 1
       : kind === 'shield' || kind === 'heal' ? 2 : isCrit || event.tier === 1 ? 1 : 3;
     const amount = kind === 'shield' && event.absorbed > 0 ? event.absorbed : event.amount;
-    if (tier > 0 && !(amount > 0)) return;
+    if (tier > 0 && kind !== 'reaction' && !(amount > 0)) return;
+    if (kind === 'reaction' && !event.recipeLabel) return;
     // Multiplication keeps fractional tick thresholds exact. Never extend a window on merge.
-    const key = !isKill && (tier === 3 || tier === 2) ? JSON.stringify([targetUid, kind, damageType]) : null;
+    const key = kind !== 'reaction' && !isKill && (tier === 3 || tier === 2) ? JSON.stringify([targetUid, kind, damageType]) : null;
     const previous = key && this.merging.get(key);
     if (previous && (tick - previous.born) * 100 < (kind === 'heal' ? 28 : 24) * 60) {
       previous.amount += amount;

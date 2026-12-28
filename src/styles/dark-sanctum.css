@@ -536,3 +536,98 @@ body, #app { overflow: hidden; background: var(--ds-bg-void); }
     bottom: calc(var(--ds-sab) + 144px);
   }
 }
+
+.ds-el-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  color: #111;
+  background: #d8d4cc;
+  vertical-align: middle;
+}
+.ds-el-badge[data-element="fire"] { background: #ff7a45; color: #1b0a04; }
+.ds-el-badge[data-element="water"] { background: #4cc9ff; color: #041822; }
+.ds-el-badge[data-element="ice"] { background: #a8f0ff; color: #062129; }
+.ds-el-badge[data-element="lightning"] { background: #c5a3ff; color: #160a2a; }
+
+.ds-chains-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ds-chains-head h2 { margin-bottom: 0; }
+.ds-auto-arrange { white-space: nowrap; }
+
+.ds-reaction-synergy {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--ds-border-subtle);
+  background: rgba(18, 16, 24, 0.72);
+  border-radius: 6px;
+}
+.ds-reaction-synergy-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.ds-reaction-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.ds-reaction-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-size: 13px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.ds-reaction-guide {
+  margin-top: 12px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: rgba(16, 14, 22, 0.65);
+  font-size: 13px;
+}
+.ds-reaction-guide summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ds-accent-bronze);
+  padding: 4px 0;
+}
+.ds-reaction-guide-grid {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+.ds-reaction-guide-row {
+  display: grid;
+  grid-template-columns: auto minmax(88px, auto) 1fr;
+  align-items: center;
+  gap: 8px;
+}
+.ds-triune-head { margin-top: 8px; }
+.ds-upgrade-rx {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #8be0b0;
+}

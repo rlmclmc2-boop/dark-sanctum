@@ -45,16 +45,20 @@ describe('V2 departure and progression (01 sections 1, 2, 7)', () => {
     expect(run.links[0].slots).toEqual([{ uid: 'starter', id: 'core_ember' }]);
     const compiled = compileLinks(run.links);
     expect(compiled.ok).toBe(true);
-    for (const remove of [true, false]) {
-      const draft = structuredClone(run.links);
-      if (remove) draft[0].slots.length = 0;
-      else draft[0].slots[0].id = 'core_meteor';
-      expect(compileLinks(draft).ok).toBe(false);
-      expect(() => sanctuaryAction(fresh, { kind: 'editLinks', links: draft, pool: [] })).toThrow();
-      const tampered = structuredClone(fresh);
-      tampered.permanent.starter = draft;
-      expect(() => startRaid(tampered, departure)).toThrow();
-    }
+    const empty = structuredClone(run.links);
+    empty[0].slots.length = 0;
+    expect(compileLinks(empty).ok).toBe(false);
+    expect(() => sanctuaryAction(fresh, { kind: 'editLinks', links: empty, pool: [] })).toThrow();
+    const tampered = structuredClone(fresh);
+    tampered.permanent.starter = empty;
+    expect(() => startRaid(tampered, departure)).toThrow();
+
+    const replaced = structuredClone(run.links);
+    replaced[0].slots[0].id = 'core_meteor';
+    expect(compileLinks(replaced).ok).toBe(true);
+    const swapped = sanctuaryAction(fresh, { kind: 'editLinks', links: replaced, pool: [] });
+    expect(swapped.permanent.starter[0].slots[0].id).toBe('core_meteor');
+    expect(startRaid(swapped, departure).run.links[0].slots[0].id).toBe('core_meteor');
 
     const inputs = { petId: save.activeRaid!.petId, meta: save.permanent.meta };
     const { combat, utility } = computeStats(inputs);

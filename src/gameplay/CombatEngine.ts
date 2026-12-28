@@ -1,7 +1,7 @@
 import {
   CATACLYSMS, activeShred, applyReactionStatus, clearTriune, distanceSquaredXZ, elementalState, expireElements,
   reactionDisplacement, resolveElementHit, resolveEntityHit, singularitySnapshot, tickElectroCharged,
-  type ReactionCredit, type ReactionResult, type TriggerBinding,
+  type BinaryReaction, type Cataclysm, type ReactionCredit, type ReactionResult, type TriggerBinding,
 } from '../systems';
 import type {
   ArenaLayout, AuraElement, CastIdentity, CombatEntity, CombatStats, DamageType, ElementalState, EnemyTier,
@@ -22,6 +22,7 @@ export interface CombatPorts {
   onDamage: (unit: CombatEntity, owner: ProjectileOwner, hit: EntityHit, critical: boolean, type: DamageType, source?: Vec2) => void;
   onPoise: (unit: CombatEntity, loss: number, until: number) => void;
   onHeal?: (amount: number) => void;
+  onReaction?: (unit: CombatEntity, reaction: BinaryReaction | Cataclysm, amplification: number, damageType: DamageType) => void;
   onTriune?: (unit: CombatEntity, recipe: string) => void;
   emitVfx?: (event: RenderVfxEvent) => void;
 }
@@ -71,8 +72,8 @@ export const colorOf = (type: DamageType) => ({
   physical: 0xf4eee4, arcane: 0xc96dff, dark: 0xb485de, poison: 0x96d668,
 })[type];
 
-export function effect(kind: string, point: Vec2, radius: number, element: DamageType, end?: Vec2): RenderVfxEvent {
-  return { kind, ...point, y: 0, yaw: 0, radius, endX: end?.x ?? null, endZ: end?.z ?? null,
+export function effect(kind: string, point: Vec2, radius: number, element: DamageType, end?: Vec2, y = 0.85): RenderVfxEvent {
+  return { kind, ...point, y, yaw: 0, radius, endX: end?.x ?? null, endZ: end?.z ?? null,
     element, color: colorOf(element), scale: 1, duration: 0, label: null };
 }
 
@@ -254,7 +255,7 @@ export class CombatEngine {
     for (const unit of this.targets(center, packet.radius)) {
       this.packet(attack, packet, unit, center, direction(center, unit.positionXZ));
     }
-    this.ports.emitVfx?.(effect('duo_aftershock', center, packet.radius, 'fire'));
+    this.ports.emitVfx?.(effect('duo_aftershock', center, packet.radius, 'fire', undefined, 0));
   }
 
   hit(attack: Attack, unit: CombatEntity, dir: Vec2, wave?: Set<string>, contact?: Vec2) {
@@ -289,8 +290,10 @@ export class CombatEngine {
     if (result.reaction) {
       if (!environment) this.ports.signal({ ...signal, kind: 'reaction', reaction: result });
       const recipe = result.reaction;
-      if (recipe === 'thermal_burst' || recipe === 'plasma_storm' || recipe === 'absolute_zero'
-        || recipe === 'prismatic_annihilation') this.ports.onTriune?.(unit, CATACLYSMS[recipe].name);
+      const isTriune = recipe === 'thermal_burst' || recipe === 'plasma_storm' || recipe === 'absolute_zero'
+        || recipe === 'prismatic_annihilation';
+      if (isTriune) this.ports.onTriune?.(unit, CATACLYSMS[recipe].name);
+      else if (!environment) this.ports.onReaction?.(unit, recipe, result.amplification, attack.damageType);
       const targetUids = new Set(recipe === 'plasma_storm' ? [] : [unit.uid]);
       for (const packet of result.packets) {
         const victims = this.targets(point, packet.radius).slice(0, packet.maxTargets);

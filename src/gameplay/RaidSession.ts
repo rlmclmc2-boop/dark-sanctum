@@ -108,6 +108,21 @@ export class RaidSession {
         this.horde.ai.projectileLoss(owner, this.hit(owner, unit, raw, type, false, source, cause)),
       onPoise: (unit, amount, until) => this.horde.poise(unit, amount, this.run.tick, until),
       onHeal: amount => this.text(this.player, 'heal', 2, amount),
+      onReaction: (unit, reaction, amplification, attackType) => {
+        const amp = amplification.toFixed(1);
+        const map: Record<string, [string, DamageType]> = {
+          vaporize: ['蒸发 ×' + amp, attackType === 'fire' || attackType === 'water' ? attackType : 'water'],
+          melt: ['融化 ×' + amp, 'fire'],
+          melt_shatter: ['融化碎冰 ×' + amp, 'fire'],
+          freeze: ['冻结', 'ice'],
+          shatter: ['碎冰', 'ice'],
+          electro_charged: ['感电连锁', 'lightning'],
+          overload: ['超载爆退', 'fire'],
+          superconduct: ['超导破甲', 'ice'],
+        };
+        const entry = map[reaction];
+        if (entry) this.text(unit, 'reaction', 1, 0, entry[1], false, 0, { recipeLabel: entry[0] });
+      },
       onTriune: (unit, recipeLabel) => this.text(unit, 'triune', 0, 0, null, false, 0, { recipeLabel }),
       onFusion: unit => {
         this.text(unit, 'fusion', 0, 0);
@@ -146,7 +161,7 @@ export class RaidSession {
   edit(links: SpellLink[]) {
     const owned = [...this.run.links.flatMap(link => link.slots), ...this.run.pool];
     const compiled = compileLinks(links, this.stats.rules, { capacities: this.run.links.map(l => l.capacity),
-      lockedRootUid: 'starter', owned, previous: this.vm.compiled, stats: this.stats.combat });
+      owned, previous: this.vm.compiled, stats: this.stats.combat });
     ensure(compiled.ok, '法阵编排无效');
     const used = new Set(links.flatMap(l => l.slots.map(m => m.uid)));
     this.run.links = links;

@@ -154,6 +154,7 @@ export class HudOverlay {
     this.stats.hidden = !!text;
   });
   private readonly hints: HTMLElement[] = [];
+  private readonly auraBadges: HTMLElement[] = [];
   private readonly abort = new AbortController();
   private readonly reduced = matchMedia('(prefers-reduced-motion: reduce)');
   private readonly landscape = matchMedia('(orientation: landscape) and (max-height: 500px)');
@@ -597,9 +598,64 @@ export class HudOverlay {
       if (box.width && box.height) blocked.push(box);
     }
     this.placeHints(hints, blocked);
+    this.placeAuraBadges(world?.entities ?? [], project, r);
     this.floatingText.update({ sessionId: this.session, tick, project, rect: r, obstacles: blocked,
       importantTargets: important, heroUid: player?.uid ?? '', reducedMotion: this.reduced.matches ||
         !!this.settings?.reducedMotion || !!this.root.closest('[data-reduced-motion="true"]') });
+  }
+
+  private placeAuraBadges(entities: readonly RenderEntitySnapshot[], project: ProjectPoint, rect: HudRect) {
+    const auraMeta: Record<'fire' | 'water' | 'ice' | 'lightning' | 'frozen', string> = {
+      fire: '火', water: '水', ice: '冰', lightning: '雷', frozen: '冻',
+    };
+    const px = this.world?.player.x ?? 0, pz = this.world?.player.z ?? 0;
+    const candidates: { e: RenderEntitySnapshot; labels: (keyof typeof auraMeta)[]; score: number; x: number; y: number }[] = [];
+    for (const e of entities) {
+      if (e.faction !== 'enemy' || e.hpRatio <= 0) continue;
+      const tags: (keyof typeof auraMeta)[] = [];
+      if (e.freezeTint > 0) tags.push('frozen');
+      if (e.auras?.length) {
+        for (const a of e.auras) {
+          if (a === 'ice' && e.freezeTint > 0) continue;
+          tags.push(a);
+        }
+      }
+      if (!tags.length) continue;
+      const p = project(e.x, e.height + 0.35, e.z);
+      if (!p || p.x < rect.x + 12 || p.x > rect.x + rect.width - 12 || p.y < rect.y + 10 || p.y > rect.y + rect.height - 10) continue;
+      const dist = Math.hypot(e.x - px, e.z - pz);
+      const priority = e.kind === 'boss' ? -100 : e.isElite ? -50 : 0;
+      candidates.push({ e, labels: tags, score: priority + dist, x: Math.round(p.x), y: Math.round(p.y) });
+    }
+    candidates.sort((a, b) => a.score - b.score);
+    const limit = Math.min(24, candidates.length);
+    const placed: { x: number; y: number }[] = [];
+    let count = 0;
+    for (const c of candidates) {
+      if (count >= limit) break;
+      if (placed.some(pt => Math.abs(pt.x - c.x) < 28 && Math.abs(pt.y - c.y) < 18)) continue;
+      placed.push({ x: c.x, y: c.y });
+      const node = this.auraBadges[count] ??= (() => {
+        const div = element(this.labels, 'ds-enemy-auras');
+        div.setAttribute('aria-hidden', 'true');
+        return div;
+      })();
+      const sig = c.labels.join(',');
+      if (node.dataset.auras !== sig) {
+        node.dataset.auras = sig;
+        node.replaceChildren(...c.labels.map(key => {
+          const badge = document.createElement('span');
+          badge.className = 'ds-aura-pip';
+          badge.dataset.element = key;
+          badge.textContent = auraMeta[key];
+          return badge;
+        }));
+      }
+      node.hidden = false;
+      node.style.transform = 'translate3d(' + c.x + 'px,' + c.y + 'px,0) translate(-50%,-100%)';
+      count++;
+    }
+    for (let i = count; i < this.auraBadges.length; i++) this.auraBadges[i].hidden = true;
   }
 
   private blockEntity(e: Pick<RenderEntitySnapshot, 'x' | 'z' | 'height' | 'radius'>, project: ProjectPoint, blocked: HudRect[]) {

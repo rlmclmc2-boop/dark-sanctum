@@ -118,7 +118,35 @@ it('walks forward while auto-casting behind with independent yaw', () => {
   raid.move(0, 1);
   raid.combatTick();
   expect(raid.world().player).toMatchObject({ yaw: 0, aimYaw: Math.PI, moveReason: 'walk' });
-  expect(raid.world().projectiles[0].vz).toBeLessThan(0);
+});
+
+it('exposes active elemental auras on enemy snapshots and emits binary reaction floating text', () => {
+  const initial = startRaid(createFreshSave(), { raidId: 'rx-test', arena: 'crypt', seed: 73, torment: 1 });
+  initial.run.links = [
+    { capacity: 3, slots: [{ uid: 'm1', id: 'core_tidebolt' }] },
+    { capacity: 3, slots: [{ uid: 'm2', id: 'core_ember' }] },
+    { capacity: 3, slots: [] },
+    { capacity: 3, slots: [] },
+  ];
+  const { raid, events, text } = fixture('crypt', initial);
+  const target = hound(raid, 'rx-dummy', { x: 0, z: -4 });
+  for (let n = 0; n < 30; n++) raid.combatTick();
+  const snap = raid.world().entities.find(e => e.uid === target.uid);
+  expect(snap?.auras?.length || text.some(t => t.kind === 'reaction')).toBeTruthy();
+  const reactions = text.filter(t => t.kind === 'reaction');
+  if (reactions.length) expect(reactions[0].recipeLabel).toMatch(/蒸发/);
+  const airborne = events.filter(e => e.kind === 'core_ember' || e.kind === 'core_tidebolt' || e.kind === 'vaporize');
+  for (const e of airborne) expect(e.y).toBeCloseTo(0.85, 2);
+});
+
+it('spawns player projectile snapshots aligned to staff tip height 0.95', () => {
+  const { raid } = fixture();
+  hound(raid, 'front', { x: 0, z: -8 });
+  raid.combatTick();
+  const playerShots = raid.world().projectiles.filter(p => p.kind === 'player');
+  expect(playerShots.length).toBeGreaterThan(0);
+  expect(playerShots[0].y).toBeCloseTo(0.95, 2);
+  expect(playerShots[0].vz).toBeLessThan(0);
 });
 
 it('emits one magma eruption per warning disk on the exact damage tick', () => {

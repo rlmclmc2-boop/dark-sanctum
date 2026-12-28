@@ -56,7 +56,7 @@ export function checkStarter(p: PermanentState, items = p.stash) {
     && p.starter.every(c => c.capacity === (size ? 4 : 3) && Array.isArray(c.slots))
     && Array.isArray(p.starterPool), '法阵容量不符');
   const modules = [...p.starter.flatMap(c => c.slots), ...p.starterPool];
-  ensure(modules.length <= 1 + (p.meta.starter ?? 0) && p.starter[0].slots[0]?.uid === 'starter'
+  ensure(modules.length >= 1 && modules.length <= 1 + (p.meta.starter ?? 0)
     && modules.every(m => isModuleInstance(m) && MODULE_BY_ID[m.id].kind !== 'modifier')
     && new Set(modules.map(m => m.uid)).size === modules.length, '起手模块或自选数量无效');
   ensure(compileLinks(p.starter, rules).ok, '起手法阵无效');

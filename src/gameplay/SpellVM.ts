@@ -381,7 +381,9 @@ export class SpellVM {
             period: 24, remaining: 1 + seg.extraPulses });
           this.pull(point, radius);
         } else {
-          this.opts.emitVfx?.(effect(def.id, point, radius, attack.damageType));
+          const groundSpell = def.id === 'core_rain' || def.id === 'core_gravity' || def.id === 'core_meteor'
+            || def.id === 'core_thunderpillar' || def.id === 'core_frostnova';
+          this.opts.emitVfx?.(effect(def.id, point, radius, attack.damageType, undefined, groundSpell ? 0 : 0.85));
           const delay = def.delayTicks ?? 0;
           if (!delay) this.area(source, point, radius, dir, wave);
           const remaining = Number(delay > 0) + seg.extraPulses;
@@ -402,7 +404,8 @@ export class SpellVM {
       for (let jump = 0; jump <= segment.chains && target?.alive; jump++) {
         const next = { ...target.positionXZ };
         visited.add(target.uid);
-        this.opts.emitVfx?.(effect('core_chainlightning', point, radius, attack.damageType, next));
+        this.opts.emitVfx?.(effect('core_chainlightning', point, radius, attack.damageType, next,
+          jump === 0 && point === this.opts.player.positionXZ ? 0.92 : 0.85));
         this.combat.hit(attack, target, direction(point, next), wave);
         point = next;
         if (jump < segment.chains) target = this.combat.targets(point, radius)
@@ -421,7 +424,7 @@ export class SpellVM {
     else {
       const radius = segment.spell.radius!;
       this.opts.emitVfx?.(effect(segment.spell.id === 'sum_imp' ? 'core_ember' : 'core_frostnova',
-        origin, radius, attack.damageType));
+        origin, radius, attack.damageType, undefined, segment.spell.id === 'sum_imp' ? 0.85 : 0));
       this.area(attack, origin, radius, dir, new Set());
       if (!micro && segment.spell.id === 'sum_imp') this.duo('duo_shrapnel', attack, origin, { x: 1, z: 0 });
     }
@@ -759,7 +762,7 @@ export class SpellVM {
         const radius = shot.impact.explosionRadius ?? 0;
         if (radius) this.area(attack, shot.positionXZ, radius, shot.direction, wave, target);
         else this.combat.hit(attack, target, shot.direction, wave, shot.positionXZ);
-        this.opts.emitVfx?.(effect(effectId, shot.positionXZ, radius || shot.radius, attack.damageType));
+        this.opts.emitVfx?.(effect(effectId, shot.positionXZ, radius || shot.radius, attack.damageType, undefined, 0.85));
       }
       if (shot.remaining < 1e-10 || hostile) return this.terminate(shot);
       if (shot.pierceCount > 0) shot.pierceCount--;
@@ -775,7 +778,7 @@ export class SpellVM {
 
   get projectiles(): RenderProjectileSnapshot[] {
     return this.shots.map(shot => ({
-      uid: shot.uid, kind: shot.owner.kind, ...shot.positionXZ, y: 0.72,
+      uid: shot.uid, kind: shot.owner.kind, ...shot.positionXZ, y: shot.owner.faction === 'ally' ? 0.95 : 0.78,
       vx: shot.direction.x * shot.speed, vz: shot.direction.z * shot.speed, radius: shot.radius,
       scale: 1, element: shot.impact.damageType, color: colorOf(shot.impact.damageType),
     }));

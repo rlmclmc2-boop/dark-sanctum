@@ -1,5 +1,5 @@
 import type {
-  BossHudSnapshot, BossId, CombatEntity, DamageType, EnemyTier, ProjectileOwner,
+  AuraElement, BossHudSnapshot, BossId, CombatEntity, DamageType, EnemyTier, ProjectileOwner,
   RenderEntitySnapshot, RenderTelegraphSnapshot, RenderVfxEvent, Vec2,
 } from '../types/game';
 import {
@@ -11,6 +11,7 @@ import { effect } from './CombatEngine';
 import type { SpatialIndex } from './SpatialIndex';
 
 export type EliteAffix = keyof typeof affixes;
+const auraOrder = ['fire', 'water', 'ice', 'lightning'] as const satisfies readonly NonNullable<AuraElement>[];
 export type EnemyTemplate = keyof typeof ENEMY_DEFS;
 type BossPart = (typeof BOSS_DEFS)[BossId]['parts'][number];
 export interface EnemyUnit extends CombatEntity {
@@ -428,6 +429,10 @@ export class EnemyAI {
       const def = u.part ?? (u.kind === 'boss' ? BOSS_DEFS[u.templateId as BossId] : ENEMY_DEFS[u.templateId as EnemyTemplate]);
       const isElite = u.tier === 'elite';
       const frozen = loaded(u, tick, 'frozen');
+      const auras = auraOrder.filter(element => {
+        const gauge = u.aura[element];
+        return gauge && gauge.expiry > tick && gauge.units100 > 0;
+      });
       result.push({
         uid: u.uid, kind: u.kind, faction: u.faction, assetId: def.assetId, height: def.height,
         x: u.positionXZ.x, z: u.positionXZ.z, yaw: u.yaw, radius: u.radius,
@@ -441,6 +446,7 @@ export class EnemyAI {
         moveReason: u.spawnTick === tick ? 'spawn' : this.index.movement.get(u.bossUid ?? u.uid),
         bossUid: u.bossUid ?? null, partUid: u.partUid ?? null,
         poiseRatio: u.poise === undefined ? null : u.poise / BOSS_POISE.max,
+        ...(auras.length ? { auras } : {}),
       });
     }
     return result;

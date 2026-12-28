@@ -170,11 +170,6 @@ export function compileLinks(links: readonly SpellLink[], rules: RuleOverrides =
       (options.capacities && links.length !== options.capacities.length)) {
     return { ok: false, chains: [], errors: [{ chain: 0, slot: 0, reason: '法阵链数不合法' }], warnings };
   }
-  const locked = options.lockedRootUid ?? options.previous?.chains[0]?.segments[0]?.uid;
-  if (links[0]?.slots?.[0]?.id !== 'core_ember' ||
-      (locked !== undefined && links[0]?.slots?.[0]?.uid !== locked)) {
-    errors.push({ chain: 0, slot: 0, reason: '第一链首格必须保留主动余烬火球' });
-  }
   for (let chain = 0; chain < links.length; chain++) {
     const link: SpellLink = links[chain];
     const fail = (slot: number, reason: string) => errors.push({ chain, slot, reason });
@@ -228,6 +223,9 @@ export function compileLinks(links: readonly SpellLink[], rules: RuleOverrides =
     }, previous?.find(s => s.uid === seg.uid && s.spell.id === seg.spell.id)));
     chains.push({ segments, bindings, passive });
   }
+  if (!chains.some(c => !c.passive && c.segments.length > 0)) {
+    errors.push({ chain: 0, slot: 0, reason: '法阵至少需要保留 1 个主动核心或召唤技能' });
+  }
   return errors.length ? { ok: false, errors, warnings, chains: [] } : { ok: true, errors: [], warnings, chains };
 }
 
@@ -243,8 +241,7 @@ export function detachMobius(links: readonly SpellLink[]) {
 }
 
 export function echoSource(compilation: Compilation) {
-  const first = compilation.chains[0];
-  return first && !first.passive && first.segments[0]?.spell.kind === 'core' ? first.segments[0] : null;
+  return compilation.chains.find(c => !c.passive && c.segments[0]?.spell.kind === 'core')?.segments[0] ?? null;
 }
 
 export function duoEligible(id: DuoId, committed: Compilation, researched: boolean): boolean {
@@ -313,7 +310,7 @@ export function rollUpgrades(pool: UpgradePool, rng: () => number, reroll?: read
 }
 export function banUpgrade(pool: UpgradePool, current: readonly UpgradeChoice[], index: number, rng: () => number) {
   const choice = current[index];
-  if (pool.bans <= 0 || choice?.kind !== 'module' || choice.id === 'core_ember' || pool.banned.includes(choice.id)) {
+  if (pool.bans <= 0 || choice?.kind !== 'module' || pool.banned.includes(choice.id)) {
     throw new RangeError('该选项不可禁用');
   }
   const next = { ...pool, bans: pool.bans - 1, banned: [...pool.banned, choice.id] };

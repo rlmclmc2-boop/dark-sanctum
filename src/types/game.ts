@@ -319,6 +319,7 @@ export type RenderEntitySnapshot = DeepReadonly<{
   eliteAffixes?: readonly string[];
   attackEventId?: number;
   attackerAims?: readonly { uid: string; yaw: number; firing: boolean }[];
+  auras?: readonly NonNullable<AuraElement>[];
 }>;
 export type RenderProjectileSnapshot = DeepReadonly<{
   uid: string; kind: ProjectileOwner['kind']; element: DamageType | null;
@@ -344,7 +345,7 @@ export type RenderVfxEvent = DeepReadonly<{
   targetUids?: readonly string[];
 }>;
 export type FloatingTextEvent = DeepReadonly<{
-  id: string; tier: 0 | 1 | 2 | 3; kind: 'damage' | 'heal' | 'shield' | 'break' | 'fusion' | 'triune';
+  id: string; tier: 0 | 1 | 2 | 3; kind: 'damage' | 'heal' | 'shield' | 'break' | 'fusion' | 'triune' | 'reaction';
   damageType: DamageType | null; amount: number; x: number; y: number; z: number; targetUid: string;
   isCrit: boolean; isKill: boolean; absorbed: number;
   recipeLabel?: string;

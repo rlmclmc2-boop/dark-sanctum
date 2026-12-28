@@ -4,9 +4,10 @@ import {
 import { compileLinks, duoEligible } from '../systems/RuleCompiler';
 import { itemBonuses } from '../systems/StatCalculator';
 import type {
-  DeepReadonly, DuoId, EquipmentItem, EquipSlot, GameSettings, HudSnapshot, ModuleId, PetId,
+  DeepReadonly, DuoId, Element, EquipmentItem, EquipSlot, GameSettings, HudSnapshot, ModuleId, PetId,
   RaidRecap, RuleOverrides, SaveDataV2, StatKey, UpgradeChoice, VolatileRaid,
 } from '../types/game';
+import { elementOfModule, reactionHintsForElement } from './SpellEditor';
 import {
   button, el, formatStat, icon, itemFlags, itemName, moduleIcon, rarityName, segments, slotName, statName,
   type UIContext,
@@ -187,18 +188,35 @@ function levelUp(ctx: UIContext, index: number, select: (index: number) => void,
   cards.dataset.scroll = 'upgrade-list';
   cards.setAttribute('role', 'group');
   cards.setAttribute('aria-label', '选择本局强化');
+  const existingElements = new Set<Element>();
+  for (const link of ctx.hud.links) {
+    for (const m of link.slots) {
+      const elem = elementOfModule(m.id);
+      if (elem) existingElements.add(elem);
+    }
+  }
+  const elemNames: Record<Element, string> = { fire: '火', water: '水', ice: '冰', lightning: '雷' };
   choices.forEach((choice, i) => {
     const { name, effect, glyph } = choiceContent(choice);
     const card = key(button('', () => select(i), 'ds-upgrade-option'), 'offer-' + i);
     card.setAttribute('aria-pressed', String(i === index));
     const module = choice.kind === 'module' ? MODULE_BY_ID[choice.id] : undefined;
+    const elem = choice.kind === 'module' ? elementOfModule(choice.id) : null;
+    const rxHints = elem ? reactionHintsForElement(elem, existingElements) : [];
+    const badge = elem ? (() => {
+      const span = el('span', 'ds-el-badge', elemNames[elem]);
+      span.dataset.element = elem;
+      return span;
+    })() : null;
     const requirement = module?.kind === 'summon' ? '占用 ' + module.cost + ' 编制'
       : module?.kind === 'trigger' ? module.id === 'trig_cwdt' ? '需要首格' : module.id === 'trig_kill'
         ? '击杀触发，需置于两法术之间' : '需置于两法术之间'
       : module?.kind === 'modifier' ? '需要左侧法术' : '';
     card.append(el('span', 'ds-upgrade-symbol', glyph, choice.kind === 'duo' && '双重机制'),
-      el('strong', '', name), el('span', '', module ? '获得组件，需编入法阵' : '立即生效'),
+      el('strong', '', badge || '', badge ? ' ' : '', name),
+      el('span', '', module ? '获得组件，需编入法阵' : '立即生效'),
       el('span', 'ds-muted', requirement || effect));
+    if (rxHints.length > 0) card.append(el('span', 'ds-upgrade-rx', '可触发 ' + rxHints.map(r => r.name).join(' / ')));
     cards.append(card);
   });
   const detail = column('upgrade-detail');
@@ -214,8 +232,8 @@ function levelUp(ctx: UIContext, index: number, select: (index: number) => void,
     const { name, effect } = choiceContent(current);
     detail.append(note('获得' + name + '后，可暂停战斗并编入法阵。'), note(effect));
   }
-  const banReason = !bansLeft ? '本局禁用次数已用尽。' : current.kind !== 'module' || current.id === 'core_ember'
-    ? '只能禁用余烬火球以外的普通模块。' : undefined;
+  const banReason = !bansLeft ? '本局禁用次数已用尽。' : current.kind !== 'module'
+    ? '只能禁用普通模块。' : undefined;
   const rerollReason = rerollsLeft ? undefined : ctx.hud.utility.rerolls > 0 ? '本局重随次数已用尽' : '尚未解锁';
   const confirm = current.kind === 'expand' ? '扩展第 ' + (current.chain + 1) + ' 链'
     : (current.kind === 'module' ? '获得' : '选择 ') + choiceContent(current).name;

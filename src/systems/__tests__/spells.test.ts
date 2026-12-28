@@ -64,14 +64,21 @@ it('rejects illegal grammar, capacities, root replacement, holes and duplicate o
   }
   expect(compileLinks(build('mod_focus')).errors[0].reason).toBe('需要左侧法术');
   expect(compileLinks(build('core_rain','trig_minion','core_ember')).errors[0].reason).toBe('只能跟在召唤之后');
-  for (const first of [link(), link('sum_imp'), link('trig_cwdt','core_ember'), link('core_rain')]) {
+  for (const first of [link(), link('trig_cwdt','core_ember')]) {
     const parsed = compileLinks([first,link(),link(),link()]);
     expect(parsed.ok).toBe(false);
     expect(echoSource(parsed)).toBeNull();
   }
+  const summonRoot = compileLinks([link('sum_imp'),link(),link(),link()]);
+  expect(summonRoot.ok).toBe(true);
+  expect(echoSource(summonRoot)).toBeNull();
+  const secondChainCore = compileLinks([link(),link('core_rain'),link(),link()]);
+  expect(secondChainCore.ok).toBe(true);
+  expect(echoSource(secondChainCore)?.spell.id).toBe('core_rain');
   const substitute = build();
+  substitute[0].slots[0].id = 'core_icelance';
   substitute[0].slots[0].uid = 'replacement';
-  expect(compileLinks(substitute, {}, { previous: compileLinks(build()) }).ok).toBe(false);
+  expect(compileLinks(substitute, {}, { previous: compileLinks(build()) }).ok).toBe(true);
   Object.assign(substitute[0].slots[0], { enabled: false });
   expect(compileLinks(substitute).ok).toBe(false);
   const candidate = build('core_rain');
@@ -80,7 +87,6 @@ it('rejects illegal grammar, capacities, root replacement, holes and duplicate o
   delete candidate[1].slots[0];
   expect(compileLinks(candidate).ok).toBe(false);
   expect(compileLinks(build(), {}, { owned: [] }).ok).toBe(false);
-  expect(compileLinks(build(), {}, { lockedRootUid: 'altered' }).ok).toBe(false);
   expect(compileLinks(build('core_ember','mod_focus','mod_pyro','mod_hydro'), {}, { capacities:[3,3,3,3] }).ok).toBe(false);
 });
 it('binds legal passive and active loops, and returns a detached tail without mutating the original', () => {
@@ -190,5 +196,7 @@ it('draws one independent Duo in the last slot and preserves it across ordinary 
   expect(removed.pool.bans).toBe(0);
   expect(removed.choices).not.toContainEqual(first.choices[0]);
   expect(removed.choices.at(-1)).toEqual(first.choices.at(-1));
-  expect(() => banUpgrade(pool, [{kind:'module', id:'core_ember'}], 0, () => 0)).toThrow();
+  const banEmber = banUpgrade(pool, [{kind:'module', id:'core_ember'}], 0, () => 0);
+  expect(banEmber.pool.banned).toContain('core_ember');
+  expect(banEmber.choices[0]).not.toEqual({kind:'module', id:'core_ember'});
 });

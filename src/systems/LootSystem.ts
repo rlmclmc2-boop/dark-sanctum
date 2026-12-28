@@ -122,7 +122,7 @@ export function rollDropBundle({ source, torment, arena, magicFind, uid, banned 
     slot: VISUAL_SLOTS[integer(0, VISUAL_SLOTS.length - 1, rng.slot)],
     iLvl: integer(tier.minLevel, tier.maxLevel, rng.level),
   }, rng.affix));
-  const pool = MAGE_MODULES.filter(m => m.id === 'core_ember' || !banned?.has(m.id));
+  const pool = MAGE_MODULES.filter(m => !banned?.has(m.id));
   const modules = Array.from({ length: rule.modules }, (_, i) => ({
     uid: uid + ':module:' + i, id: pool[integer(0, pool.length - 1, rng.module)].id,
   }));

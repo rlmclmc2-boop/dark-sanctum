@@ -62,7 +62,7 @@ it.each([
   ai.step(windup + 2);
   expect(raid.player.hp).toBe(raid.player.maxHp);
   expect(events).toHaveLength(1);
-  expect(events[0]).toMatchObject({ kind: 'boss_breath', x: warning.x, y: 0, z: warning.z,
+  expect(events[0]).toMatchObject({ kind: 'boss_breath', x: warning.x, y: 0.85, z: warning.z,
     radius, yaw: warning.yaw, element });
   expect(events[0].endX).toBeCloseTo(-3 + .6 * radius);
   expect(events[0].endZ).toBeCloseTo(-4 + .8 * radius);
