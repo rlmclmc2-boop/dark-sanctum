@@ -51,6 +51,7 @@ const marks: Record<string, string> = {
   el_frozen: 'M12 2.5l8 4.6v9.8l-8 4.6-8-4.6V7.1zM12 7v10M7.5 9.6l9 4.8M16.5 9.6l-9 4.8',
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 1 1 0 12h-3',
   arrange: 'M4 7h6M14 7h6M4 12h16M4 17h6M14 17h6M10 5v4M14 15v4',
+  map: 'M3 6.5l6-3 6 3 6-3v14l-6 3-6-3-6 3zM9 3.5v14M15 6.5v14',
 };
 const aliases: Record<string, string> = {
   ring1: 'ring', ring2: 'ring', weapon: 'sword', embers: 'core_ember', trig_crit: 'gold', trig_reaction: 'duo',

@@ -135,6 +135,7 @@ export class HudOverlay {
   private readonly hpCurrent = element(this.hp, '', 'span');
   private readonly hpLimit = element(this.hp, '', 'span');
   private readonly guard = element(this.globe, 'ds-guard');
+  private readonly meniscus = element(this.globe, 'ds-health-meniscus', 'span');
   private readonly shield = element(this.guard, 'ds-shield-value');
   private readonly fans = element(this.bottom, 'ds-fans');
   private readonly slots = Array.from({ length: 5 }, () => element(this.fans, 'ds-fan'));
@@ -186,7 +187,12 @@ export class HudOverlay {
     this.message.setAttribute('role', 'status');
     this.fans.setAttribute('role', 'group');
     this.fans.setAttribute('aria-label', '自动法阵冷却');
-    this.portal.append(icon('door'), this.portalArrow, this.portalTime);
+    const compass = document.createElement('span');
+    compass.className = 'ds-compass';
+    compass.setAttribute('aria-hidden', 'true');
+    compass.append(this.portalArrow);
+    this.portal.append(icon('door'), compass, this.portalTime);
+    this.meniscus.setAttribute('aria-hidden', 'true');
     this.shield.before(icon('shield'));
     this.pips.append(document.createElement('i'), document.createElement('i'));
     this.joystick.hidden = this.message.hidden = this.extraction.meter.hidden = this.fps.hidden = true;
@@ -407,6 +413,12 @@ export class HudOverlay {
       this.globe.classList.toggle('ds-low-hp', hp <= maxHp * 0.25);
       this.globe.setAttribute('aria-label', '生命 ' + this.hp.textContent + ' 护盾 ' + this.shield.textContent);
       setStyle(this.globe, '--ds-hp', percent(hp / maxHp));
+      // The liquid surface spans the circle's chord at the fill height, so the meniscus meets the glass wall.
+      const level = clamp(hp / maxHp);
+      setStyle(this.globe, '--ds-hp-frac', level.toFixed(4));
+      setStyle(this.globe, '--ds-meniscus-frac', (2 * Math.sqrt(level * (1 - level))).toFixed(4));
+      setStyle(this.globe, '--ds-guard-glow', shield > 0 ? '1' : '0');
+      hide(this.meniscus, level < 0.04 || level > 0.97);
       setStyle(this.globe, '--ds-guard', percent(shield / maxHp));
     }
     if (changed || this.lastCharges !== snapshot.blinkCharges) {

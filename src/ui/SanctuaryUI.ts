@@ -1,6 +1,6 @@
 import type {
-  AchievementDef, ArenaId, Currency, DeepReadonly, EquipmentItem, EquipSlot, EquipVisualSlot,
-  MetaNodeId, PermanentState, PetId, Rarity, StatKey, Torment,
+  AchievementDef, ArenaId, Currency, DeepReadonly, Element, EquipmentItem, EquipSlot, EquipVisualSlot,
+  MetaNodeId, ModuleId, PermanentState, PetId, Rarity, StatKey, Torment,
 } from '../types/game';
 import {
   ACHIEVEMENTS, ARENAS, BOSS_DEFS, BOSS_ORDER, CLASS_DEFS, ENHANCE_COSTS, EQUIP_SLOTS, GAMBLE_COST, GAMBLE_WEIGHTS,
@@ -13,6 +13,19 @@ import {
   assetImage, button, el, formatStat, header, heroPortrait, icon, itemFlags, itemName, rarityName, segments, slotName, statName,
   type UIContext,
 } from './shared';
+import { elementOfModule } from './SpellEditor';
+
+/** Live, uncommitted sanctuary selections. Mirrored on `.ds-shell` as `data-preview-*` for the 3D stage. */
+export interface SanctuaryPreview {
+  tab: 'deploy' | 'stars' | 'forge' | 'links' | 'journal';
+  arena: ArenaId;
+  torment: Torment;
+  pet: PetId;
+  petAsset: string;
+  starter: ModuleId | '';
+  element: Element | '';
+}
+const tabKeys: readonly SanctuaryPreview['tab'][] = ['deploy', 'stars', 'forge', 'links', 'journal'];
 
 type Permanent = DeepReadonly<PermanentState>;
 type Item = DeepReadonly<EquipmentItem>;
@@ -226,8 +239,13 @@ export class SanctuaryUI {
   private journalId?: number;
   private claimed?: { name: string; embers: number; crystals: number };
   private routeSeeded = false;
+  private mapOpen = false;
+  private starterId?: ModuleId;
+  private snapshot?: SanctuaryPreview;
 
   get activeTab() { return this.tab; }
+  /** Read-only view of the current selections, including previews that are not committed yet. */
+  get preview(): Readonly<SanctuaryPreview> | undefined { return this.snapshot; }
 
   // UI-02: after a raid, land on the forge when items wait to be claimed, otherwise on deployment.
   landOnReturn(p: Permanent): void {
@@ -282,6 +300,7 @@ export class SanctuaryUI {
       detail.prepend(close);
     }
     const shell = el('main', 'ds-shell' + (this.drawer && detail ? ' has-drawer' : ''), nav, view.work, view.footer);
+    this.expose(shell, view.work, p);
     if (this.restoreSelection) {
       this.restoreSelection = false;
       queueMicrotask(() => {
@@ -294,6 +313,25 @@ export class SanctuaryUI {
     return shell;
   }
 
+
+  // The 3D sanctum reads these attributes every frame, so arena, pet and starter previews show before departure.
+  private expose(shell: HTMLElement, work: HTMLElement, p: Permanent) {
+    const main = work.querySelector<HTMLSelectElement>('select[data-key="starter-main"]');
+    if (main?.value) this.starterId = main.value as ModuleId;
+    const starter = this.starterId
+      ?? p.starter.flatMap(link => link.slots).find(module => module?.uid === 'starter')?.id ?? '';
+    const pet = this.petPreview ?? p.selectedPetId;
+    const preview: SanctuaryPreview = {
+      tab: tabKeys[this.tab] ?? 'deploy', arena: this.arena, torment: this.torment, pet,
+      petAsset: PET_DEFS[pet].assetId, starter, element: starter ? elementOfModule(starter) ?? '' : '',
+    };
+    this.snapshot = preview;
+    Object.assign(shell.dataset, {
+      tab: preview.tab, previewArena: preview.arena, previewTorment: String(preview.torment),
+      previewPet: preview.pet, previewPetAsset: preview.petAsset, previewStarter: preview.starter,
+      previewElement: preview.element,
+    });
+  }
 
   private expedition(ctx: UIContext, p: Permanent): View {
     const eligible = p.stash.filter(i => isSpecial(i.rarity));
@@ -319,7 +357,8 @@ export class SanctuaryUI {
     const capacity = el('div', 'ds-capacity', el('strong', '', soul.text), meter,
       el('span', 'ds-muted', '传奇 2 魂　神话 3 魂'));
     capacity.dataset.overflow = String(Boolean(soul.overflow));
-    hero.append(heroPortrait(), el('h2', 'ds-mage-name', CLASS_DEFS['hero-4'].name), slots, capacity);
+    hero.append(heroPortrait(), el('h2', 'ds-mage-name', CLASS_DEFS['hero-4'].name),
+      el('h2', 'ds-rack-title', '六槽与魂容'), slots, capacity);
     for (const slot of EQUIP_SLOTS) {
       const current = worn.find(i => i.uid === p.loadout[slot]);
       const candidate = current ?? eligible.find(i => i.slot === slotFor(slot) && !equippedSlot(p, i));
@@ -351,7 +390,7 @@ export class SanctuaryUI {
       if (item === selected && this.drawer) stash.append(this.equipDetail(ctx, p, item, worn, 'ds-carry-detail'));
     }
     const work = el('div', 'ds-work ds-three ds-expedition',
-      el('div', 'ds-pair', hero, stash), this.routeOptions(ctx, p, required, soul.text));
+      el('div', 'ds-pair', hero, stash), this.stage(ctx, p), this.routeOptions(ctx, p, required, soul.text));
     if (selected && this.drawer) {
       const drawer = column('gear-drawer-' + selected.uid, 'ds-detail ds-gear-drawer');
       drawer.append(this.equipDetail(ctx, p, selected, worn, 'ds-drawer-body'));
@@ -399,10 +438,43 @@ export class SanctuaryUI {
     return detail;
   }
 
-  private routePreview(p: Permanent) {
+  private nextBoss(p: Permanent) {
     const next = TORMENTS[Math.min(this.torment + 1, 6) as Torment];
     const ordinal = this.torment === p.highestTorment && this.torment < 6 ? next.requiredBoss : 1;
-    const boss = BOSS_DEFS[BOSS_ORDER[ordinal - 1]];
+    return { ordinal, boss: BOSS_DEFS[BOSS_ORDER[ordinal - 1]] };
+  }
+
+  // Desktop center stays open for the live 3D mage. Only a plaque sits on the lower edge; the map opens on demand.
+  private stage(ctx: UIContext, p: Permanent) {
+    const { ordinal, boss } = this.nextBoss(p);
+    const stage = el('section', 'ds-stage');
+    stage.setAttribute('aria-label', '法师展台');
+    stage.dataset.stageWindow = 'true';
+    const toggle = keyed(button(this.mapOpen ? '收起地图' : '战场地图', () => {
+      this.mapOpen = !this.mapOpen;
+      ctx.refresh();
+    }, 'ds-secondary ds-map-toggle'), 'stage-map');
+    toggle.prepend(icon('map'));
+    toggle.setAttribute('aria-expanded', String(this.mapOpen));
+    toggle.setAttribute('aria-controls', 'ds-stage-map');
+    if (this.mapOpen) {
+      const map = el('div', 'ds-map-pop ds-route-preview ds-' + this.arena,
+        el('h3', '', ARENAS[this.arena].name, '　战场俯视'), arenaDiagram(this.arena));
+      map.id = 'ds-stage-map';
+      stage.append(map);
+    }
+    const crest = el('figure', 'ds-crest', assetImage('portrait-' + boss.id, boss.name));
+    stage.append(el('div', 'ds-plaque', crest,
+      el('div', 'ds-plaque-copy',
+        el('h2', 'ds-plaque-title', CLASS_DEFS['hero-4'].name),
+        el('p', 'ds-plaque-route', ARENAS[this.arena].name, '　折磨 ', roman[this.torment], '　', PET_DEFS[this.petPreview ?? p.selectedPetId].name),
+        el('p', 'ds-plaque-boss', boss.name, '　首轮第 ', ordinal, ' 位首领')),
+      toggle));
+    return stage;
+  }
+
+  private routePreview(p: Permanent) {
+    const { ordinal, boss } = this.nextBoss(p);
     return el('div', 'ds-route-preview ds-' + this.arena, el('h2', '', '战场预览'),
       arenaDiagram(this.arena), el('div', 'ds-briefing', assetImage('portrait-' + boss.id, boss.name),
         el('div', '', el('strong', '', boss.name), el('p', '', '首轮第 ' + ordinal + ' 位首领'))));

@@ -334,10 +334,10 @@ export class SceneManager extends PlayfieldProjection {
   private readonly motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   private readonly observer = new ResizeObserver(() => this.resize());
   private quality: GameSettings['graphicsQuality'] = 'high';
-  private reducedMotion = false;
   private width: number;
   private height: number;
   private customRect?: PlayfieldRect;
+  private outputFrameOverride?: { rect: PlayfieldRect; bottom: number };
   private contextLost = false;
   private disposed = false;
   private shakeEnabled = true;
@@ -389,7 +389,6 @@ export class SceneManager extends PlayfieldProjection {
   private readonly onMotionChange = () => {
     if (this.motion.matches) {
       this.stopShake();
-      this.disposeComposer();
     }
   };
   private readonly onLost = (event: Event) => {
@@ -457,7 +456,6 @@ export class SceneManager extends PlayfieldProjection {
   }
 
   applySettings(settings: DeepReadonly<GameSettings>): void {
-    this.reducedMotion = settings.reducedMotion;
     this.shakeEnabled = settings.cameraShake && !settings.reducedMotion;
     if (!this.shakeEnabled) this.stopShake();
     const qualityChanged = this.quality !== settings.graphicsQuality;
@@ -465,11 +463,15 @@ export class SceneManager extends PlayfieldProjection {
     if (!this.canBloom()) this.disposeComposer();
     else if (this.bloomPass) {
       const high = this.quality === 'high';
-      this.bloomPass.threshold = high ? 1.02 : 1.08;
-      this.bloomPass.strength = high ? 0.28 : 0.20;
-      this.bloomPass.radius = high ? 0.22 : 0.18;
+      this.bloomPass.threshold = high ? 0.95 : 1.00;
+      this.bloomPass.strength = high ? 0.34 : 0.25;
+      this.bloomPass.radius = high ? 0.28 : 0.22;
     }
     if (qualityChanged) this.resize();
+  }
+
+  getCanvasSize(): { width: number; height: number } {
+    return { width: this.width, height: this.height };
   }
 
   private readInsets(): SafeAreaInsets {
@@ -552,7 +554,7 @@ export class SceneManager extends PlayfieldProjection {
   }
 
   private canBloom(): boolean {
-    if (this.mobile || this.quality === 'low' || this.motion.matches || this.reducedMotion || this.bloomFailed) {
+    if (this.mobile || this.quality === 'low' || this.bloomFailed) {
       return false;
     }
     return this.renderer.capabilities.isWebGL2 &&
@@ -568,9 +570,9 @@ export class SceneManager extends PlayfieldProjection {
     const physW = Math.max(1, Math.round(rect.width * dpr));
     const physH = Math.max(1, Math.round(rect.height * dpr));
     const high = this.quality === 'high';
-    const threshold = high ? 1.02 : 1.08;
-    const strength = high ? 0.28 : 0.20;
-    const radius = high ? 0.22 : 0.18;
+    const threshold = high ? 0.95 : 1.00;
+    const strength = high ? 0.34 : 0.25;
+    const radius = high ? 0.28 : 0.22;
     if (this.composer && this.bloomPass) {
       this.bloomPass.threshold = threshold;
       this.bloomPass.strength = strength;
@@ -597,6 +599,7 @@ export class SceneManager extends PlayfieldProjection {
       (bloomPass.highPassUniforms as Record<string, THREE.IUniform>).smoothWidth.value = 0.14;
       bloomPass.compositeMaterial.uniforms.bloomFactors.value = BLOOM_FACTORS;
       const outputPass = new PlayfieldOutputPass(() => {
+        if (this.outputFrameOverride) return this.outputFrameOverride;
         const current = this.getPlayfieldRect();
         return { rect: current, bottom: this.height - current.y - current.height };
       });
@@ -633,6 +636,57 @@ export class SceneManager extends PlayfieldProjection {
     this.composerWidth = this.composerHeight = 0;
   }
 
+  /** Render an isolated full-viewport diorama stage without disturbing combat PlayfieldProjection or R. */
+  renderCustomStage(stageScene: THREE.Scene, stageCamera: THREE.PerspectiveCamera, afterScene?: () => void): void {
+    if (this.contextLost || this.disposed) return;
+    const fullRect: PlayfieldRect = { x: 0, y: 0, width: Math.max(1, this.width), height: Math.max(1, this.height) };
+    const combatRect = this.getPlayfieldRect();
+    const combatBottom = this.height - combatRect.y - combatRect.height;
+    const aspect = fullRect.width / fullRect.height;
+    if (Math.abs(stageCamera.aspect - aspect) > 1e-4) {
+      stageCamera.aspect = aspect;
+      stageCamera.updateProjectionMatrix();
+    }
+    if (this.envRT && stageScene.environment !== this.envRT.texture) {
+      stageScene.environment = this.envRT.texture;
+    }
+    const r = this.renderer;
+    if (this.ensureComposer(fullRect)) {
+      this.renderPass!.scene = stageScene;
+      this.renderPass!.camera = stageCamera;
+      this.overlayPass!.callback = afterScene;
+      this.outputFrameOverride = { rect: fullRect, bottom: 0 };
+      r.setScissorTest(false);
+      try {
+        this.composer!.render();
+      } finally {
+        this.outputFrameOverride = undefined;
+        this.overlayPass!.callback = undefined;
+        this.renderPass!.scene = this.scene;
+        this.renderPass!.camera = this.camera;
+        r.setRenderTarget(null);
+        r.setViewport(combatRect.x, combatBottom, combatRect.width, combatRect.height);
+        r.setScissor(combatRect.x, combatBottom, combatRect.width, combatRect.height);
+        r.setScissorTest(true);
+      }
+      return;
+    }
+    r.setRenderTarget(null);
+    r.setScissorTest(false);
+    r.clear();
+    r.setViewport(0, 0, fullRect.width, fullRect.height);
+    r.setScissor(0, 0, fullRect.width, fullRect.height);
+    r.setScissorTest(true);
+    try {
+      r.render(stageScene, stageCamera);
+      afterScene?.();
+    } finally {
+      r.setViewport(combatRect.x, combatBottom, combatRect.width, combatRect.height);
+      r.setScissor(combatRect.x, combatBottom, combatRect.width, combatRect.height);
+      r.setScissorTest(true);
+    }
+  }
+
   render(afterScene?: () => void): void {
     if (this.contextLost || this.disposed) return;
     if (!this.targetUpdated && this.shakeDuration) this.advanceCamera();
@@ -641,6 +695,9 @@ export class SceneManager extends PlayfieldProjection {
     const bottom = this.height - rect.y - rect.height;
     const r = this.renderer;
     if (this.ensureComposer(rect)) {
+      this.renderPass!.scene = this.scene;
+      this.renderPass!.camera = this.camera;
+      this.outputFrameOverride = undefined;
       this.overlayPass!.callback = afterScene;
       // Disable scissor so offscreen linear HDR & bloom targets draw across their full dimensions.
       r.setScissorTest(false);

@@ -9,7 +9,9 @@
   place-items: center;
   padding: calc(var(--ds-sat) + 16px) calc(var(--ds-sar) + 16px)
            calc(var(--ds-sab) + 16px) calc(var(--ds-sal) + 16px);
-  background: var(--ds-surface-scrim);
+  background: rgba(8, 6, 10, 0.62);
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
   pointer-events: auto;
   overscroll-behavior: contain;
 }
@@ -21,10 +23,10 @@
   gap: 12px;
   width: min(100%, 1120px);
   height: min(100%, 650px);
-  background: var(--ds-surface-panel);
-  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-corners), var(--ds-glass-strong);
+  border: 1px solid var(--ds-glass-edge);
   border-radius: var(--ds-radius-sm);
-  box-shadow: 0 20px 64px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(198, 156, 88, 0.36);
+  box-shadow: var(--ds-glass-shadow), 0 28px 72px rgba(0, 0, 0, 0.7);
   overflow-wrap: anywhere;
 }
 
@@ -37,8 +39,9 @@
 
 .ds-dialog-head {
   justify-content: space-between;
-  box-shadow: inset 0 -1px 0 var(--ds-border-subtle);
+  box-shadow: inset 0 -1px 0 rgba(198, 156, 88, 0.2);
 }
+.ds-dialog-head > h2 { color: #f8ecd2; letter-spacing: 0.06em; }
 
 .ds-dialog-head > h2 { flex: none; }
 .ds-dialog-head > .ds-muted { text-align: end; }
@@ -61,7 +64,7 @@
   column-gap: 16px;
 }
 
-.ds-dialog-body > :nth-child(2) { background-color: var(--ds-surface-sunken); }
+.ds-dialog-body > :nth-child(2) { background-color: rgba(8, 6, 10, 0.5); box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.45); }
 .ds-dialog-body > footer { grid-column: 1/-1; }
 /* UI-27: the single primary action sits flush at the bottom right of every dialog footer */
 .ds-dialog-body > footer > .ds-primary { margin-inline-start: auto; }
@@ -116,15 +119,19 @@
   justify-content: center;
   gap: 8px;
   padding: 14px 12px;
-  background: var(--ds-surface-sunken);
-  border: 1px solid var(--ds-border-subtle);
-  border-radius: var(--ds-radius-xs);
-  box-shadow: none;
+  background:
+    radial-gradient(ellipse 70% 50% at 50% 30%, rgba(74, 56, 44, 0.3), transparent 72%),
+    linear-gradient(180deg, rgba(22, 16, 24, 0.94), rgba(8, 6, 10, 0.96));
+  border: 1px solid rgba(198, 156, 88, 0.28);
+  border-radius: var(--ds-radius-sm);
+  box-shadow: inset 0 1px 0 rgba(232, 186, 108, 0.14), inset 0 -2px 6px rgba(0, 0, 0, 0.5);
 }
 .ds-dialog-panel .ds-upgrade-option[aria-pressed=true] {
-  background: var(--ds-surface-raised);
+  background:
+    radial-gradient(ellipse 70% 50% at 50% 30%, rgba(232, 168, 72, 0.16), transparent 72%),
+    linear-gradient(180deg, rgba(40, 30, 30, 0.96), rgba(16, 12, 16, 0.97));
   border-color: var(--ds-accent-bronze);
-  box-shadow: inset 0 -3px 0 var(--ds-accent-bronze);
+  box-shadow: inset 0 -3px 0 var(--ds-accent-bronze), inset 0 1px 0 rgba(255, 226, 170, 0.3), 0 0 18px -4px rgba(232, 168, 72, 0.55);
 }
 .ds-upgrade-option > strong { flex: none; font-size: var(--ds-text-heading); line-height: var(--ds-lh-heading); }
 /* UI-28: tap-again confirmation affordance on the selected card */
@@ -291,10 +298,10 @@
   align-items: center;
   gap: 16px;
   padding: 0 8px 0 16px;
-  border: 1px solid var(--ds-border-subtle);
+  border: 1px solid var(--ds-glass-edge);
   border-radius: var(--ds-radius-sm);
-  box-shadow: inset 2px 0 0 var(--ds-accent-bronze), 0 8px 24px rgba(0, 0, 0, 0.55);
-  background: rgba(24, 19, 26, 0.95);
+  box-shadow: inset 2px 0 0 var(--ds-accent-bronze), inset 0 1px 0 rgba(232, 186, 108, 0.2), 0 10px 28px rgba(0, 0, 0, 0.55);
+  background: var(--ds-glass-strong);
   pointer-events: none;
 }
 .ds-tutorial > button { flex: none; pointer-events: auto; }
@@ -336,7 +343,7 @@
     height: 64px;
     padding: 8px;
     gap: 6px;
-    background: var(--ds-surface-panel);
+    background: var(--ds-glass-strong);
   }
   .ds-dialog-body > footer > .ds-muted:first-child { margin-inline-end: auto; }
   .ds-dialog-body > .ds-action .ds-summary { font-size: 13px; line-height: 18px; }

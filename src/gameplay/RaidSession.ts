@@ -282,8 +282,9 @@ export class RaidSession {
   }
 
   private effect(kind: string, at: Vec2, end?: Vec2) {
-    const event: RenderVfxEvent = { kind, ...at, y: 0.1, yaw: kind === 'cast' ? this.aimYaw : this.yaw, radius: 1.4,
-      endX: end?.x ?? null, endZ: end?.z ?? null, element: 'arcane', color: 0xb897ff,
+    const isCast = kind === 'cast';
+    const event: RenderVfxEvent = { kind, ...at, y: 0.1, yaw: isCast ? this.aimYaw : this.yaw, radius: 1.4,
+      endX: end?.x ?? null, endZ: end?.z ?? null, element: isCast ? null : 'arcane', color: isCast ? 0xe8a848 : 0xb897ff,
       scale: 1, duration: 0.32, label: null };
     this.engine?.emitVfx(event);
   }

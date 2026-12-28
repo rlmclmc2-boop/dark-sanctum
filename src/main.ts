@@ -187,10 +187,25 @@ async function bootstrap() {
     });
     visit.observe(root.querySelector('.ds-views')!, { childList: true });
     controller.publish();
+    const ARENAS = new Set(['crypt', 'marsh', 'foundry', 'citadel']);
+    let lastNow = performance.now();
     const draw = (now: number) => {
       if (disposed) return;
       try {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
+        lastNow = now;
         controller.frame(now);
+        if (controller.phase === 'sanctuary') {
+          const shell = root.querySelector<HTMLElement>('.ds-shell');
+          const rawArena = shell?.dataset.previewArena ?? 'crypt';
+          const arena = (ARENAS.has(rawArena) ? rawArena : 'crypt') as import('./types/game').ArenaId;
+          renderer.renderSanctuaryPreview({
+            arena,
+            starterElement: shell?.dataset.previewElement || null,
+            petAssetId: shell?.dataset.previewPetAsset || 'pet-4',
+            dt,
+          });
+        }
         if (!disposed) frameId = requestAnimationFrame(draw);
       } catch (error) { fail(error); }
     };

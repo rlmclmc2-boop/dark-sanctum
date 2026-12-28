@@ -6,12 +6,13 @@ import type {
 import { AssetLoader, type TextureLease } from './AssetLoader';
 import { AudioManager } from './AudioManager';
 import { CrowdRenderer } from './CrowdRenderer';
-import { EnvironmentBuilder } from './EnvironmentBuilder';
-import { SceneManager, type PlayfieldRect } from './SceneManager';
+import { EnvironmentBuilder, SanctuaryStage, type SanctuaryPreviewOptions } from './EnvironmentBuilder';
+import { releaseContextBindings, SceneManager, type PlayfieldRect } from './SceneManager';
 import { VFX_TEXTURES, VfxManager } from './VfxManager';
 
-export { AssetLoader, AudioManager, CrowdRenderer, EnvironmentBuilder, SceneManager, VfxManager };
+export { AssetLoader, AudioManager, CrowdRenderer, EnvironmentBuilder, SanctuaryStage, SceneManager, VfxManager };
 export { AssetLoadError } from './AssetLoader';
+export type { SanctuaryPreviewOptions };
 export { VFX_CAPS, VFX_TEXTURES } from './VfxManager';
 export { calculatePlayfieldRect, PlayfieldProjection, type PlayfieldRect, type SafeAreaInsets } from './SceneManager';
 
@@ -103,6 +104,8 @@ export class V2Renderer implements V2EnginePorts {
   private readonly startupAssets = new Set<string>();
   private ready = false;
   private vfx?: VfxManager;
+  private sanctuary?: SanctuaryStage;
+  private sanctuaryActive = false;
   private arena?: ArenaId;
   private session?: string;
   private previous?: WorldSnapshot;
@@ -236,13 +239,45 @@ export class V2Renderer implements V2EnginePorts {
   private readonly onLost = () => {
     this.crowd.releaseCachedBindings();
     this.vfx?.releaseWarningBindings();
+    if (this.sanctuary) releaseContextBindings(this.sanctuary.scene);
   };
   private readonly redraw = () => {
-    if (this.previous && this.ready && !this.disposed) this.draw(this.previous, this.interpolation);
+    if (this.previous && this.ready && !this.disposed && !this.sanctuaryActive) this.draw(this.previous, this.interpolation);
   };
+
+  /**
+   * Render the live 3D Dark Sanctum diorama stage while in Sanctuary UI.
+   * Uses an isolated scene & 29-degree altar camera so combat PlayfieldProjection and net rect R stay intact.
+   */
+  renderSanctuaryPreview(opts: {
+    arena: ArenaId;
+    starterElement?: string | null;
+    petAssetId?: string | null;
+    dt: number;
+  }): void {
+    if (this.disposed || this.paused || this.scene.renderer.getContext().isContextLost()) return;
+    if (!this.ready) {
+      if (!this.loading && !this.failed) {
+        const ids = opts.petAssetId ? ['hero-4', opts.petAssetId] : ['hero-4'];
+        void this.prepare(ids).catch(() => { /* Asset errors are reported once by the owning loader. */ });
+      }
+      return;
+    }
+    if (!this.sanctuary) {
+      this.sanctuary = new SanctuaryStage(this.assets, this.textures, this.scene.mobile);
+      const reducedMotion = this.motion.matches || !!this.settings?.reducedMotion;
+      this.sanctuary.setReducedMotion(reducedMotion);
+    }
+    this.sanctuaryActive = true;
+    const { width, height } = this.scene.getCanvasSize();
+    this.sanctuary.update(opts, width, height);
+    this.scene.renderer.info.reset();
+    this.scene.renderCustomStage(this.sanctuary.scene, this.sanctuary.camera);
+  }
 
   render(world: WorldSnapshot, interpolation: number) {
     if (this.disposed || this.paused) return;
+    this.sanctuaryActive = false;
     if (this.previous && (world.arena !== this.previous.arena || world.tick < this.previous.tick)) this.reset();
     this.previous = world;
     this.interpolation = Math.max(0, Math.min(1, interpolation));
@@ -337,6 +372,7 @@ export class V2Renderer implements V2EnginePorts {
     this.scene.applySettings(visual);
     this.env.applySettings(visual);
     this.vfx?.applySettings(visual);
+    this.sanctuary?.setReducedMotion(reducedMotion);
   };
 
   applySettings(settings: DeepReadonly<GameSettings>) {
@@ -381,6 +417,9 @@ export class V2Renderer implements V2EnginePorts {
   }
 
   private releaseGraphics() {
+    this.sanctuary?.dispose();
+    this.sanctuary = undefined;
+    this.sanctuaryActive = false;
     this.crowd.dispose();
     this.env.dispose();
     this.releaseEffects();

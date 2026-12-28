@@ -27,7 +27,7 @@
   box-shadow: inset 2px 0 0 var(--ds-accent-bronze), inset 0 -1px 0 var(--ds-border-subtle);
 }
 .ds-shell .ds-drawer-dismiss, .ds-gear-drawer, .ds-star-preview, .ds-route-soul,
-.ds-star-group > .ds-segments { display: none; }
+.ds-star-group > .ds-segments, .ds-stage, .ds-rack-title { display: none; }
 
 .ds-hero-pane .ds-mage-name { text-align: center; margin-block: 12px 16px; }
 .ds-gear-slots {
@@ -43,13 +43,24 @@
   gap: 4px;
   padding: 6px 4px;
   min-height: 68px;
-  background: var(--ds-surface-sunken);
-  border: 1px solid var(--ds-border-subtle);
-  border-radius: var(--ds-radius-xs);
+  /* Recessed obsidian socket inside a thin forged bronze frame */
+  background:
+    radial-gradient(ellipse 70% 60% at 50% 38%, rgba(74, 56, 44, 0.32), transparent 72%),
+    linear-gradient(180deg, rgba(20, 15, 22, 0.92), rgba(8, 6, 10, 0.96));
+  border: 1px solid rgba(198, 156, 88, 0.34);
+  border-radius: var(--ds-radius-sm);
+  box-shadow: inset 0 1px 0 rgba(255, 226, 170, 0.12), inset 0 0 0 2px rgba(8, 6, 10, 0.85), inset 0 3px 8px rgba(0, 0, 0, 0.6);
   color: var(--gear, var(--ds-text-secondary));
 }
 .ds-gear-slot > .ds-icon { color: var(--ds-text-disabled); width: 26px; height: 26px; }
-.ds-gear-slots button.ds-gear-slot { box-shadow: inset 0 -2px 0 var(--gear, var(--ds-border-strong)); }
+.ds-gear-slots button.ds-gear-slot {
+  border-color: color-mix(in srgb, var(--gear, var(--ds-accent-bronze)) 62%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 226, 170, 0.14),
+    inset 0 0 0 2px rgba(8, 6, 10, 0.85),
+    inset 0 -2px 0 var(--gear, var(--ds-border-strong)),
+    0 0 14px -4px var(--gear, transparent);
+}
 .ds-capacity {
   margin-top: 18px;
   display: grid;
@@ -57,16 +68,18 @@
 }
 .ds-capacity meter {
   width: 100%;
-  height: 6px;
+  height: 8px;
   appearance: none;
-  background: var(--ds-surface-sunken);
-  border: 1px solid var(--ds-border-subtle);
+  background: rgba(8, 6, 10, 0.9);
+  border: 1px solid rgba(198, 156, 88, 0.3);
   border-radius: var(--ds-radius-xs);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.8);
   overflow: hidden;
 }
-.ds-capacity meter::-webkit-meter-bar { background: var(--ds-surface-sunken); height: 6px; border: 0; border-radius: 0; }
-.ds-capacity meter::-webkit-meter-optimum-value { background: var(--ds-accent-bronze); }
-.ds-capacity meter::-moz-meter-bar { background: var(--ds-accent-bronze); }
+.ds-capacity meter::-webkit-meter-bar { background: rgba(8, 6, 10, 0.9); height: 8px; border: 0; border-radius: 0; }
+.ds-capacity meter::-webkit-meter-optimum-value,
+.ds-capacity meter::-webkit-meter-suboptimum-value { background: linear-gradient(180deg, #f3d48f, #c69c58 55%, #8f6230); }
+.ds-capacity meter::-moz-meter-bar { background: linear-gradient(180deg, #f3d48f, #c69c58 55%, #8f6230); }
 .ds-capacity[data-overflow="true"] meter::-webkit-meter-optimum-value,
 .ds-capacity[data-overflow="true"] meter::-webkit-meter-suboptimum-value { background: var(--ds-crimson); }
 .ds-capacity[data-overflow="true"] meter::-moz-meter-bar { background: var(--ds-crimson); }
@@ -181,15 +194,17 @@
   position: relative;
   justify-self: start;
   color: var(--gear);
-  background: var(--ds-surface-sunken);
-  border: 1px solid var(--ds-border-subtle);
+  background:
+    radial-gradient(ellipse 70% 60% at 50% 40%, rgba(74, 56, 44, 0.26), transparent 72%),
+    linear-gradient(180deg, rgba(20, 15, 22, 0.9), rgba(8, 6, 10, 0.95));
+  border: 1px solid rgba(198, 156, 88, 0.26);
   border-radius: var(--ds-radius-xs);
-  box-shadow: inset 0 -2px 0 var(--gear);
+  box-shadow: inset 0 -2px 0 var(--gear), inset 0 3px 8px rgba(0, 0, 0, 0.55);
 }
 .ds-stash-grid .ds-stash-cell[aria-pressed=true] {
-  background: var(--ds-surface-raised);
+  background: rgba(40, 32, 36, 0.92);
   border-color: var(--gear);
-  box-shadow: inset 0 0 0 1px var(--gear);
+  box-shadow: inset 0 0 0 1px var(--gear), 0 0 14px -4px var(--gear);
 }
 .ds-stash-grid .ds-stash-cell:focus-visible { outline: 2px solid var(--ds-text-primary); outline-offset: 1px; }
 .ds-stash-grid .ds-gear-image { width: 52px; height: 52px; margin-top: 6px; }
@@ -308,4 +323,122 @@
   .ds-hero-pane .ds-gear-slots { grid-area: 1 / 2 / 3; }
   .ds-hero-pane .ds-gear-image { width: 28px; height: 28px; }
   .ds-hero-pane .ds-capacity { grid-column: 1 / -1; margin-top: 2px; gap: 4px; }
+}
+
+/* Deployment hub, desktop: glass rack on the left, open 3D stage in the center, route panel on the right */
+.ds-rack-title { margin-bottom: 12px; }
+.ds-plaque-title { font-size: var(--ds-text-display); line-height: 28px; }
+@media (min-width: 900px) and (min-height: 501px) {
+  .ds-work.ds-expedition {
+    grid-template-columns: min(330px, 26vw) minmax(0, 1fr) min(350px, 28vw);
+  }
+  .ds-expedition > .ds-pair {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    touch-action: pan-y;
+    scroll-padding-block: 8px;
+  }
+  .ds-expedition > .ds-pair > .ds-column {
+    flex: none;
+    overflow: visible;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .ds-expedition > .ds-pair > .ds-bring-in {
+    margin-inline: var(--ds-column-pad);
+    padding-inline: 0;
+    border-top: 1px solid rgba(198, 156, 88, 0.18);
+  }
+  .ds-hero-pane .ds-portrait, .ds-hero-pane .ds-mage-name, .ds-bring-in > .ds-route-preview { display: none; }
+  .ds-hero-pane .ds-rack-title { display: block; }
+  .ds-hero-pane .ds-gear-slots { gap: 8px; }
+  .ds-bring-in .ds-carry-row { padding-inline: 4px; gap: 10px; }
+
+  .ds-stage {
+    display: grid;
+    align-content: end;
+    justify-items: center;
+    gap: 12px;
+    min-height: 0;
+    padding-bottom: 0;
+  }
+  .ds-plaque {
+    position: relative;
+    width: min(100%, 560px);
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 12px 12px 14px;
+    background:
+      var(--ds-corners),
+      linear-gradient(180deg, rgba(24, 18, 30, 0.6), rgba(14, 10, 18, 0.76));
+    border: 1px solid rgba(198, 156, 88, 0.32);
+    border-radius: var(--ds-radius-sm);
+    -webkit-backdrop-filter: blur(10px) saturate(1.12);
+    backdrop-filter: blur(10px) saturate(1.12);
+    box-shadow: var(--ds-glass-shadow);
+  }
+  /* Engraved center keyline across the top edge of the plaque */
+  .ds-plaque::before {
+    content: "";
+    position: absolute;
+    inset: -1px 18% auto;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(246, 214, 150, 0.9), transparent);
+    pointer-events: none;
+  }
+  .ds-crest {
+    width: 64px;
+    height: 64px;
+    margin: 0;
+    border-radius: 50%;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 35%, #3a2a22, #0c0a0f 72%);
+    box-shadow:
+      0 0 0 1px #0a080c,
+      0 0 0 2px rgba(236, 196, 124, 0.78),
+      0 0 0 4px rgba(10, 8, 12, 0.88),
+      0 0 0 5px rgba(198, 156, 88, 0.36),
+      0 0 20px rgba(232, 168, 72, 0.26);
+  }
+  .ds-crest .ds-asset { width: 100%; height: 100%; object-fit: cover; object-position: 50% 18%; }
+  .ds-plaque-copy { display: grid; gap: 2px; min-width: 0; }
+  .ds-plaque-title {
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: #f8ecd2;
+    text-shadow: 0 1px 0 #000, 0 0 18px rgba(232, 168, 72, 0.36);
+  }
+  .ds-plaque-route { color: var(--ds-text-primary); }
+  .ds-plaque-boss { font-size: var(--ds-text-meta); line-height: var(--ds-lh-meta); color: var(--ds-text-secondary); }
+  .ds-map-toggle { flex: none; gap: 8px; padding-inline: 14px; white-space: nowrap; }
+  .ds-map-toggle .ds-icon { width: 18px; height: 18px; }
+  .ds-map-toggle[aria-expanded=true] { color: #fff4dc; border-color: var(--ds-accent-bronze); }
+  .ds-stage > .ds-map-pop {
+    width: min(100%, 560px);
+    margin: 0;
+    padding: 12px 16px 14px;
+    background:
+      var(--ds-corners),
+      linear-gradient(180deg, rgba(24, 18, 30, 0.8), rgba(14, 10, 18, 0.88));
+    border: 1px solid rgba(198, 156, 88, 0.3);
+    border-radius: var(--ds-radius-sm);
+    -webkit-backdrop-filter: var(--ds-glass-blur);
+    backdrop-filter: var(--ds-glass-blur);
+    box-shadow: var(--ds-glass-shadow);
+    animation: ds-arrive var(--ds-dur-panel) var(--ds-ease-out);
+  }
+  .ds-stage > .ds-map-pop .ds-arena-diagram { max-height: min(232px, 32dvh); margin: 8px auto 0; }
+  .ds-shell > .ds-action > .ds-primary { min-height: 48px; min-width: 168px; }
+}
+@media (min-width: 900px) and (max-width: 1160px) and (min-height: 501px) {
+  .ds-plaque { grid-template-columns: minmax(0, 1fr) auto; }
+  .ds-crest { display: none; }
 }
