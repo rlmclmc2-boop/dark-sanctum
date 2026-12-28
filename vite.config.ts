@@ -219,10 +219,46 @@ function runtimeAssets(): Plugin {
   };
 }
 
+// The r174 WebGL entry embeds optional depth writers even when WebXR and
+// logarithmic depth are disabled. Ship only the game's fixed-function depth path.
+function fixedDepth(): Plugin {
+  return {
+    name: 'dark-sanctum-fixed-depth',
+    apply: 'build',
+    enforce: 'pre',
+    transform(source, id) {
+      if (!id.endsWith('/three/build/three.module.js')) return;
+      const code = source
+        .replace(/^var (logdepthbuf_\w+) = ".*";$/gm, "var $1 = '';")
+        .replace(/^\s*'#define (gl_\w+)EXT \1',/gm, '')
+        .replace(/const _occlusion_vertex = [\s\S]*?class WebXRDepthSensing \{/, 'class WebXRDepthSensing {')
+        .replace(/getMesh\( cameraXR \) \{[\s\S]*?return this\.mesh;\s*\}/, 'getMesh() { return null; }');
+      if (code.includes('_occlusion_fragment') || code.includes('getMesh( cameraXR ) {') ||
+          /#define gl_\w+EXT gl_|gl_\w+Depth\s*=/.test(code)) {
+        this.error('Review Three.js depth shader support after upgrading the WebGL entry.');
+      }
+      return { code, map: null };
+    },
+  };
+}
+
 export default defineConfig({
   base: './',
   publicDir: false,
-  plugins: [runtimeAssets()],
+  plugins: [runtimeAssets(), fixedDepth()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          // Keep the stable Three.js libraries cacheable across changes to spell shaders.
+          if (id.includes('/node_modules/three/build/three.core.')) return 'three-core';
+          if (id.includes('/node_modules/three/build/')) return 'three-webgl';
+          if (id.includes('/node_modules/three/examples/')) return 'three-addons';
+          if (id.includes('/src/engine/')) return 'engine';
+        },
+      },
+    },
+  },
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts', 'tests/**/*.test.ts'],

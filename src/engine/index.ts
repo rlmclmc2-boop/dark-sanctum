@@ -203,8 +203,9 @@ export class V2Renderer implements V2EnginePorts {
       this.leases.push(r.value);
       this.textures.set(VFX_TEXTURES[i], r.value.texture);
     });
+    const scratch = { x: 0, y: 0, visible: false };
     this.vfx = new VfxManager(this.scene.scene, this.textures, this.scene.mobile,
-      (x, y, z) => this.scene.projectWorldToCss(x, y, z), (s, d) => this.scene.addCameraShake(s, d));
+      (x, y, z) => this.scene.projectWorldToCss(x, y, z, scratch), (s, d) => this.scene.addCameraShake(s, d));
     this.updateMotion();
     void this.audio.preloadCoreSfx();
     await this.vfx.loadMasks(this.assets);
@@ -410,11 +411,22 @@ export class V2Renderer implements V2EnginePorts {
     const foot = this.crowd.getPlayerFootPosition() ?? world.player;
     this.scene.setCameraTarget(foot);
     renderer.info.reset();
-    const rect = this.scene.getPlayfieldRect();
-    this.vfx.render(world, interpolation, rect.height * renderer.getPixelRatio(), dt, renderer);
+    const height = this.scene.getPlayfieldHeight();
+    this.vfx.render(world, interpolation, height * renderer.getPixelRatio(), dt, renderer);
     const bounds = this.scene.getGroundCullBounds(foot, 1.6, 2.5, 1);
-    this.env.render(world, this.vfx.heatWaves, foot, bounds, rect.height, interpolation, camera.position.y);
-    this.scene.render(() => this.vfx!.renderWarnings(renderer, camera, world.telegraphs), this.env.consumeShadowDirty());
+    this.env.render(world, this.vfx.heatWaves, foot, bounds, height, interpolation, camera.position.y);
+    this.scene.render(this.drawWarnings, this.env.consumeShadowDirty());
+  }
+
+  private readonly drawWarnings = () => {
+    this.vfx!.renderWarnings(this.scene.renderer, this.scene.camera, this.previous!.telegraphs);
+  };
+
+  /** Replay the same presentation cues without destroying the warmed scene or rewinding actor clocks. */
+  rewindPresentation(events: readonly RenderVfxEvent[], startTick: number) {
+    for (let i = 0; i < events.length; i++) this.played.delete(events[i]);
+    this.floating.clear();
+    this.vfx?.reset(startTick);
   }
 
   private soundscape(world: WorldSnapshot, changed: boolean) {
@@ -437,13 +449,13 @@ export class V2Renderer implements V2EnginePorts {
     for (const uid of this.shown) this.rare.add(uid);
   }
 
-  emitVfx(event: RenderVfxEvent) {
+  emitVfx(event: RenderVfxEvent, startTick = -1) {
     // Weather is reconstructed from the absolute ambient window in EnvironmentBuilder.
     if (this.disposed || this.paused || event.kind === 'acid_rain_pulse' || this.played.has(event)) return;
     this.played.add(event);
     if (this.ready) {
       this.crowd.emit(event);
-      this.vfx?.emit(event);
+      this.vfx?.emit(event, startTick);
     }
     else if (this.deferred.length < 256) this.deferred.push(event);
     if (sounds[event.kind]) this.audio.playSfx(sounds[event.kind]);

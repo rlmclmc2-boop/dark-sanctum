@@ -1,34 +1,44 @@
 import * as THREE from 'three';
 import type {
-  DamageType, DeepReadonly, FloatingTextEvent, GameSettings, RenderEntitySnapshot, RenderLootDropSnapshot,
+  DeepReadonly, FloatingTextEvent, GameSettings, RenderEntitySnapshot, RenderLootDropSnapshot,
   RenderProjectileSnapshot, RenderTelegraphSnapshot, RenderVfxEvent, WorldSnapshot,
 } from '../types/game';
 import { SpellLights, type TierProfile } from './SceneManager';
 import type { AssetLoader } from './AssetLoader';
 import {
-  fieldInk, footFragment, gateFragment, gateState, gateVertex, lootFragment, lootProfile, lootVertex,
-  rainFragment, rainVertex, upload, RAIN_EDGE, WINTER_EDGE, STATIC_FIRE, STATIC_ICE, STATIC_WATER, STATIC_ARC,
-  STATIC_RUNE, STATIC_BLAST, STATIC_PRISM,
+  fieldInk, footFragment, gateFragment, gateVertex, lootFragment, lootVertex, rainFragment, rainVertex, reserveUpload, upload,
 } from './VfxProfiles';
+import { VolumetricPool } from './vfx/VolumetricPool';
+import {
+  MASKS, type Mask, BREATH, DOME, VORTEX, CROWN, SLASH, LANCE, FIRE, ICE, WATER, ARC, SMOKE, STAR, GLOW,
+  CYAN, GOLD, BRONZE, FROST, VIOLET, TAU, clamp, fract, scatter, palette, SIGIL, RIPPLE, HEX, FRACTURE,
+  BLAST, GRID, STATIC_FIRE, STATIC_ICE, STATIC_WATER, STATIC_ARC, STATIC_RUNE, STATIC_BLAST,
+  STATIC_PRISM, defaultElement, EffectFrame, type SkillVfxContext, type Project,
+} from './vfx/types';
+import { renderEmberProjectile, renderEmberWake, renderEmberEffect } from './vfx/skills/ember';
+import { renderIcelanceProjectile, renderIcelanceWake, renderIcelanceEffect } from './vfx/skills/icelance';
+import { renderTideboltProjectile, renderTideboltWake, renderTideboltEffect } from './vfx/skills/tidebolt';
+import { renderFrostnovaEffect } from './vfx/skills/frostnova';
+import { renderMeteorEffect } from './vfx/skills/meteor';
+import { renderThunderPillarEffect } from './vfx/skills/thunderpillar';
+import { renderChainLightningEffect } from './vfx/skills/chainlightning';
+import { renderGravityEffect } from './vfx/skills/gravity';
+import { renderOrbitBladesEffect } from './vfx/skills/orbitblades';
+import { renderRainWeather } from './vfx/skills/rain';
+import { renderReactionEffect } from './vfx/skills/reactions';
+import { renderLootSelection, renderLootColumns, renderPortalGate } from './vfx/skills/lootAndDrops';
+
+export type { Batch, MaskLayers, ParticleField, Trails };
 
 export const VFX_CAPS = Object.freeze({
   fullProjectiles: 180, streaks: 60, arcs: 64, rings: 48, bursts: 256, loot: 32, telegraphs: 96, masks: 64,
-  desktop: { points: 2048, smoke: 512, billboards: 640, rain: 480 },
-  mobile: { points: 768, smoke: 256, billboards: 320, rain: 160 },
+  desktop: { points: 4096, smoke: 1024, billboards: 1280, rain: 960 },
+  mobile: { points: 1024, smoke: 384, billboards: 480, rain: 256 },
 });
 export const VFX_TEXTURES = [
   'vfx_tex_fire_ember', 'vfx_tex_frost_crystal', 'vfx_tex_water_ripple', 'vfx_tex_lightning_arc',
   'vfx_tex_arcane_rune', 'vfx_tex_smoke_steam', 'vfx_tex_prism_star', 'vfx_tex_soft_glow',
 ] as const;
-const MASKS = [
-  'vfx_blossom_canopy', 'vfx_breath_cone', 'vfx_dome_shield', 'vfx_pillar_vortex',
-  'vfx_shock_crown', 'vfx_slash_crescent', 'vfx_thrust_lance',
-] as const;
-type Mask = typeof MASKS[number];
-const [CANOPY, BREATH, DOME, VORTEX, CROWN, SLASH, LANCE] = MASKS;
-const FIRE = 0, ICE = 1, WATER = 2, ARC = 3, SMOKE = 5, STAR = 6, GLOW = 7;
-const CYAN = 0x50c7ff, GOLD = 0xf6d783, BRONZE = 0xc69c58, FROST = 0x87e7ff, VIOLET = 0xb897ff;
-const TAU = 2 * Math.PI;
 const torsoBursts = new Set([
   'core_ember', 'core_icelance', 'core_tidebolt', 'vaporize', 'melt', 'melt_shatter',
   'freeze', 'shatter', 'overload', 'superconduct', 'electro_charged',
@@ -37,15 +47,6 @@ const dustColors = {
   crypt: [0x514752, 0x28242e], marsh: [0x3f4b3d, 0x232c24],
   foundry: [0x51423d, 0x282220], citadel: [0x4c4058, 0x27202e],
 } as const;
-const clamp = (n: number) => Math.min(1, Math.max(0, n));
-const fract = (n: number) => n - Math.floor(n);
-// Decouple radial velocity from golden-angle spacing so particles do not form a single spiral.
-const scatter = (i: number) => fract(Math.sin(i * 78.233 + 15.481) * 43758.5453);
-const palette: Record<DamageType, [number, number, number]> = {
-  fire: [0xff6939, 0xfff0b8, FIRE], water: [CYAN, 0xd8f6ff, WATER], ice: [0xb9f3ff, 0xffffff, ICE],
-  lightning: [VIOLET, 0xf4ebff, ARC], physical: [0xf4eee4, 0xffffff, GLOW],
-  arcane: [0xc96dff, GOLD, STAR], poison: [0x97d864, 0xd5ffab, GLOW], dark: [0xa566cf, VIOLET, GLOW],
-};
 
 const plasmaNoise = `
   float cellHash(vec2 p) {
@@ -99,6 +100,7 @@ class Batch {
   readonly material: THREE.ShaderMaterial;
   readonly object: THREE.Points | THREE.Mesh;
   private readonly attrs: THREE.BufferAttribute[] = [];
+  get attributes(): readonly THREE.BufferAttribute[] { return this.attrs; }
   count = 0;
 
   constructor(parent: THREE.Object3D, readonly capacity: number, key: string,
@@ -119,6 +121,7 @@ class Batch {
       const data = new Float32Array(capacity * 4);
       const a = points ? new THREE.BufferAttribute(data, 4) : new THREE.InstancedBufferAttribute(data, 4);
       g.setAttribute(name, a.setUsage(THREE.DynamicDrawUsage));
+      reserveUpload(a);
       this.attrs.push(a);
     }
     this.material = new THREE.ShaderMaterial({
@@ -149,7 +152,7 @@ class Batch {
   flush() {
     this.object.visible = this.count > 0;
     if (!this.count) return;
-    for (const attr of this.attrs) upload(attr, this.count);
+    for (let i = 0; i < this.attrs.length; i++) upload(this.attrs[i], this.count);
     if (this.object instanceof THREE.Points) this.geometry.setDrawRange(0, this.count);
     else this.geometry.instanceCount = this.count;
   }
@@ -634,7 +637,7 @@ const trailFragment = `
 `;
 type Trail = { path: Float32Array; length: number; stamp: number };
 class Trails {
-  private readonly tracks = new Map<string, Trail>();
+  private readonly tracks = new Map<string | number | RenderVfxEvent, Trail>();
   private readonly free: Trail[] = [];
   private readonly attributes: THREE.InstancedBufferAttribute[] = [];
   private readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
@@ -649,6 +652,7 @@ class Trails {
     for (let j = 0; j < 9; j++) {
       const size = j === 8 ? 4 : 3;
       const a = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity * size), size);
+      reserveUpload(a);
       this.attributes.push(a.setUsage(THREE.DynamicDrawUsage));
       g.setAttribute(j === 8 ? 'aStyle' : 'a' + j, a);
     }
@@ -668,7 +672,7 @@ class Trails {
     this.stamp++;
     this.mesh.geometry.instanceCount = 0;
   }
-  add(key: string, x: number, y: number, z: number, width: number, color: number, core: number, show: boolean,
+  add(key: string | number | RenderVfxEvent, x: number, y: number, z: number, width: number, color: number, core: number, show: boolean,
     backX?: number, backZ?: number, maxPoints = 8, maxLen = Infinity) {
     let trail = this.tracks.get(key);
     if (!trail) {
@@ -679,7 +683,8 @@ class Trails {
     }
     trail.stamp = this.stamp;
     const p = trail.path;
-    const dist = Math.hypot(p[0]-x,p[1]-y,p[2]-z);
+    const dx0 = p[0] - x, dy0 = p[1] - y, dz0 = p[2] - z;
+    const dist = Math.sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
     const fresh = trail.length === 0;
     const cap = Math.max(2, Math.min(8, maxPoints));
     if (fresh || dist > .0001) {
@@ -698,7 +703,7 @@ class Trails {
         for (let k = 1; k < trail.length; k++) {
           const i = k * 3, prev = (k - 1) * 3;
           const dx = p[i] - p[prev], dy = p[i + 1] - p[prev + 1], dz = p[i + 2] - p[prev + 2];
-          const seg = Math.hypot(dx, dy, dz);
+          const seg = Math.sqrt(dx * dx + dy * dy + dz * dz);
           if (accum + seg > maxLen && seg > .0001) {
             const take = Math.max(0, maxLen - accum) / seg;
             p[i] = p[prev] + dx * take;
@@ -720,7 +725,7 @@ class Trails {
     }
     return fresh;
   }
-  private readonly retireTrail = (trail: Trail, key: string) => {
+  private readonly retireTrail = (trail: Trail, key: string | number | RenderVfxEvent) => {
     if (trail.stamp === this.stamp) return;
     this.tracks.delete(key);
     this.free.push(trail);
@@ -729,7 +734,7 @@ class Trails {
     this.tracks.forEach(this.retireTrail);
     const count = this.mesh.geometry.instanceCount;
     this.mesh.visible = count > 0;
-    if (count) for (const a of this.attributes) upload(a, count);
+    if (count) for (let i = 0; i < this.attributes.length; i++) upload(this.attributes[i], count);
   }
   reset() { this.begin(); this.finish(); }
   dispose() {
@@ -890,7 +895,6 @@ const warningFragment = `
     }
 `;
 
-const SIGIL = 4, RIPPLE = 5, HEX = 6, FRACTURE = 7, BLAST = 8, GRID = 9, PETALS = 11, PLAIN = 12, SCORCH = 17;
 const groundFragment = `
   varying vec2 vGround;
   uniform vec3 uExit;
@@ -1159,6 +1163,10 @@ class MaskLayers {
         mesh.name = id;
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         mesh.setColorAt(0, this.tint);
+        reserveUpload(mesh.instanceMatrix);
+        reserveUpload(mesh.instanceColor!);
+        reserveUpload(params);
+        reserveUpload(edge);
         mesh.count = 0;
         mesh.frustumCulled = false;
         mesh.renderOrder = 22;
@@ -1183,7 +1191,10 @@ class MaskLayers {
   begin() {
     this.count = 0;
     this.envelope = 1;
-    for (const { mesh } of this.layers.values()) mesh.count = 0;
+    for (let i = 0; i < MASKS.length; i++) {
+      const layer = this.layers.get(MASKS[i]);
+      if (layer) layer.mesh.count = 0;
+    }
   }
   add(id: Mask, x: number, y: number, z: number, yaw: number, size: number, color: number, opacity: number,
     height = size, age = 0, hdrCore = 1.35, edgeColor?: number) {
@@ -1207,7 +1218,10 @@ class MaskLayers {
     edge.setXYZ(idx, this.edgeTint.r, this.edgeTint.g, this.edgeTint.b);
   }
   flush() {
-    for (const { mesh, params, edge } of this.layers.values()) {
+    for (let i = 0; i < MASKS.length; i++) {
+      const layer = this.layers.get(MASKS[i]);
+      if (!layer) continue;
+      const { mesh, params, edge } = layer;
       mesh.visible = mesh.count > 0;
       if (!mesh.visible) continue;
       upload(mesh.instanceMatrix, mesh.count);
@@ -1239,30 +1253,6 @@ const aliases = new Map([
 ]);
 const canonical = (kind: string) => aliases.get(kind) ?? kind;
 
-// SpellVM projects count as a decimal label, radius in metres, yaw from +X toward +Z,
-// and the individual contact radius as scale. Older snapshots only sent contact radius.
-const decimalCount = /^\d+$/;
-function orbitParameters(e: RenderVfxEvent, time: number, elapsed: number,
-  out: { count: number; radius: number; phase: number; blade: number }) {
-  const label = e.label?.trim() ?? '';
-  const numeric = decimalCount.test(label);
-  const encoded = numeric ? label : /\b(?:blades|count)\s*[:=]\s*(\d+)\b/i.exec(label)?.[1];
-  const legacyCount = !encoded && Number.isInteger(e.radius) && e.radius >= 2 && e.radius <= 5;
-  const count = Math.min(5, Math.max(2, encoded ? Number(encoded) : legacyCount ? e.radius : 2));
-  const metadata = !numeric && label.length > 0;
-  const distance = metadata ? Number(/\b(?:orbitRadius|radius)\s*[:=]\s*([\d.]+)/i.exec(label)?.[1]) : NaN;
-  const angle = metadata ? Number(/\bphase\s*[:=]\s*([+-]?[\d.]+)/i.exec(label)?.[1]) : NaN;
-  const hasOrbitRadius = !legacyCount && e.radius > 0 && (encoded || e.radius >= 2);
-  const radius = Number.isFinite(distance) && distance > 0 ? distance : hasOrbitRadius ? e.radius : 2.8;
-  const start = Number.isFinite(angle) ? angle : encoded || e.yaw ? e.yaw : undefined;
-  const phase = start === undefined ? time * TAU * 1.4 : start + elapsed * TAU * 1.4;
-  const blade = encoded ? e.scale : e.radius < 2 ? e.radius : .45;
-  out.count = count;
-  out.radius = radius;
-  out.phase = phase;
-  out.blade = blade > 0 ? blade : .45;
-  return out;
-}
 const durations: Record<string, number> = {
   core_ember: .68, core_meteor: 1.6, core_rain: 3.5, core_icelance: .46, core_tidebolt: .44,
   core_orbitblades: 4, core_gravity: 2.35, core_frostnova: .9, core_thunderpillar: .72,
@@ -1282,18 +1272,20 @@ const priority = (kind: string) => kind.startsWith('cataclysm_') || kind.include
 const shapes = { circle: 0, ring: 1, line: 2, cone: 3 };
 type Burst = {
   event: RenderVfxEvent | null; age: number; kind: string; life: number; rank: number;
-  activeKey?: string;
+  fieldFrame: number; index: number; startTick: number;
+  contact: { -readonly [K in keyof RenderVfxEvent]: RenderVfxEvent[K] };
 };
-type Project = (x: number, y: number, z: number) => { visible: boolean };
-const shapeOrder = (a: RenderLootDropSnapshot, b: RenderLootDropSnapshot) => lootProfile(b).glyph - lootProfile(a).glyph;
-const defaultElement = new Map<string, DamageType>([
-  ['core_ember','fire'], ['core_meteor','fire'], ['core_icelance','ice'], ['core_frostnova','ice'],
-  ['core_orbitblades','ice'], ['core_tidebolt','water'], ['core_rain','water'], ['core_chainlightning','lightning'],
-  ['core_thunderpillar','lightning'], ['sum_imp','fire'], ['sum_skelmage','lightning'], ['sum_turret','lightning'],
-  ['sum_golem','physical'], ['core_gravity','arcane'], ['breath','fire'], ['magma_erupt','fire'],
-  ['affix_frozen','ice'], ['affix_molten','fire'], ['affix_molten_death','fire'], ['affix_arcane','arcane'],
-  ['affix_shielded','water'], ['affix_berserk','fire'], ['affix_vampiric','dark'],
-]);
+const makeShots = () => Array.from({ length: VFX_CAPS.fullProjectiles + VFX_CAPS.streaks },
+  () => ({ uid: '', sx: 0, sy: 0, sz: 0, born: -Infinity }));
+type Launch = ReturnType<typeof makeShots>[number];
+
+function sameField(a: RenderVfxEvent, b: RenderVfxEvent, kind: string) {
+  if (a.fieldId || b.fieldId) return a.fieldId === b.fieldId;
+  // Older snapshots have no instance ID. Match orbit groups by order and other fields by value.
+  return kind === 'core_orbitblades' || (a.label === b.label && a.x === b.x && a.y === b.y &&
+    a.z === b.z && a.yaw === b.yaw && a.endX === b.endX && a.endZ === b.endZ &&
+    a.element === b.element && a.radius === b.radius);
+}
 
 type WarningTiming = { frame: number; tick: number; progress: number; duration: number | undefined };
 const newWarningTiming = (): WarningTiming => ({ frame: 0, tick: 0, progress: 0, duration: undefined });
@@ -1302,6 +1294,9 @@ const newWarningTiming = (): WarningTiming => ({ frame: 0, tick: 0, progress: 0,
 export class VfxManager {
   readonly heatWaves = new Float32Array(16);
   private waveIndex = 0;
+  private readonly skills: SkillVfxContext;
+  private readonly volumetric: VolumetricPool;
+  private readonly effectFrame = new EffectFrame();
   private readonly particles: ParticleField;
   private readonly lights: SpellLights;
   private readonly trails: Trails;
@@ -1314,13 +1309,15 @@ export class VfxManager {
   private footPending = false;
   private inFriendlyField = false;
   private readonly exit = new THREE.Vector3(); // XZ centre, then radius for the ground shader.
-  private readonly duplicateFields = new Map<string, number>();
+  private fieldFrame = 0;
+  private readonly pendingFields = new Array<RenderVfxEvent | null>(VFX_CAPS.bursts).fill(null);
   private readonly fieldPulses = new Map<string, number>();
   private rainBudget = 0;
   private gain = 1;
   private firing = false;
   private readonly warningTiming = new Map<string, WarningTiming>();
-  private readonly freeWarningTiming = Array.from({ length: VFX_CAPS.telegraphs }, newWarningTiming);
+  private readonly freeWarningTiming = Array.from({ length: VFX_CAPS.telegraphs * 2 }, newWarningTiming);
+  private readonly overflowTiming = newWarningTiming();
   private warningFrame = 0;
   private readonly retireWarning = (record: WarningTiming, id: string) => {
     if (record.frame === this.warningFrame) return;
@@ -1335,12 +1332,12 @@ export class VfxManager {
   private readonly electricOriginScratch = { x: 0, y: 0, z: 0 };
   private hasLastStaffPos = false;
   private hasPendingStaff = false;
-  private readonly launchOrigins = new Map<string, { sx: number; sy: number; sz: number; born: number }>();
-  private previousShots = new Set<string>();
-  private currentShots = new Set<string>();
+  private previousShots = makeShots();
+  private currentShots = makeShots();
+  private previousCount = 0;
   private auraMotes = 0;
   private auraRings = 0;
-  private readonly auraQueue: RenderEntitySnapshot[] = [];
+  private readonly auraQueue = new Array<RenderEntitySnapshot | null>(VFX_CAPS.bursts).fill(null);
   private auraSortX = 0;
   private auraSortZ = 0;
   private readonly compareAuras = (a: RenderEntitySnapshot, b: RenderEntitySnapshot) => {
@@ -1367,15 +1364,16 @@ export class VfxManager {
   private readonly layers: MaskLayers;
   private readonly overlay = new THREE.Scene();
   private readonly bursts: Burst[] = Array.from({ length: VFX_CAPS.bursts },
-    () => ({ event: null, age: 0, kind: '', life: 0, rank: 0 }));
-  private readonly selected: RenderLootDropSnapshot[] = [];
-  private readonly tethers: RenderVfxEvent[] = [];
-  private readonly active = new Map<string, Burst>();
-  private readonly current = new Map<string, RenderVfxEvent>();
-  private readonly seen = new Set<RenderVfxEvent>();
-  private readonly arcSeen = new Set<string>();
+    (_, index) => ({
+      event: null, age: 0, kind: '', life: 0, rank: 0, fieldFrame: 0, index, startTick: -1,
+      contact: { kind: '', x: 0, y: .18, z: 0, endX: null, endZ: null, yaw: 0, radius: 0,
+        element: null, color: 0, scale: 1, duration: 0, label: null },
+    }));
+  private readonly selected = new Array<RenderLootDropSnapshot | null>(VFX_CAPS.loot).fill(null);
+  private readonly tethers = new Array<RenderVfxEvent | null>(4).fill(null);
   private readonly shotPosScratch = { x: 0, y: 0, z: 0 };
   private readonly uniforms: Record<string, THREE.IUniform> = { uTime: { value: 0 }, uPixels: { value: 1 }, uWarningDpr: { value: 1 } };
+  private timeOrigin = 0;
   private t = 0;
   private lastTime = -1;
   private reduced = false;
@@ -1384,7 +1382,7 @@ export class VfxManager {
   private density = 1;
 
   constructor(scene: THREE.Scene, textures: ReadonlyMap<string, THREE.Texture>,
-    private readonly mobile: boolean, private readonly project: Project,
+    private readonly mobile: boolean, project: Project,
     private readonly shake: (amount: number, seconds: number) => void) {
     this.baseDensity = this.density = mobile ? .4 : 1;
     const caps = mobile ? VFX_CAPS.mobile : VFX_CAPS.desktop;
@@ -1395,6 +1393,7 @@ export class VfxManager {
       u[name] = { value: texture };
     });
     this.layers = new MaskLayers(scene, u.uTime);
+    this.volumetric = new VolumetricPool(scene, mobile, u.uTime);
     this.particles = new ParticleField(scene, caps, u);
     this.lights = new SpellLights(scene, mobile, project);
     this.trails = new Trails(scene, u);
@@ -1415,6 +1414,30 @@ export class VfxManager {
     this.foot = new Batch(this.overlay, 1, 'mage_foot', u, groundVertex, footFragment, 110, true, 1, false, true);
     this.batches = [this.points, this.smoke, this.velocity, this.arcs, this.rings, this.gate, this.beams, this.threads,
       this.rain, this.lootMarks, this.foot];
+    const owner = this;
+    this.skills = {
+      particles: this.particles, trails: this.trails, layers: this.layers, lights: this.lights,
+      rain: this.rain, lootMarks: this.lootMarks, gate: this.gate, threads: this.threads,
+      heatWaves: this.heatWaves, volumetric: this.volumetric, exit: this.exit, project, mobile,
+      point: this.point.bind(this), streak: this.streak.bind(this), arc: this.arc.bind(this),
+      ring: this.ring.bind(this), beam: this.beam.bind(this), helix: this.helix.bind(this), spray: this.spray.bind(this),
+      electricOrigin: this.electricOrigin.bind(this), electricSparks: this.electricSparks.bind(this),
+      reactionArc: this.reactionArc.bind(this), reactionArcs: this.reactionArcs.bind(this),
+      get t() { return owner.t; },
+      get lastTime() { return owner.lastTime; },
+      get frameDt() { return owner.frameDt; },
+      get worldTick() { return owner.worldTick; },
+      get reduced() { return owner.reduced; },
+      get firing() { return owner.firing; },
+      get density() { return owner.density; },
+      get gain() { return owner.gain; },
+      get rainBudget() { return owner.rainBudget; },
+      get ringCount() { return owner.rings.count; },
+      get ringsLeft() { return owner.rings.capacity - owner.rings.count; },
+      get arena() { return owner.arena; },
+      get seed() { return owner.seed; },
+      nextSeed() { return ++owner.seed; },
+    };
   }
 
   loadMasks(assets: AssetLoader) { return this.layers.load(assets); }
@@ -1427,9 +1450,10 @@ export class VfxManager {
   }
   applySettings(settings: DeepReadonly<GameSettings>) {
     if (settings.reducedMotion && !this.reduced) {
+      this.volumetric.reset();
       this.particles.reset();
       this.trails.reset();
-      this.launchOrigins.clear();
+      this.cancelLaunches();
       this.lights.reset();
       this.heatWaves.fill(0);
     }
@@ -1445,69 +1469,161 @@ export class VfxManager {
     this.particles.setSmokeSizeScale(profile.tier >= 1 ? 0.80 : 1.0);
   }
 
-  private readonly retireLaunch = (origin: { born: number }, uid: string) => {
-    if (!this.currentShots.has(uid) || this.lastTime - origin.born >= .09) this.launchOrigins.delete(uid);
-  };
+  private cancelLaunches() {
+    for (let i = 0; i < this.previousCount; i++) this.previousShots[i].born = -Infinity;
+  }
+
+  /** Positions and IDs share the same two buffers, including when the producer reorders shots. */
+  private trackShots(world: WorldSnapshot) {
+    const shots = world.projectiles;
+    const count = Math.min(shots.length, this.currentShots.length);
+    const previous = this.previousShots;
+    for (let i = 0; i < count; i++) {
+      const shot = shots[i], dst = this.currentShots[i];
+      dst.uid = shot.uid;
+      dst.born = -Infinity;
+      if (this.reduced || shot.kind !== 'player') continue;
+      let j = i;
+      if (j >= this.previousCount || previous[j].uid !== shot.uid) {
+        j = 0;
+        while (j < this.previousCount && previous[j].uid !== shot.uid) j++;
+      }
+      if (j < this.previousCount) {
+        const src = previous[j];
+        dst.sx = src.sx;
+        dst.sy = src.sy;
+        dst.sz = src.sz;
+        dst.born = src.born;
+      } else if (this.hasLastStaffPos && Math.hypot(shot.x - world.player.x, shot.z - world.player.z) <= 2.2) {
+        dst.sx = this.lastStaffPosBuf.x;
+        dst.sy = this.lastStaffPosBuf.y;
+        dst.sz = this.lastStaffPosBuf.z;
+        dst.born = this.lastTime;
+      }
+    }
+    this.previousCount = count;
+    this.previousShots = this.currentShots;
+    this.currentShots = previous;
+  }
 
   private readonly retirePulse = (tick: number, id: string) => {
     if (this.reduced || this.worldTick - tick > 10) this.fieldPulses.delete(id);
   };
 
-  private readonly activateField = (event: RenderVfxEvent, key: string) => {
-    if (!this.active.has(key)) this.allocate(event, key);
-  };
-
   private releaseBurst(slot: Burst) {
-    if (slot.event) this.seen.delete(slot.event);
-    if (slot.activeKey !== undefined) this.active.delete(slot.activeKey);
-    slot.activeKey = undefined;
+    slot.fieldFrame = 0;
     slot.event = null;
   }
 
-  emit(event: RenderVfxEvent) {
+  /** Reconcile persistent snapshots in place, retiring old fields before admitting new ones. */
+  private syncFields(effects: readonly RenderVfxEvent[]) {
+    const frame = ++this.fieldFrame;
+    let pending = 0;
+    for (let n = 0; n < effects.length; n++) {
+      const event = effects[n];
+      const kind = canonical(event.kind);
+      if (kind === 'fusion_channel' || kind === 'leg_froststep' || kind === 'acid_rain_pulse') continue;
+      let matched = false;
+      for (let j = 0; j < this.bursts.length; j++) {
+        const slot = this.bursts[j];
+        if (!slot.fieldFrame || slot.kind !== kind || !slot.event) continue;
+        if (slot.fieldFrame === frame && !event.fieldId) continue;
+        if (!sameField(slot.event, event, kind)) continue;
+        slot.event = event;
+        slot.fieldFrame = frame;
+        matched = true;
+        break;
+      }
+      if (matched) continue;
+      let i = pending;
+      if (event.fieldId) {
+        for (i = 0; i < pending; i++) {
+          const other = this.pendingFields[i]!;
+          if (other.fieldId === event.fieldId && canonical(other.kind) === kind) break;
+        }
+      }
+      if (i >= this.pendingFields.length) continue;
+      if (i === pending) pending++;
+      this.pendingFields[i] = event;
+    }
+    for (let i = 0; i < this.bursts.length; i++) {
+      const slot = this.bursts[i];
+      if (slot.fieldFrame && slot.fieldFrame !== frame) this.releaseBurst(slot);
+    }
+    for (let i = 0; i < pending; i++) {
+      this.allocate(this.pendingFields[i]!, frame);
+      this.pendingFields[i] = null;
+    }
+    let rainCount = 0;
+    for (let i = 0; i < this.bursts.length; i++) {
+      const slot = this.bursts[i];
+      if (slot.fieldFrame && slot.kind === 'core_rain') rainCount++;
+    }
+    this.rainBudget = Math.min(this.reduced ? (this.mobile ? 12 : 18) : Math.ceil(150 * Math.max(.38, this.density)),
+      Math.floor(this.rain.capacity / Math.max(1, rainCount)));
+  }
+
+  emit(event: RenderVfxEvent, startTick = -1) {
     if (event.kind === 'core_rain_pulse' || event.kind === 'duo_permafrost_pulse') {
-      if (event.fieldId && !this.reduced) this.fieldPulses.set(event.fieldId, this.worldTick);
+      if (event.fieldId && !this.reduced) this.fieldPulses.set(event.fieldId, startTick < 0 ? this.worldTick : startTick);
       return;
     }
     // The active snapshot owns the entire lifetime of identified fields.
     if (event.fieldId && (event.kind === 'core_rain' || event.kind === 'duo_permafrost')) return;
-    this.allocate(event);
+    this.allocate(event, 0, startTick);
   }
 
   contact(event: FloatingTextEvent) {
     if (event.kind !== 'damage' && event.kind !== 'heal' && event.kind !== 'shield') return;
     const { x, z, isKill, isCrit, damageType } = event;
     const kind = event.kind === 'damage' ? isKill ? 'unit_death' : isCrit ? 'crit' : 'impact' : event.kind;
-    this.allocate({ kind, x, y: .18, z, endX: null, endZ: null, yaw: 0, radius: isKill ? 1.14 : .68,
-      element: damageType, color: palette[damageType ?? 'physical'][0], scale: 1,
-      duration: kind === 'heal' ? .65 : isKill ? .42 : kind === 'shield' ? .33 : .19, label: null });
+    const slot = this.reserve(priority(kind));
+    if (!slot) return;
+    const cue = slot.contact;
+    cue.kind = kind;
+    cue.x = x;
+    cue.z = z;
+    cue.radius = isKill ? 1.14 : .68;
+    cue.element = damageType;
+    cue.color = palette[damageType ?? 'physical'][0];
+    cue.duration = kind === 'heal' ? .65 : isKill ? .42 : kind === 'shield' ? .33 : .19;
+    slot.event = cue;
+    slot.kind = kind;
+    slot.life = cue.duration;
   }
 
-  private allocate(event: RenderVfxEvent, activeKey?: string) {
-    if (this.seen.has(event)) return;
+  private reserve(rank: number) {
+    let slot: Burst | undefined;
+    for (let i = 0; i < this.bursts.length; i++) {
+      const candidate = this.bursts[i];
+      if (!candidate.event) { slot = candidate; break; }
+      if (!slot && candidate.rank < rank) slot = candidate;
+    }
+    if (slot) {
+      slot.fieldFrame = 0;
+      slot.age = -1;
+      slot.startTick = -1;
+      slot.rank = rank;
+    }
+    return slot;
+  }
+
+  private allocate(event: RenderVfxEvent, fieldFrame = 0, startTick = -1) {
+    for (let i = 0; i < this.bursts.length; i++) if (this.bursts[i].event === event) return;
     const kind = canonical(event.kind);
     // Portal, ice doubles and arena weather each have a single persistent renderer.
     if (kind.startsWith('portal_') || kind === 'leg_froststep' || kind === 'acid_rain_pulse') return;
     if (kind === 'blink') {
       this.hasPendingStaff = false;
       this.hasLastStaffPos = false;
-      this.launchOrigins.clear();
+      this.cancelLaunches();
     }
-    const rank = activeKey !== undefined && kind !== 'chest' ? 2 : priority(kind);
-    let slot: Burst | undefined;
-    for (const candidate of this.bursts) {
-      if (!candidate.event) { slot = candidate; break; }
-      if (!slot && candidate.rank < rank) slot = candidate;
-    }
+    const slot = this.reserve(fieldFrame && kind !== 'chest' ? 2 : priority(kind));
     if (!slot) return;
-    this.releaseBurst(slot);
-    slot.activeKey = activeKey;
-    if (activeKey !== undefined) this.active.set(activeKey, slot);
-    this.seen.add(event);
+    slot.fieldFrame = fieldFrame;
+    slot.startTick = startTick;
     slot.event = event;
     slot.kind = kind;
-    slot.rank = rank;
-    slot.age = -1;
     slot.life = event.duration > 0 ? event.duration : durations[kind] ?? .45;
     if (kind === 'magma_erupt') slot.life = Math.max(slot.life, .55);
     if (kind.startsWith('cataclysm_')) slot.life = Math.max(slot.life, durations[kind] ?? .94);
@@ -1530,12 +1646,13 @@ export class VfxManager {
     this.waveIndex = 0;
     this.heatWaves.fill(0);
     this.lastTime = now;
-    this.t = this.reduced ? 0 : now;
+    this.t = this.reduced ? 0 : now - this.timeOrigin;
     this.uniforms.uWarningDpr.value = renderer?.getPixelRatio() ?? 1;
     this.uniforms.uTime.value = this.t;
     this.uniforms.uPixels.value = pixelHeight * .5;
-    for (const b of this.batches) b.count = 0;
+    for (let i = 0; i < this.batches.length; i++) this.batches[i].count = 0;
     this.layers.begin();
+    this.volumetric.begin();
     this.trails.begin();
     this.orbitIndex = 0;
     this.auraMotes = 0;
@@ -1543,7 +1660,7 @@ export class VfxManager {
     this.arena = world.arena;
     this.worldTick = world.tick;
     this.lights.begin(world.player.x, world.player.z, dt, world.arena);
-    this.portal(world.portal);
+    renderPortalGate(this.skills, world.portal, this.gateScratch);
     const fx = this.footPending ? this.footX : world.player.x;
     const fz = this.footPending ? this.footZ : world.player.z;
     this.footPending = false;
@@ -1551,68 +1668,31 @@ export class VfxManager {
       -1, 0, 0, 0, 0x53edff, 1, GOLD);
     // Reserve the first 240 billboard slots for actual missiles, regardless of particle density.
     const shots = world.projectiles;
-    this.currentShots.clear();
-    const staff = this.lastStaffPosBuf;
-    for (const shot of shots) {
-      this.currentShots.add(shot.uid);
-      if (!this.reduced && !this.previousShots.has(shot.uid) && shot.kind === 'player' && this.hasLastStaffPos &&
-          Math.hypot(shot.x - world.player.x, shot.z - world.player.z) <= 2.2) {
-        this.launchOrigins.set(shot.uid, { sx: staff.x, sy: staff.y, sz: staff.z, born: now });
-      }
+    this.trackShots(world);
+    for (let i = 0; i < this.previousCount; i++) {
+      this.projectile(shots[i], i < VFX_CAPS.fullProjectiles, this.previousShots[i]);
     }
-    this.launchOrigins.forEach(this.retireLaunch);
-    const oldShots = this.previousShots;
-    this.previousShots = this.currentShots;
-    this.currentShots = oldShots;
-    for (let i = 0; i < Math.min(shots.length, VFX_CAPS.fullProjectiles + VFX_CAPS.streaks); i++) {
-      this.projectile(shots[i], i < VFX_CAPS.fullProjectiles);
-    }
-    this.selectLoot(world.lootDrops);
-    this.current.clear();
-    this.duplicateFields.clear();
+    const columns = renderLootSelection(this.skills, world.lootDrops, this.selected);
     this.fieldPulses.forEach(this.retirePulse);
-    this.tethers.length = 0;
+    let tetherCount = 0;
     // The producer supplies four (centroid -> locked unit) endpoints while channeling.
     // Never infer or replace a missing participant by proximity.
-    for (const e of world.activeEffects) {
-      if (e.kind === 'fusion_channel' && e.endX !== null && e.endZ !== null) this.tethers.push(e);
-    }
-    if (this.tethers.length === 4) this.channel(this.tethers);
-    let orbit = 0;
-    let rainCount = 0;
-    for (const e of world.activeEffects) {
-      const kind = canonical(e.kind);
-      if (kind === 'fusion_channel' || kind === 'leg_froststep' || kind === 'acid_rain_pulse') continue;
-      let key: string;
-      if (e.fieldId) key = kind + ':' + e.fieldId;
-      else if (kind === 'core_orbitblades') key = 'orbit:' + orbit++;
-      else {
-        const signature = kind + '|' + (e.label ?? '') + '|' + e.x + '|' + e.y + '|' + e.z + '|' + e.yaw
-          + '|' + (e.endX ?? '') + '|' + (e.endZ ?? '') + '|' + (e.element ?? '') + '|' + e.radius;
-        const occurrence = this.duplicateFields.get(signature) ?? 0;
-        this.duplicateFields.set(signature, occurrence + 1);
-        key = signature + ':' + occurrence;
-      }
-      if (kind === 'core_rain' && !this.current.has(key)) rainCount++;
-      this.current.set(key, e);
-    }
-    this.rainBudget = Math.min(this.reduced ? (this.mobile ? 12 : 18) : Math.ceil(150 * Math.max(.38, this.density)),
-      Math.floor(this.rain.capacity / Math.max(1, rainCount)));
-    for (const slot of this.active.values()) {
-      const event = this.current.get(slot.activeKey!);
-      if (!event) this.releaseBurst(slot);
-      else if (slot.event !== event) {
-        if (slot.event) this.seen.delete(slot.event);
-        slot.event = event;
-        this.seen.add(event);
+    for (let i = 0; i < world.activeEffects.length; i++) {
+      const e = world.activeEffects[i];
+      if (e.kind === 'fusion_channel' && e.endX !== null && e.endZ !== null) {
+        if (tetherCount < 4) this.tethers[tetherCount] = e;
+        tetherCount++;
       }
     }
-    this.current.forEach(this.activateField);
+    if (tetherCount === 4) this.channel();
+    this.syncFields(world.activeEffects);
     for (let rank = 2; rank >= 0; rank--) {
-      for (const b of this.bursts) {
+      for (let i = 0; i < this.bursts.length; i++) {
+        const b = this.bursts[i];
         if (!b.event || b.rank !== rank) continue;
-        const age = b.age < 0 ? 0 : b.age + dt;
-        const persistent = b.activeKey !== undefined;
+        // Scheduled replay cues share the damage-label clock, even after a missed display frame.
+        const age = b.startTick >= 0 ? Math.max(0, (world.tick - b.startTick) / 60) : b.age < 0 ? 0 : b.age + dt;
+        const persistent = b.fieldFrame !== 0;
         if (!persistent && age >= b.life) {
           this.releaseBurst(b);
           continue;
@@ -1626,7 +1706,7 @@ export class VfxManager {
         this.gain = this.particles.gain = 1 - .74 * overlap;
         this.layers.envelope = this.gain;
         if (b.kind === 'core_rain' || b.kind === 'duo_permafrost') {
-          this.weatherField(e, b.activeKey ?? b.kind);
+          renderRainWeather(this.skills, e, b.index, e.fieldId ? this.fieldPulses.get(e.fieldId) : undefined);
         } else if (this.reduced && b.kind !== 'core_orbitblades') {
           this.staticEffect(e, b.kind, world);
         } else {
@@ -1648,26 +1728,36 @@ export class VfxManager {
       }
     }
     // Loot uses its own bounded draw. Aura particles only spend the remaining budget.
-    this.loot();
+    renderLootColumns(this.skills, this.selected, columns);
     this.aura(world.player, true);
-    this.auraQueue.length = 0;
-    for (const actor of world.entities) {
+    let auraCount = 0;
+    for (let i = 0; i < world.entities.length; i++) {
+      const actor = world.entities[i];
       if (actor.shieldRatio > 0 || actor.freezeTint > 0
         || (actor.kind === 'boss' && actor.animState === 'stagger')
         || (actor.faction === 'enemy' && actor.auras && actor.auras.length > 0)) {
-        this.auraQueue.push(actor);
+        this.auraQueue[auraCount++] = actor;
       }
     }
-    if (this.auraQueue.length > 1) {
+    if (auraCount > 1) {
       this.auraSortX = world.player.x;
       this.auraSortZ = world.player.z;
-      this.auraQueue.sort(this.compareAuras);
+      // A stable in-place sort keeps the small, bounded aura list free of sort scratch buffers.
+      for (let i = 1; i < auraCount; i++) {
+        const actor = this.auraQueue[i]!;
+        let j = i;
+        while (j && this.compareAuras(actor, this.auraQueue[j - 1]!) < 0) {
+          this.auraQueue[j] = this.auraQueue[j - 1];
+          j--;
+        }
+        this.auraQueue[j] = actor;
+      }
     }
-    for (const actor of this.auraQueue) {
-      this.aura(actor, this.auraRings < 16 && this.rings.count < this.rings.capacity);
+    for (let i = 0; i < auraCount; i++) {
+      this.aura(this.auraQueue[i]!, this.auraRings < 16 && this.rings.count < this.rings.capacity);
     }
     // Decorative wakes may exhaust the remaining particles, never the other way around.
-    if (!this.reduced) for (let i = 0; i < Math.min(shots.length, VFX_CAPS.fullProjectiles); i++) this.wake(shots[i]);
+    if (!this.reduced) for (let i = 0; i < Math.min(shots.length, VFX_CAPS.fullProjectiles); i++) this.wake(shots[i], this.previousShots[i]);
     if (this.hasPendingStaff) {
       const { x, y, z, cast, color } = this.pendingStaffBuf;
       this.point(x, y, z, .20 + .16 * cast, STAR, color, .56 + .34 * cast);
@@ -1678,7 +1768,8 @@ export class VfxManager {
     this.trails.finish();
     if (!this.reduced) this.particles.step(dt, renderer);
     this.lights.end();
-    for (const b of this.batches) b.flush();
+    this.volumetric.flush();
+    for (let i = 0; i < this.batches.length; i++) this.batches[i].flush();
     this.layers.flush();
   }
 
@@ -1703,8 +1794,8 @@ export class VfxManager {
           const progress = clamp(w.progress);
           let timing = this.warningTiming.get(w.id);
           if (!timing) {
-            timing = this.freeWarningTiming.pop() ?? newWarningTiming();
-            this.warningTiming.set(w.id, timing);
+            timing = this.freeWarningTiming.pop() ?? this.overflowTiming;
+            if (timing !== this.overflowTiming) this.warningTiming.set(w.id, timing);
           } else if (progress > timing.progress && this.worldTick > timing.tick) {
             timing.duration = (this.worldTick - timing.tick) / (progress - timing.progress);
           }
@@ -1728,50 +1819,15 @@ export class VfxManager {
     this.warningTiming.forEach(this.retireWarning);
   }
 
-  private weatherField(e: RenderVfxEvent, key: string) {
-    const { x, z } = e, pool = e.kind === 'duo_permafrost';
-    const r = e.radius || (pool ? 3 : 4.5);
-    const element = e.element ?? 'water';
-    const [primary, core] = palette[element];
-    const pulse = e.fieldId ? this.fieldPulses.get(e.fieldId) : undefined;
-    const glint = pulse === undefined ? 0 : .16 * clamp(1 - (this.worldTick - pulse) / 10);
-    this.ring(x, z, r, pool ? 0xa1e6ef : primary, pool ? WINTER_EDGE : RAIN_EDGE, (pool ? .65 : .30) + glint);
-    if (pool) return;
-    // Cycle, position and splash share a stable seed. No combat RNG or frame-dependent emission.
-    let seed = 0;
-    for (let i = 0; i < key.length; i++) seed = (Math.imul(seed, 31) + key.charCodeAt(i)) | 0;
-    const material = element === 'fire' ? 1 : element === 'ice' ? 2 : element === 'lightning' ? 3 : 0;
-    for (let i = 0; i < this.rainBudget; i++) {
-      const index = (seed & 65535) + i * 17;
-      const cycle = this.t * (1.72 + .32 * scatter(index)) + scatter(index + 1);
-      const sample = index + Math.floor(cycle) * 97;
-      const phase = fract(cycle);
-      const angle = TAU * scatter(sample + 2), distance = r * Math.sqrt(scatter(sample + 3)) * .96;
-      const sx = x + Math.cos(angle) * distance, sz = z + Math.sin(angle) * distance;
-      const damp = this.exit.z && (sx - this.exit.x) ** 2 + (sz - this.exit.y) ** 2 <= this.exit.z ** 2 ? .24 : 1;
-      const q = scatter(sample + 4), splash = !this.reduced && phase >= .66;
-      const t = this.reduced ? .20 + .74 * phase : splash ? (phase - .66) / .34 : phase / .66;
-      this.rain.push(sx, .06, sz, t, 5.4 + 2.2 * q, 1.9 + 1.35 * q, 0, 0, +splash, material,
-        q * 2 - 1, 0, material === 0 ? 0x8be6ff : primary, (.84 + glint + q * .14) * damp,
-        material === 0 ? 0xf2fbff : core);
-    }
-    if (!this.reduced && this.frameDt > 0) {
-      const mistN = Math.floor(this.frameDt * 12 * Math.max(.4, this.density) + scatter(++this.seed));
-      const dampCenter = this.exit.z && (x - this.exit.x) ** 2 + (z - this.exit.y) ** 2 <= this.exit.z ** 2 ? .24 : 1;
-      for (let i = 0; i < mistN; i++) {
-        const q = scatter(++this.seed), a = TAU * scatter(this.seed + 3), d = r * Math.sqrt(scatter(this.seed + 5)) * .88;
-        const px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
-        this.particles.spawnAt(px, .18 + q * .35, pz,
-          Math.cos(a) * .35 - .25, .65 + q * .55, Math.sin(a) * .35 - .12,
-          1.4, -.55, 2.2, .52 + q * .36, .68 + q * .34, 1.65 + q * .45,
-          0xdbf6ff, material === 0 ? 0x62c4eb : primary, 0x183c59, SMOKE, a, (q - .5) * 1.1, .22 * dampCenter);
-      }
-    }
-  }
-
   private point(x: number, y: number, z: number, size: number, tex: number, color: number, alpha = 0.85) {
     const pool = tex === SMOKE ? this.smoke : this.points;
-    pool.push(x, y, z, size, 0, 0, 0, 0, tex, 0, 0, 0, color, Math.min(.92, alpha) * this.gain);
+    if (pool.count >= pool.capacity || alpha <= 0) return;
+    // Point batches never use velocity or a secondary tint. Leave those lanes at zero.
+    const buffers = pool.attributes, pos = buffers[0].array, tint = buffers[3].array;
+    const i = pool.count++ * 4;
+    pos[i] = x; pos[i + 1] = y; pos[i + 2] = z; pos[i + 3] = size;
+    buffers[2].array[i] = tex;
+    tint[i] = color; tint[i + 1] = Math.min(.92, alpha) * this.gain;
   }
   private streak(x: number, y: number, z: number, vx: number, vy: number, vz: number,
     width: number, length: number, tex: number, color: number, alpha = 0.85, anchor = 0) {
@@ -1799,9 +1855,8 @@ export class VfxManager {
     }
   }
 
-  private shotPosition(s: RenderProjectileSnapshot) {
-    const origin = this.launchOrigins.get(s.uid);
-    if (!origin) return s;
+  private shotPosition(s: RenderProjectileSnapshot, origin: Launch) {
+    if (this.lastTime - origin.born >= .09) return s;
     const t = clamp((this.lastTime - origin.born) / .09);
     const blend = t * t * (3 - 2 * t);
     const out = this.shotPosScratch;
@@ -1811,15 +1866,16 @@ export class VfxManager {
     return out;
   }
 
-  private projectile(s: RenderProjectileSnapshot, full: boolean) {
+  private projectile(s: RenderProjectileSnapshot, full: boolean, origin: Launch) {
     const hostile = s.kind === 'enemy' || s.kind === 'boss' || s.kind === 'environment';
-    const [primary, core, tex] = palette[s.element ?? 'arcane'];
+    const colors = palette[s.element ?? 'arcane'];
+    const primary = colors[0], core = colors[1], tex = colors[2];
     const r = Math.max(.085, s.radius * s.scale);
     const color = hostile ? 0xff3824 : s.element ? primary : s.color;
     const tipCore = hostile ? 0xffdcc4 : tex === FIRE ? 0xffe29e : tex === ICE ? 0xeefcff : tex === WATER ? 0xdff8ff : core;
     const { vx, vz } = s;
-    const { x, y, z } = this.shotPosition(s);
-    const launching = this.launchOrigins.has(s.uid);
+    const { x, y, z } = this.shotPosition(s, origin);
+    const launching = this.lastTime - origin.born < .09;
     const trailW = hostile ? r * 1.9 : tex === FIRE ? r * 2.35 : tex === ICE ? r * 1.55 : tex === WATER ? r * 2.45 : r * 2.0;
     const trailLen = hostile ? 1.05 : tex === ICE ? 1.85 : tex === FIRE ? 1.75 : tex === WATER ? 1.65 : 1.35;
     const fresh = !this.reduced && this.trails.add(s.uid, x, y, z, trailW, color, tipCore, full,
@@ -1836,20 +1892,10 @@ export class VfxManager {
       this.lights.offer(x, Math.max(.84, y), z, 0xff3824, 3.2, 3.6, 16);
       return;
     }
-    if (tex === FIRE) {
-      // Sculpted incandescent ember comet: bright white-gold core + fiery directional flare.
-      this.streak(x, y, z, vx, 0, vz, r * 2.35, r * 4.5, FIRE, 0xff622e, .94, .36);
-      this.point(x, y, z, r * 2.4, FIRE, 0xff7030, .90);
-      this.point(x, y, z, r * 1.48, STAR, 0xfff6cc, .95);
-    } else if (tex === ICE) {
-      // Razor-sharp crystalline ice lance: elongated needle silhouette + cold diamond glint.
-      this.streak(x, y, z, vx, 0, vz, r * 1.35, r * 4.5, ICE, 0xb9f3ff, .92, .44);
-      this.point(x, y, z, r * 1.28, ICE, 0xffffff, .92);
-    } else if (tex === WATER) {
-      // Fluid hydro-bolt with luminous aqua sheen.
-      this.streak(x, y, z, vx, 0, vz, r * 2.1, r * 3.4, WATER, 0x50c7ff, .84, .30);
-      this.point(x, y, z, r * 1.48, WATER, 0xdff8ff, .88);
-    } else {
+    if (tex === FIRE) renderEmberProjectile(this.skills, x, y, z, vx, vz, r);
+    else if (tex === ICE) renderIcelanceProjectile(this.skills, x, y, z, vx, vz, r);
+    else if (tex === WATER) renderTideboltProjectile(this.skills, x, y, z, vx, vz, r);
+    else {
       this.streak(x, y, z, vx, 0, vz, r * 1.6, r * 2.6, tex === ARC ? STAR : tex, color, .84, .25);
       this.point(x, y, z, r * 1.45, tex === ARC ? STAR : GLOW, tipCore, .82);
     }
@@ -1862,24 +1908,17 @@ export class VfxManager {
     }
   }
 
-  private wake(s: RenderProjectileSnapshot) {
+  private wake(s: RenderProjectileSnapshot, origin: Launch) {
     const hostile = s.kind === 'enemy' || s.kind === 'boss' || s.kind === 'environment';
-    const [primary, core, tex] = palette[s.element ?? 'arcane'];
+    const colors = palette[s.element ?? 'arcane'];
+    const primary = colors[0], core = colors[1], tex = colors[2];
     const { vx, vz } = s;
-    const { x, y, z } = this.shotPosition(s);
+    const { x, y, z } = this.shotPosition(s, origin);
     if (!hostile) {
       const yaw = Math.atan2(-vx, -vz);
-      if (tex === FIRE) {
-        this.layers.add(LANCE, x, y, z, yaw, .68, 0xff681e, .92, .68, .12, 1.85, 0x6e1005);
-      } else if (tex === ICE) {
-        this.layers.add(LANCE, x, y, z, yaw, .74, 0x8eeeff, .90, .74, .10, 1.76, 0x0d3659);
-      } else if (tex === WATER) {
-        this.layers.add(LANCE, x, y, z, yaw, .48, 0x3dbdff, .74, .48, .16, 1.46, 0x0e3463);
-        // Fluid concentric ripple wake projected softly along the ground under flying hydro bolts.
-        if (this.rings.count < this.rings.capacity - 12) {
-          this.ring(x, z, Math.max(.38, s.radius * s.scale * 2.4), 0x50c7ff, RIPPLE, .34, yaw, 0, .048);
-        }
-      }
+      if (tex === FIRE) renderEmberWake(this.skills, x, y, z, yaw);
+      else if (tex === ICE) renderIcelanceWake(this.skills, x, y, z, yaw);
+      else if (tex === WATER) renderTideboltWake(this.skills, x, y, z, yaw, s);
     }
     if (!this.frameDt) return;
     const rate = hostile ? 10 : tex === FIRE ? 14 : tex === ICE ? 12 : tex === WATER ? 10 : 12;
@@ -1904,17 +1943,6 @@ export class VfxManager {
     this.footX = x;
     this.footZ = z;
     this.footPending = true;
-  }
-
-  private portal(portal: WorldSnapshot['portal']) {
-    const { x, z } = portal, r = portal.radius || 3.2;
-    this.exit.set(x, z, portal.active ? r : 0);
-    if (!portal.active) return;
-    const { fraction, warning, rim, edge } = gateState(portal, this.gateScratch);
-    // Keep the centre clear at standing height. The jambs sit inside the far edge.
-    this.gate.push(x, .05, z, r, 0, 0, 0, 0, 0, fraction, +warning, +this.reduced, rim, .98, edge);
-    this.gate.push(x, .055, z - r * .62, r * 1.08, 0, 5.35, 0, 0, 1, fraction, +warning, +this.reduced, rim, 1, edge);
-    if (!warning && !this.reduced) this.lights.offer(x, 1.7, z - r * .62, rim, 5 + 3 * fraction, 4.6, 100);
   }
 
   actorFx(kind: 'step' | 'soul' | 'tear' | 'staff' | 'rift' | 'star', x: number, y: number, z: number,
@@ -2025,49 +2053,6 @@ export class VfxManager {
     }
   }
 
-  private selectLoot(drops: readonly RenderLootDropSnapshot[]) {
-    const selected = this.selected;
-    selected.length = 0;
-    for (const d of drops) {
-      if (!this.project(d.x, 0, d.z).visible) continue;
-      if (d.rarity || d.kind === 'equipment' || d.kind === 'module') {
-        const profile = lootProfile(d);
-        if (profile.height > 0) selected.push(d);
-        // Keep one point sprite per drop so dense piles stay bounded past the column cap.
-        const bob = this.reduced ? 0 : .05 * Math.sin(this.t * 3.8 + d.x * 2 + d.z);
-        this.point(d.x, .24 + bob, d.z, Math.max(.52, profile.width * 1.12), STAR, profile.color, .95);
-        if (profile.height > 0 && this.rings.count < 16) {
-          this.ring(d.x, d.z, .42 + profile.glyph * .06, profile.color, RIPPLE, .42);
-        } else if (profile.height === 0 && this.rings.count < 8) {
-          this.ring(d.x, d.z, .32, profile.color, PLAIN, .56);
-        }
-      } else {
-        const bob = this.reduced ? 0 : .06 * Math.sin(this.t * 4.5 + d.x * 2.1 + d.z * 1.7);
-        if (d.kind === 'xp') {
-          this.point(d.x, .28 + bob, d.z, .68, GLOW, 0x2df5c8, .80);
-          this.point(d.x, .30 + bob, d.z, .40, STAR, 0xeafffa, .95);
-        } else if (d.kind === 'gold') {
-          this.point(d.x, .26 + bob, d.z, .58, GLOW, 0xffbe3b, .78);
-          this.point(d.x, .28 + bob, d.z, .36, STAR, 0xfff7d6, .95);
-        } else {
-          this.point(d.x, .28 + bob, d.z, .64, GLOW, 0xb678ff, .80);
-          this.point(d.x, .30 + bob, d.z, .40, STAR, 0xf6e8ff, .95);
-        }
-      }
-    }
-    if (selected.length > 1) selected.sort(shapeOrder);
-  }
-
-  private loot() {
-    for (let i = 0; i < Math.min(this.selected.length, VFX_CAPS.loot); i++) {
-      const d = this.selected[i];
-      const { glyph, color, height, width } = lootProfile(d);
-      const { x, z } = d;
-      this.lootMarks.push(x, .05, z, height, 0, 0, 0, 0, glyph, 0, width, 0, color, .88);
-      this.lootMarks.push(x, .05 + height, z, 0, 0, 0, 0, 0, glyph, 1, width, 0, color, 1);
-    }
-  }
-
   private aura(e: RenderEntitySnapshot, allowAuraRing: boolean) {
     const { x, z, height, radius } = e;
     const auras = e.faction === 'enemy' ? e.auras : undefined;
@@ -2080,13 +2065,14 @@ export class VfxManager {
         this.ring(x, z, size, color, primaryAura === 'ice' ? HEX : RIPPLE, .22, 0, 0, .046);
         this.auraRings++;
         if (secondaryAura && this.rings.count < this.rings.capacity) {
-          const [secColor] = palette[secondaryAura];
+          const secColor = palette[secondaryAura][0];
           this.ring(x, z, size * .76, secColor, secondaryAura === 'ice' ? HEX : RIPPLE, .24, 0, 0, .048);
         }
       }
       if (!this.reduced && this.auraMotes < (this.mobile ? 12 : 24)) {
         const useSecond = secondaryAura && (Math.floor(this.t * 4) % 2 === 1);
-        const [moteColor, moteCore, moteTex] = palette[useSecond ? secondaryAura : primaryAura];
+        const motes = palette[useSecond ? secondaryAura : primaryAura];
+        const moteColor = motes[0], moteCore = motes[1], moteTex = motes[2];
         const phase = fract(this.t * .85 + scatter(x + z * 3.17));
         const angle = phase * TAU;
         this.point(x + Math.cos(angle) * size * .65, .07 + phase * .37,
@@ -2114,12 +2100,12 @@ export class VfxManager {
     }
   }
 
-  private channel(tethers: readonly RenderVfxEvent[]) {
-    const { x, z } = tethers[0];
+  private channel() {
+    const { x, z } = this.tethers[0]!;
     this.ring(x, z, 2.2, CYAN, SIGIL, .78, this.t);
     if (!this.reduced) this.helix(x, z, 1.3, 2.6, CYAN, GOLD, 3, .84, .54);
     for (let i = 0; i < 4; i++) {
-      const e = tethers[i];
+      const e = this.tethers[i]!;
       this.arc(e.endX!, e.y || .85, e.endZ!, x, .36, z, i % 2 ? CYAN : GOLD, .84, .34, i);
     }
     if (this.reduced) return;
@@ -2195,72 +2181,17 @@ export class VfxManager {
     if (!ids?.length) return;
     const limit = fork ? 3 : 5;
     let count = 0;
-    const seen = this.arcSeen;
-    seen.clear();
-    for (const uid of ids) {
-      if (seen.has(uid)) continue;
-      seen.add(uid);
+    for (let index = 0; index < ids.length; index++) {
+      const uid = ids[index];
+      if (ids.indexOf(uid) !== index) continue;
       let target: RenderEntitySnapshot | undefined;
-      for (const actor of world.entities) {
+      for (let j = 0; j < world.entities.length; j++) {
+        const actor = world.entities[j];
         if (actor.uid === uid) { target = actor; break; }
       }
       if (!target || Math.hypot(target.x - x, target.z - z) < .01) continue;
       this.reactionArc(e, world, fade, color, fork, target.x, target.z, count);
       if (++count >= limit) break;
-    }
-  }
-
-  private tri(e: RenderVfxEvent, kind: string, age: number, life: number, world: WorldSnapshot) {
-    const { x, z } = e;
-    const prism = kind === 'cataclysm_prism_annihilation';
-    const r = e.radius || (prism ? 3.2 : 4.5);
-    if (age < .14) {
-      for (let i = 0; i < 3; i++) {
-        const a = TAU * i / 3, d = 1.5 * (1 - age / .14);
-        this.ring(x + d * Math.cos(a), z + d * Math.sin(a), .78, GOLD, SIGIL, .90, a);
-      }
-      return;
-    }
-    const p = clamp((age - .14) / Math.max(.01, life - .14)), fade = 1 - p;
-    const spread = r * (.16 + .84 * Math.min(1, p * 3.6));
-    this.point(x, .42, z, 1.05, STAR, GOLD, fade * .82);
-    switch (kind) {
-      case 'cataclysm_thermal_nova':
-        this.ring(x, z, spread, 0xff863d, PETALS, .86 * fade);
-        this.spray(e, r, 24, ICE, 0xffe1b8, .50, 0xff863d, 6);
-        this.spray(e, r, 24, FIRE, 0xff863d, .42, GOLD);
-        this.spray(e, r, 10, SMOKE, 0xffdab4, 1.15);
-        this.layers.add(CANOPY, x, .12, z, 0, spread, 0xff863d, .42 * fade, spread, p, 1.95, 0x61150c);
-        this.layers.add(CROWN, x, .06, z, e.yaw, spread * .92, GOLD, .52 * fade, 1.2, p, 2.00, 0x61150c);
-        break;
-      case 'cataclysm_plasma_storm': {
-        this.ring(x, z, spread, 0x9b78ff, SIGIL, .72 * fade);
-        this.reactionArcs(e, world, fade, 0x50d4ff, true);
-        this.spray(e, r, 30, STAR, 0x9b78ff, .42, 0x50d4ff);
-        this.spray(e, r * .7, 6, SMOKE, 0x3b2c5c, 1.05);
-        this.layers.add(VORTEX, x, 0, z, this.t * 4, 1.8, 0x9b78ff, .46 * fade, 4.8, p, 1.95, 0x221254);
-        break;
-      }
-      case 'cataclysm_absolute_zero':
-        this.ring(x, z, r, 0x76e2ff, GRID, Math.min(.82, fade * 4.5));
-        if (p < .35) this.layers.add(CROWN, x, .05, z, e.yaw, spread, 0x76e2ff, .48 * (1 - p / .35), 1.0, p / .35, 1.70, 0x103052);
-        if (!this.firing) break;
-        for (let i = 0; i < Math.ceil(48 * this.density); i++) {
-          const mist = i < Math.ceil(28 * this.density);
-          const a = i * 2.39996, d = r * Math.sqrt((i + .5) / Math.ceil(48 * this.density));
-          this.particles.spawnAt(x + Math.cos(a) * d, .14, z + Math.sin(a) * d, 0, .34 + scatter(i) * .75, 0, 1.44, -.26,
-            .72, 1.05 + scatter(i) * 1.15, mist ? .88 : .30, mist ? 1.72 : .035, 0xebfcff,
-            mist ? 0x58b2cb : 0x76e2ff, 0x103052, mist ? SMOKE : ICE, a, .42, mist ? .26 : .76);
-        }
-        break;
-      case 'cataclysm_prism_annihilation':
-        this.beam(x, z, 16, .58, 0xe8a848, fade, 5);
-        this.beam(x, z, 16, .34, 0xc96dff, fade, 5, Math.PI / 4);
-        this.ring(x, z, spread, GOLD, FRACTURE, .82 * fade);
-        this.layers.add(CROWN, x, .05, z, e.yaw, spread * .88, 0xe8a848, .54 * fade, 1.2, p, 2.10, 0x3d1466);
-        this.spray(e, r, 26, ICE, 0xc96dff, .52, 0xe8a848);
-        this.spray(e, r, 8, STAR, 0xffffff, .72, 0xe8a848);
-        break;
     }
   }
 
@@ -2324,19 +2255,25 @@ export class VfxManager {
   }
 
   private effect(e: RenderVfxEvent, kind: string, age: number, life: number, world: WorldSnapshot, persistent: boolean) {
-    if (kind.startsWith('cataclysm_')) { this.tri(e, kind, age, life, world); return; }
+    const frame = this.effectFrame.set(e, kind, age, life, persistent);
+    const ctx = this.skills;
+    if (kind.startsWith('cataclysm_')) return renderReactionEffect(ctx, frame, world);
     const { x, y, z, yaw } = e;
-    const airY = Math.max(.65, y);
-    const flash = (1 - clamp(age / .14)) ** 2;
-    const element = e.element ?? defaultElement.get(kind);
-    const [primary, core, tex] = palette[element ?? 'arcane'];
-    const color = element ? primary : e.color || primary;
-    const p = clamp(age / life), fade = persistent ? 1 : 1 - p;
-    const pulse = 1 - (1 - p) ** 3;
-    const r = e.radius || Math.max(.25, e.scale);
+    const { airY, flash, element, core, tex, color, p, fade, pulse, r, ex, ez } = frame;
     const dir = yaw + Math.PI;
-    const ex = e.endX ?? x + Math.sin(yaw) * r, ez = e.endZ ?? z + Math.cos(yaw) * r;
     switch (kind) {
+      case 'core_ember': return renderEmberEffect(ctx, frame);
+      case 'core_tidebolt': return renderTideboltEffect(ctx, frame);
+      case 'core_icelance': return renderIcelanceEffect(ctx, frame);
+      case 'core_meteor': case 'core_meteor_pulse': return renderMeteorEffect(ctx, frame);
+      case 'core_frostnova': case 'core_frostnova_pulse': return renderFrostnovaEffect(ctx, frame);
+      case 'core_chainlightning': return renderChainLightningEffect(ctx, frame, world);
+      case 'core_thunderpillar': case 'core_thunderpillar_pulse': return renderThunderPillarEffect(ctx, frame);
+      case 'core_gravity': case 'core_gravity_collapse': case 'core_gravity_pulse': return renderGravityEffect(ctx, frame);
+      case 'core_orbitblades': return renderOrbitBladesEffect(ctx, frame, this.orbitIndex++, this.orbitScratch, world);
+      case 'vaporize': case 'melt': case 'melt_shatter': case 'freeze': case 'shatter':
+      case 'overload': case 'duo_aftershock': case 'superconduct': case 'electro_charged':
+        return renderReactionEffect(ctx, frame, world);
       case 'cast':
         if (this.firing && !this.reduced) {
           this.point(x, Math.max(.75, y), z, .34, GLOW, color, .58);
@@ -2389,7 +2326,7 @@ export class VfxManager {
         const mx = x + (ex - x) * pulse, mz = z + (ez - z) * pulse;
         const my = .25 + .70 * pulse + Math.sin(Math.PI * pulse) * .48;
         this.point(mx, my, mz, .24 * (1 - .3 * pulse), STAR, color, .84);
-        this.trails.add('mag:' + x.toFixed(1) + ':' + z.toFixed(1), mx, my, mz, .16, color, 0xfff6d8, true, undefined, undefined, 5, .95);
+        this.trails.add(e, mx, my, mz, .16, color, 0xfff6d8, true, undefined, undefined, 5, .95);
         break;
       }
       case 'player_hurt':
@@ -2436,314 +2373,10 @@ export class VfxManager {
           this.point(x, .65, z, .30, STAR, GOLD, breathe);
         }
         break;
-      case 'core_meteor':
-      case 'core_thunderpillar': {
-        const meteor = kind === 'core_meteor', delay = meteor ? .5 : .3;
-        const radius = e.radius || (meteor ? 3.6 : 2.8);
-        this.ring(x, z, radius, color, meteor ? BLAST : FRACTURE, age < delay ? .44 : .34 * fade);
-        if (age < delay) {
-          const q = clamp(age / delay);
-          this.ring(x, z, radius * (1 - q * .7), core, meteor ? SIGIL : FRACTURE, .30);
-          if (meteor && !this.reduced && q >= .34) {
-            const incoming = (q - .34) / .66, ahead = 1 - incoming ** 1.6;
-            const dx = Math.cos(yaw), dz = Math.sin(yaw);
-            const mx = x - dx * 7.8 * ahead, my = .35 + 13.0 * ahead, mz = z - dz * 7.8 * ahead;
-            const warm = tex === FIRE ? 0xf05423 : color;
-            this.layers.add(LANCE, mx, my, mz, Math.atan2(dx, dz), 1.05, warm, .88, 1.35, .12, 1.85, 0x540e07);
-            this.streak(mx, my, mz, dx * 7.8, -13, dz * 7.8, .95, 4.2, tex, warm, .84, .40);
-            this.point(mx, my, mz, .82, GLOW, 0xfff0b3, .84);
-            for (let i = 1; i <= 3; i++) {
-              const f = i / 3;
-              this.point(mx - dx * f * 2.4, my + f * 3.8, mz - dz * f * 2.4,
-                .95 + f * .85, SMOKE, 0x3b2429, .42 * (1 - f * .55));
-            }
-            const sparks = this.frameDt > 0 ? Math.floor(this.frameDt * 48 * this.density + scatter(++this.seed)) : 0;
-            for (let i = 0; i < sparks; i++) {
-              const f = scatter(++this.seed);
-              this.particles.spawnAt(mx - dx * f, my + f * 1.35, mz - dz * f,
-                -dx * 2.4, 1.2 + f * 2.4, -dz * 2.4, 2, 5, 2.8, .20 + f * .22,
-                .18 + f * .14, .035, 0xfff0b3, warm, 0x540e07, tex, f * TAU, 3, .72);
-            }
-          }
-          break;
-        }
-        const hit = clamp((age - delay) / (meteor ? .98 : .42)), impact = 1 - hit;
-        if (meteor) {
-          const blast = tex === FIRE ? 0xf05423 : color;
-          this.ring(x, z, radius * (.21 + .79 * (1 - impact ** 3)), blast, BLAST, .76 * impact);
-          this.point(x, .35, z, 1.25, GLOW, 0xfff0b3, .82 * impact ** 5);
-          this.layers.add(CROWN, x, .05, z, yaw, radius, blast, .62 * impact, 1.4, hit, 1.95, 0x540e07);
-          if (hit < .45) {
-            this.layers.add(VORTEX, x, .05, z, yaw + this.t * 3, radius * .45, blast, .42 * (1 - hit / .45), 3.2, hit / .45, 1.75, 0x540e07);
-          }
-          this.spray(e, radius * .85, 28, GLOW, blast, .26, 0x540e07, 0, .35);
-          this.spray(e, radius * .65, 12, SMOKE, 0x452b31, 1.24, 0x7c4c3a, 0, .35);
-          if (this.firing && !this.reduced) for (let i = 0; i < Math.ceil(16 * this.density); i++) {
-            const f = scatter(++this.seed), a = i * 2.39996, d = radius * (.05 + f * .18);
-            this.particles.spawnAt(x + Math.cos(a) * d, .35, z + Math.sin(a) * d,
-              Math.cos(a) * (1.3 + f * 2.1), 2.5 + f * 3.2, Math.sin(a) * (1.3 + f * 2.1),
-              2.0, -1.2, 3.4, .40 + f * .32, .68 + f * .42, 1.75 + f * .52,
-              0xfff6cc, 0xff681e, 0x6e1005, tex === WATER ? GLOW : tex, a, 3 - 6 * f, .88);
-          }
-        } else {
-          this.point(x, .72, z, .95, STAR, 0xf6f0ff, .82 * impact ** 3);
-          for (let i = 0; i < (this.reduced ? 1 : 2); i++) {
-            const a = i * Math.PI;
-            this.arc(x + Math.cos(a) * .55, 10.5 + i * .6, z + Math.sin(a) * .55,
-              x + Math.cos(a) * .18, .22, z + Math.sin(a) * .18, i ? 0xb08cff : 0xe3d4ff,
-              impact * (i ? .66 : .92), i ? .32 : .56, i + 2);
-          }
-          if (!this.reduced) for (let i = 0; i < (this.mobile ? 2 : 4); i++) {
-            const a = i * TAU / 4 + yaw;
-            this.arc(x, .22, z, x + Math.cos(a) * radius * .86, .15,
-              z + Math.sin(a) * radius * .86, 0xb08cff, impact * .62, .20, i + 11);
-          }
-          this.layers.add(VORTEX, x, .05, z, this.t * 6, radius * .62, 0xb08cff, .50 * impact, 6.8, hit, 1.88, 0x2a1359);
-          this.electricSparks(x, .34, z, 0xb08cff, 20);
-          this.spray(e, radius * .45, 4, SMOKE, 0x2a1e38, .82, 0x45325c, 0, .24);
-        }
-        break;
-      }
-      case 'core_gravity_collapse':
-      case 'core_gravity_pulse':
-      case 'core_meteor_pulse':
-      case 'core_thunderpillar_pulse':
-      case 'core_frostnova_pulse': {
-        const collapse = kind === 'core_gravity_collapse';
-        this.ring(x, z, r, color, collapse ? SIGIL : BLAST, .73 * fade);
-        this.layers.add(CROWN, x, .05, z, yaw, r * (.58 + .42 * pulse), color, .56 * fade, 1.16, p, 1.52);
-        this.point(x, .44, z, .84, STAR, core, .85 * flash);
-        break;
-      }
-      case 'core_gravity': {
-        const radius = e.radius || 4.5;
-        this.ring(x, z, radius, color, SIGIL, .51);
-        if (age >= 1.8 && !persistent) {
-          const collapse = clamp((age - 1.8) / .55), left = 1 - collapse;
-          this.point(x, airY, z, 1.15 * (1 - .60 * collapse), STAR, 0xffe8b3, .86 * left ** 4);
-          this.ring(x, z, radius * (.11 + .89 * (1 - left ** 3)), VIOLET, BLAST, .62 * left);
-          this.ring(x, z, radius * (.10 + .72 * (1 - left ** 3)), GOLD, FRACTURE, .56 * left);
-          this.spray(e, radius * .80, 20, STAR, 0x9b6bff, .30, 0xffe8b3, 0, airY);
-          this.layers.add(CROWN, x, .05, z, yaw, radius * (.25 + .75 * collapse), 0x9b6bff, .56 * left, 1.25, collapse, 1.72, 0x1f0e3d);
-          break;
-        }
-        const charge = persistent ? 0 : clamp((age - 1.56) / .24);
-        const disk = radius * .68 * (1 - .72 * charge);
-        this.point(x, .68, z, 1.65 * (1 - .70 * charge), SMOKE, 0x07040d, .90);
-        this.layers.add(DOME, x, .1, z, this.t, .90 * (1 - .58 * charge), 0x9b6bff, .26, .90 * (1 - .58 * charge), .15, 1.45, 0x1f0e3d);
-        if (this.reduced) break;
-        for (let i = 0; i < 2; i++) {
-          this.threads.push(x, .21, z, disk, 0, .64, 0, 0, TAU * i / 2 + age * 2.2, TAU * 1.25, 2.0,
-            .15, i % 2 ? GOLD : 0x9b6bff, .56, i % 2 ? 0xffe8b3 : 0xd8aaff);
-        }
-        for (let i = 0; i < Math.ceil(32 * this.density); i++) {
-          const flow = fract(scatter(i) + age * .82), d = radius * (1 - flow) ** 1.35 * (1 - .78 * charge);
-          const a = i * 2.4 + age * 2.6 + flow * 4.2;
-          this.point(x + d * Math.cos(a), .25 + .46 * flow, z + d * Math.sin(a), .13 + flow * .12,
-            i % 5 ? GLOW : STAR, i % 3 ? 0x9b6bff : GOLD, .62 * Math.sin(Math.PI * flow));
-        }
-        break;
-      }
-      case 'core_orbitblades': {
-        const { count, radius, phase, blade } = orbitParameters(e, this.lastTime, persistent ? 0 : age, this.orbitScratch);
-        const track = 'blade:' + this.orbitIndex++ + ':';
-        if (!this.reduced) this.ring(x, z, radius, color, SIGIL, .14);
-        for (let i = 0; i < count; i++) {
-          const a = phase + i * TAU / count;
-          const bx = x + Math.cos(a) * radius, bz = z + Math.sin(a) * radius;
-          this.layers.add(SLASH, bx, .88, bz, -a + Math.PI, blade, color, .84, blade, .12, 1.32, 0x1c4266);
-          this.streak(bx, .88, bz, -Math.sin(a), 0, Math.cos(a), 1.15 * blade, 2.2 * blade, GLOW, core, .64);
-          if (!this.reduced) this.trails.add(track + i, bx, .88, bz, blade * 1.15, color, core, true);
-        }
-        break;
-      }
-      case 'electro_charged': {
-        const start = this.electricOrigin(e, world);
-        this.reactionArcs(e, world, fade, 0x858bff);
-        this.point(start.x, start.y, start.z, .52, STAR, 0xdfe4ff, fade * .92);
-        this.ring(start.x, start.z, .72 * pulse, 0x858bff, FRACTURE, .54 * fade, yaw);
-        this.electricSparks(start.x, start.y, start.z, 0x858bff, 8);
-        break;
-      }
-      case 'core_chainlightning': {
-        const start = this.electricOrigin(e, world);
-        const brightness = fade * (.82 + .18 * fade);
-        const boltColor = tex === ARC ? 0xb48eff : color;
-        // The ribbon already supplies a bright spine and the authored side branches.
-        // Reserve one slot per real hop, never four overlapping strips for the first few targets.
-        this.arc(start.x, start.y, start.z, ex, .85, ez, boltColor, brightness, .38, 1);
-        this.point(start.x, start.y, start.z, .48, STAR, 0xf6f0ff, brightness * .88);
-        this.point(ex, .85, ez, .62, STAR, 0xffffff, brightness * .92);
-        this.ring(ex, ez, .72 * pulse, boltColor, FRACTURE, .62 * fade, yaw);
-        this.electricSparks(start.x, start.y, start.z, boltColor, 6);
-        this.electricSparks(ex, .85, ez, boltColor, 10);
-        break;
-      }
       case 'vfx_thrust_lance':
         this.arc(x, y || .65, z, ex, .64, ez, color, fade, .26);
         this.layers.add(LANCE, x, y, z, dir, r, color, fade, r, p, 1.42);
         break;
-      case 'core_frostnova':
-      case 'core_ember':
-      case 'core_tidebolt':
-      case 'core_icelance': {
-        const nova = kind === 'core_frostnova', fire = kind === 'core_ember', water = kind === 'core_tidebolt';
-        const radius = e.radius || (nova ? 4.2 : fire ? 1.85 : 1.2);
-        if (fire) {
-          const isFire = tex === FIRE;
-          const puffCore = isFire ? 0xfff6cc : core;
-          const puffMid = isFire ? 0xff681e : color;
-          const puffEdge = isFire ? 0x6e1005 : 0x1e2438;
-          const puffTex = isFire ? FIRE : tex === WATER ? GLOW : tex;
-          const blastP = clamp(age / .26);
-          const blastFade = 1 - blastP;
-          // Volumetric fireball detonation: blazing core flash, fast shockwave, flame crown, plumes, embers & soot.
-          this.point(x, airY, z, 1.28, STAR, puffCore, .95 * flash);
-          this.point(x, airY, z, 1.72, GLOW, puffMid, .86 * blastFade * blastFade);
-          if (blastP < 1) {
-            this.ring(x, z, radius * (.24 + .76 * (1 - blastFade ** 3)), puffMid, BLAST, .58 * blastFade);
-            this.layers.add(CROWN, x, .05, z, yaw, radius * (.40 + .75 * blastP), puffMid, .74 * blastFade, 1.35, blastP, 1.95, puffEdge);
-          }
-          // Beat 3: persistent cooling volcanic scorch crater etched into the stone.
-          if (isFire) this.ring(x, z, radius * .94, puffMid, SCORCH, .68 * (1 - p * p), yaw, p, .044);
-          // Beat 2: dense billowing fire plumes, ballistic embers, and warm soot wreath.
-          if (this.firing) {
-            const puffs = Math.ceil(18 * this.density);
-            for (let i = 0; i < puffs; i++) {
-              const q = scatter(++this.seed), a = i * 2.39996 + q * .6;
-              const spread = radius * (.05 + .26 * q);
-              this.particles.spawnAt(
-                x + Math.cos(a) * spread, airY, z + Math.sin(a) * spread,
-                Math.cos(a) * (.65 + q * 1.45), 1.9 + q * 2.8, Math.sin(a) * (.65 + q * 1.45),
-                1.75, -1.9, 2.8, .38 + q * .32, .72 + .34 * q, 1.75 + .55 * q,
-                puffCore, puffMid, puffEdge, puffTex, a, (q - .5) * 3.4, .92);
-            }
-            const sparks = Math.ceil(24 * this.density);
-            for (let i = 0; i < sparks; i++) {
-              const q = scatter(++this.seed), a = i * 2.39996 + q * .9;
-              const speed = 4.6 + q * 6.4;
-              this.particles.spawnAt(
-                x, airY, z,
-                Math.cos(a) * speed, 2.8 + scatter(this.seed + 3) * 5.8, Math.sin(a) * speed,
-                1.7, 15.5, 2.0, .34 + q * .42, .16 + .10 * q, .03,
-                puffCore, puffMid, puffEdge, i % 3 ? GLOW : STAR, a, 4 - 8 * q, .90);
-            }
-            const smokeN = Math.ceil(8 * this.density);
-            for (let i = 0; i < smokeN; i++) {
-              const q = scatter(++this.seed), a = i * 2.39996 + q;
-              this.particles.spawnAt(
-                x + Math.cos(a) * radius * .24, airY, z + Math.sin(a) * radius * .24,
-                Math.cos(a) * (.55 + q * .85), 1.3 + q * 1.6, Math.sin(a) * (.55 + q * .85),
-                1.5, -.95, 2.6, .48 + q * .34, .54, 1.50 + q * .38,
-                0x633b2e, 0x2f2326, 0x161015, SMOKE, a, (q - .5) * 1.2, .38);
-            }
-          }
-          break;
-        }
-        const size = radius * (1 - (1 - clamp(age / (nova ? .24 : .32))) ** 3);
-        if (nova) {
-          this.ring(x, z, radius, color, HEX, .42 * fade);
-          this.ring(x, z, size, color, FRACTURE, .68 * fade, yaw);
-          this.layers.add(CROWN, x, .05, z, yaw, size, color, .58 * fade, 1.24, p, 1.70, 0x143b5e);
-          this.spray(e, radius * .86, 26, tex === WATER ? GLOW : tex, color, .54, core, 6, .18);
-          this.spray(e, radius * .76, 8, SMOKE, color, .96, core, 6, .20);
-        } else if (water) {
-          this.point(x, airY, z, .64, STAR, core, .82 * flash);
-          this.ring(x, z, size, color, RIPPLE, .64 * fade);
-          this.spray(e, radius * 1.05, 14, GLOW, color, .28, core, 4, airY);
-          this.spray(e, radius * .78, 5, SMOKE, color, .58, core, 0, airY);
-        } else {
-          // Razor-sharp icelance impact: frost fracture ring + inner hex seal + crystalline shard burst.
-          this.point(x, airY, z, .82, STAR, 0xffffff, .90 * flash);
-          this.ring(x, z, size * .96, 0x9ef0ff, FRACTURE, .82 * fade, yaw);
-          this.ring(x, z, size * .66, 0xdffbff, HEX, .54 * fade, yaw + .52);
-          if (p < .65) {
-            this.layers.add(CROWN, x, .06, z, yaw, size * .88, 0x9ef0ff, .58 * (1 - p / .65), .85, p / .65, 1.70, 0x0d3659);
-          }
-          this.spray(e, radius * 1.32, 16, ICE, 0x9ef0ff, .48, 0xffffff, 6, airY);
-          this.spray(e, radius * 1.0, 4, SMOKE, 0x7ee8ff, .64, 0xeefcff, 0, airY);
-        }
-        break;
-      }
-      case 'vaporize': {
-        // 3-beat Vaporize: Beat 1 hot-aqua core snap -> Beat 2 dual ascending steam plumes -> Beat 3 soft aqua ripple fade.
-        this.point(x, airY, z, .88, STAR, 0xf2fdff, .88 * flash);
-        this.ring(x, z, 1.75 * pulse, 0x76dcff, RIPPLE, .64 * fade);
-        this.ring(x, z, 1.15 * pulse, 0xffd09c, RIPPLE, .44 * fade);
-        if (this.firing) for (let i = 0; i < Math.ceil(16 * this.density); i++) {
-          const f = scatter(++this.seed), a = i % 2 * Math.PI + (f - .5) * .95;
-          this.particles.spawnAt(x + .26 * Math.cos(a), airY, z + .26 * Math.sin(a), .86 * Math.cos(a),
-            2.1 + 2.0 * f, .86 * Math.sin(a), 1.32, -1.65, 2.8, .58 + f * .45, .56, 1.56,
-            0xf2fdff, i % 2 ? 0x9fe4ff : 0xffb370, 0x2d445c, SMOKE, a, Math.sin(a + 1), .38);
-        }
-        this.spray(e, 1.35, 8, GLOW, 0xa8e4ff, .20, 0x2d445c, 0, airY);
-        this.spray(e, 1.50, 8, FIRE, 0xffae66, .24, 0x6b1e10, 0, airY);
-        break;
-      }
-      case 'melt':
-      case 'melt_shatter': {
-        // 3-beat Melt / Melt-Shatter: Beat 1 blazing gold-white flash -> Beat 2 cracked molten hex + dual fire/ice spray -> Beat 3 cooling scorch.
-        const shatter = kind === 'melt_shatter';
-        this.point(x, airY, z, .92, STAR, 0xfff4c4, .92 * flash);
-        this.ring(x, z, (shatter ? 2.55 : 1.85) * pulse, 0xffb662, FRACTURE, (shatter ? .84 : .78) * fade, yaw);
-        this.ring(x, z, (shatter ? 1.85 : 1.35), 0xff8438, SCORCH, .68 * (1 - p * p), yaw, p, .043);
-        if (shatter || p < .55) {
-          const mp = shatter ? p : p / .55;
-          this.layers.add(CROWN, x, .05, z, yaw, (shatter ? 2.5 : 1.7) * pulse, 0xffa448, (shatter ? .62 : .46) * (1 - mp), 1.05, mp, 1.80, 0x6b1e10);
-        }
-        this.spray(e, shatter ? 2.3 : 1.8, shatter ? 16 : 13, FIRE, 0xffaa4c, .46, 0x6b1e10, 6, airY);
-        this.spray(e, shatter ? 2.7 : 1.8, shatter ? 20 : 12, ICE, FROST, .46, 0xfff4cc, 6, airY);
-        break;
-      }
-      case 'freeze':
-        this.point(x, airY, z, .76, ICE, 0xffffff, .82 * flash);
-        this.ring(x, z, r * 1.12, FROST, HEX, .78 * fade, yaw);
-        this.ring(x, z, r * .76, 0xdffbff, FRACTURE, .54 * fade, yaw + .52);
-        this.spray(e, r * .75, 12, ICE, 0x87e7ff, .34, 0xebfcff, 6, airY);
-        break;
-      case 'shatter':
-        // 3-beat Shatter: Beat 1 razor white-cyan star -> Beat 2 fractured ice crown & outward crystal shards -> Beat 3 crisp frost fracture.
-        this.point(x, airY, z, .98, STAR, 0xffffff, .94 * flash);
-        this.ring(x, z, pulse * 2.7, FROST, FRACTURE, .76 * fade, yaw);
-        this.ring(x, z, pulse * 1.8, 0xe8fbff, HEX, .52 * fade, yaw + .5);
-        this.spray(e, 3.0, 26, ICE, 0x92eeff, .50, 0xffffff, 0, airY);
-        this.spray(e, 2.5, 8, STAR, 0xcff8ff, .26, FROST, 0, airY);
-        this.layers.add(CROWN, x, .05, z, yaw, pulse * 2.75, 0x92eeff, .62 * fade, 1.12, p, 1.78, 0x174569);
-        break;
-      case 'overload':
-      case 'duo_aftershock':
-        // 3-beat Overload: Beat 1 incandescent snap -> Beat 2 expanding blast + 8 push chevrons + crown -> Beat 3 cooling scorch crater.
-        this.ring(x, z, r * (.26 + .74 * pulse), 0xff754b, BLAST, .78 * fade);
-        this.ring(x, z, 2.4, 0xff622e, SCORCH, .76 * (1 - p * p), yaw, p, .043);
-        if (kind === 'overload') {
-          this.point(x, airY, z, 1.02, STAR, 0xffe8b0, .92 * flash);
-          for (let i = 0; i < 8; i++) {
-            const a = i * TAU / 8, dx = Math.cos(a), dz = Math.sin(a), d = .35 + 2.75 * pulse;
-            for (let side = -1; side <= 1; side += 2) {
-              this.streak(x + dx * d - dz * side * .14, .22, z + dz * d + dx * side * .14,
-                dx + dz * side * .72, 0, dz - dx * side * .72, .16, .72, GLOW, 0xff6838, fade * .90);
-            }
-          }
-        }
-        this.spray(e, 3.5, 28, FIRE, 0xff681e, .64, 0x590d1e, 8, airY);
-        this.spray(e, 2.8, 12, SMOKE, 0x54323c, 1.24, 0x7d4454, 0, airY);
-        this.layers.add(CROWN, x, .05, z, yaw, 3.4 * pulse, 0xff6838, .72 * fade, 1.26, p, 1.95, 0x590d1e);
-        break;
-      case 'superconduct': {
-        // 3-beat Superconduct: Beat 1 cyan-violet flash -> Beat 2 counter-rotating dual rings + downward armor-shatter arcs -> Beat 3 frost-static settle.
-        this.ring(x, z, r, 0x63e3db, RIPPLE, .56 * fade);
-        this.ring(x, z, pulse * 2.6, VIOLET, FRACTURE, .64 * fade, -this.t);
-        this.point(x, airY, z, .82, STAR, 0xe8fffc, .88 * flash);
-        const dropY = airY + 1.75 * (1 - pulse);
-        for (let side = -1; side <= 1; side += 2) {
-          this.streak(x + side * .32, dropY, z, -side * .54, -1, 0, .20, 1.02, ICE,
-            side < 0 ? 0x63e3db : VIOLET, fade * .90);
-          this.arc(x + side * .45, dropY + .36, z, x + side * .10, airY, z + .18,
-            side < 0 ? VIOLET : 0x63e3db, .66 * fade, .20, side + 9);
-        }
-        this.spray(e, 2.8, 18, ICE, 0x63e3db, .40, VIOLET, 0, airY);
-        break;
-      }
       case 'astral_colossus_fusion':
         this.ring(x, z, 3.4 * pulse, CYAN, SIGIL, .82 * fade);
         this.layers.add(VORTEX, x, 0, z, this.t * 5, 2.4, CYAN, .54 * fade, 5.0, p, 1.68, 0x123859);
@@ -2888,30 +2521,27 @@ export class VfxManager {
     }
   }
 
-  reset() {
+  reset(startTick = 0) {
+    this.timeOrigin = startTick / 60;
     for (const b of this.bursts) this.releaseBurst(b);
+    this.volumetric.reset();
     this.particles.reset();
     this.trails.reset();
     this.lights.reset();
     this.seed = this.t = this.frameDt = this.auraMotes = this.auraRings = 0;
-    this.auraQueue.length = 0;
+    this.auraQueue.fill(null);
     this.hasLastStaffPos = false;
-    this.launchOrigins.clear();
-    this.previousShots.clear();
-    this.currentShots.clear();
+    this.previousCount = 0;
     this.hasPendingStaff = false;
     this.heatWaves.fill(0);
     this.footPending = false;
     this.exit.set(0, 0, 0);
-    this.duplicateFields.clear();
     this.fieldPulses.clear();
-    this.seen.clear();
-    this.active.clear();
+    this.fieldFrame = 0;
     this.warningFrame++;
     this.warningTiming.forEach(this.retireWarning);
-    this.current.clear();
-    this.selected.length = 0;
-    this.tethers.length = 0;
+    this.selected.fill(null);
+    this.tethers.fill(null);
     this.lastTime = -1;
     this.layers.begin();
     this.layers.flush();
@@ -2919,6 +2549,7 @@ export class VfxManager {
   }
   dispose() {
     this.reset();
+    this.volumetric.dispose();
     this.particles.dispose();
     this.trails.dispose();
     this.lights.dispose();

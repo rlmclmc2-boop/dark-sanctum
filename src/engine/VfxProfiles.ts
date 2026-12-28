@@ -1,19 +1,30 @@
 import type { BufferAttribute } from 'three';
 import type { RenderLootDropSnapshot, RenderPortalSnapshot } from '../types/game';
 
-// WebGL clears updateRanges after an upload. Keep one descriptor per attribute,
-// including when several pages of the same batch are uploaded in a single frame.
-const uploadRanges = new WeakMap<BufferAttribute, { start: number; count: number }>();
+// These streaming attributes always upload one contiguous prefix. r174 clears the
+// list after each draw. Truncating and pushing again reallocates its backing store
+// in V8, even with a cached descriptor. Swap the two lists on this attribute only.
+type Ranges = BufferAttribute['updateRanges'];
+const uploadRanges = new WeakMap<BufferAttribute, { active: Ranges; empty: Ranges }>();
+
+function clearPrefix(this: BufferAttribute) {
+  const empty = uploadRanges.get(this)!.empty;
+  if (empty.length) empty.length = 0;
+  this.updateRanges = empty;
+}
+
+export function reserveUpload(attribute: BufferAttribute) {
+  const ranges = { active: [{ start: 0, count: 0 }], empty: attribute.updateRanges };
+  uploadRanges.set(attribute, ranges);
+  attribute.clearUpdateRanges = clearPrefix;
+  return ranges;
+}
+
 export function upload(attribute: BufferAttribute, count: number) {
   if (!count) return;
-  let range = uploadRanges.get(attribute);
-  if (!range) {
-    range = { start: 0, count: 0 };
-    uploadRanges.set(attribute, range);
-  }
-  range.count = count * attribute.itemSize;
-  attribute.clearUpdateRanges();
-  attribute.updateRanges.push(range);
+  const { active } = uploadRanges.get(attribute) ?? reserveUpload(attribute);
+  active[0].count = count * attribute.itemSize;
+  attribute.updateRanges = active;
   attribute.needsUpdate = true;
 }
 
@@ -48,44 +59,73 @@ export const gateFragment = `
     float progress=vS.y;
     bool shortWindow=vS.z>.5;
     vec3 amber=tint(vC.x), gold=tint(vC.z);
-    float warningPulse=shortWindow && vS.w<.5 ? .86+.12*cos(uTime*4.4) : 1.;
+    // The warning palette reverses the light and dark roles of the two tints.
+    vec3 base=shortWindow ? gold : amber;
+    vec3 highlight=shortWindow ? amber : gold;
+    float warningPulse=shortWindow && vS.w<.5 ? .84+.16*cos(uTime*4.4) : 1.;
     float ink=0., glow=0., light=0., backing=0.;
     if(vS.x==0.){
-      float d=length(p), aa=max(.002,fwidth(d));
-      float a=atan(p.x,p.y+.00001)/6.283185;
-      float teeth=abs(fract(a*24.+.5)-.5);
-      float cut=abs(fract(a*4.+.5)-.5);
-      float deep=1.-smoothstep(.007,.014,cut);
-      float notch=(1.-smoothstep(.045,.082,teeth))*smoothstep(.91-.05*deep,.92-.05*deep,d);
-      float seam=band(d-.984,.007,aa);
-      float dashed=shortWindow ? smoothstep(.06,.14,teeth) : 1.;
-      ink=max(seam*dashed,notch)*(1.-smoothstep(1.-aa,1.,d));
-      glow=exp(-52.*abs(d-.976))*.26;
-      light=max(deep,step(fract(a+.5),progress))*.85;
-      backing=band(d-.978,.021,aa)*.78;
+      float d=length(p), aa=max(.002,.58*fwidth(d));
+      float angle=atan(p.x,p.y+.00001);
+      float a=angle/6.283185;
+      float edgeFade=1.-smoothstep(.99,1.,d);
+      float outer=band(d-.979,.008,aa);
+      float inner=band(d-.786,.009,aa);
+
+      // Eight lozenges join two interlaced filaments between the rims.
+      float sector=abs(fract(a*8.+.5)-.5);
+      float radial=abs(d-.862);
+      float seal=radial+.78*sector;
+      float knot=max(band(seal-.066,.008,aa),1.-smoothstep(.016,.022+aa,seal));
+      float braid=band(radial-.043*abs(cos(angle*4.)),.005,aa)*smoothstep(.070,.093,seal);
+      float shimmer=.80+.20*sin(angle*3.-uTime*1.65);
+      float runes=max(knot,braid*.72)*shimmer;
+      if(shortWindow) inner*=smoothstep(.08,.16,sector);
+
+      // Only the held fraction can illuminate the wide outer track.
+      float sweep=step(.0001,progress)*step(fract(a+.5),progress);
+      float track=band(d-.954,.022,aa)*sweep;
+      ink=max(max(outer*.77,inner*.82),max(runes,track))*edgeFade;
+      light=max(track,knot*shimmer*.78);
+      glow=(.19*exp(-9.*abs(d-.79))+.26*exp(-34.*abs(d-.97)))
+           *(1.-smoothstep(.98,1.,d));
+      backing=max(band(d-.961,.037,aa),band(d-.786,.025,aa))*.66*edgeFade;
     }else{
-      // Two offset circular vaults meet in a pointed arch. Keep the aperture transparent.
       float x=abs(p.x), y=vUv.y;
       float vault=length(vec2(x+.34,max(0.,y-.51)*2.52))-1.02;
-      float aa=max(.004,fwidth(vault));
+      float aa=max(.004,.62*fwidth(vault));
       float jamb=band(vault,.023,aa);
       float bevel=band(vault-.092,.009,aa)*.68;
       float foot=band(y-.045,.019,fwidth(y))*(1.-smoothstep(.13,.16,abs(x-.71)));
       float key=band(x+abs(y-.889)*2.2-.105,.021,aa);
       float rail=band(x-.57,.025,aa)*step(y,.5);
       float fill=step(y,progress*.5)*step(.001,progress);
-      float cross=shortWindow ? band(x-abs(y-.34)*2.45,.036,aa)*(1.-smoothstep(.16,.22,x)) : 0.;
-      float exitArrow=shortWindow ? 0. : max(
-        band(y-.46+x*.39,.014,fwidth(y))*(1.-smoothstep(.16,.20,x)),
-        band(x,.022,aa)*smoothstep(.235,.27,y)*(1.-step(.45,y)));
-      ink=max(max(max(jamb,bevel),max(foot,key)),max(max(cross,exitArrow),rail*(.21+.79*fill)));
-      light=max(max(jamb*.69,key),max(rail*fill,exitArrow));
-      glow=exp(-abs(vault)*10.)*.48+exp(-abs(vault)*3.8)*.13;
-      backing=max(band(vault-.03,.092,aa),max(cross,exitArrow))*.88;
+      float crossMark=shortWindow ? band(x-abs(y-.36)*2.45,.044,aa)*(1.-smoothstep(.21,.27,x)) : 0.;
+
+      // Scroll the folds up inside the vault. Leave the scene visible even at full hold.
+      float aperture=(1.-smoothstep(-.08,-.015,vault))*smoothstep(.01,.08,y);
+      float flow=fbm(vec2(p.x*3.5,y*1.85-uTime*.48));
+      float silk=noise2(vec2(p.x*8.+flow*2.,y*3.1-uTime*.91));
+      float folds=sin(p.x*15.+6.*flow+1.5*silk);
+      float caustic=exp(-3.2*abs(folds));
+      float stars=smoothstep(.90,.99,noise2(vec2(p.x*26.,y*38.-uTime*3.2)));
+      float ends=1.-smoothstep(.02,.42,min(y,abs(.89-y)));
+      float pulse=.94+.06*sin(uTime*2.1);
+      float density=.12+.14*silk+.18*ends+.16*progress;
+      float veil=aperture*min(.68,density+.28*caustic+.34*stars)*pulse;
+      if(shortWindow) veil*=.24;
+
+      ink=max(max(max(jamb,bevel),max(foot,key)),max(crossMark,rail*(.21+.79*fill)));
+      light=max(max(jamb*.69,key),max(rail*fill,crossMark));
+      light=max(light,aperture*min(1.,.68*caustic+.26*ends+.12*progress+stars));
+      if(!shortWindow) base*=mix(vec3(1.),vec3(1.,.68,.31),aperture);
+      glow=max(veil,.38*exp(-11.*abs(vault))+.09*exp(-4.*abs(vault)));
+      backing=max(band(vault-.03,.092,aa),crossMark)*.88;
     }
-    vec3 metal=mix(amber,gold,light);
-    vec3 col=mix(vec3(.044,.021,.012),metal,clamp(ink+glow,0.,1.));
-    gl_FragColor=vec4(col,clamp(max(backing,ink+glow)*vC.y*warningPulse,0.,1.));
+    vec3 metal=mix(base,highlight,light);
+    float alpha=max(backing,max(ink,glow));
+    vec3 col=mix(vec3(.044,.021,.012),metal,max(ink,glow)/max(alpha,.001));
+    gl_FragColor=vec4(col,alpha*vC.y*warningPulse);
 `;
 
 // This small mark is composited once, after the last page of warnings. No solid centre disk.
@@ -132,54 +172,75 @@ export const lootVertex = `
   }
 `;
 export const lootFragment = `
+  vec3 prism(float phase){
+    vec3 hue=.5+.5*cos(phase+vec3(0.,4.19,2.09));
+    return .012+.97*hue*hue;
+  }
+
+  // Fold the four points into one octant, then measure to the tip-to-notch segment.
+  float legendaryStar(vec2 p){
+    vec2 q=abs(p);
+    vec2 v=vec2(max(q.x,q.y),min(q.x,q.y))-vec2(.89,0.);
+    vec2 edge=vec2(-.69,.20);
+    float t=clamp(dot(v,edge)/dot(edge,edge),0.,1.);
+    return length(v-t*edge)*sign(v.x*edge.y-v.y*edge.x);
+  }
+
   void main(){
     gl_FragColor=vec4(0.);
     vec2 p=vUv;
     float x=abs(p.x), y=p.y, k=vS.x;
     vec3 col=tint(vC.x);
-    float aa=max(.016,fwidth(p.x));
     if(vS.y==0.){
-      float width=.052+.016*k;
-      float offset=k==5. ? .13 : 0.;
-      float spine=band(x-offset,width,aa);
-      float haze=exp(-x*4.4)*.42;
-      if(k==4.) spine=max(spine,band(x-.20-.07*y,.022,aa)*.62);
-      if(k==5.) col=mix(col,.58+.42*cos(vec3(0.,4.19,2.09)+p.x*6.5+2.35*y-uTime*1.4),.76);
-      float shimmer=uTime>0. ? .90+.10*sin(y*14.-uTime*4.2+k) : 1.;
-      float fade=(1.-smoothstep(.58,1.,y))*(.92-.16*y)*smoothstep(-.98,-.82,y);
-      vec3 beamCol=mix(col*1.08,mix(col,vec3(1.,.98,.94),.62)*1.38,spine);
-      gl_FragColor=vec4(beamCol,min(.96,(spine*.95+haze)*fade*shimmer*vC.y));
+      float wisp=noise2(vec2(p.x*11.+k,y*4.5-uTime*1.7));
+      if(k==5.){
+        float offset=.18+.024*sin(y*4.-uTime*1.2);
+        x=abs(x-offset)*1.42;
+        col=prism(p.x*6.5+2.35*y-uTime*1.4);
+      }
+      float core=exp(-x*18.);
+      float aura=exp(-x*5.);
+      float flare=(1.-smoothstep(-1.,-.75,y))*exp(-abs(p.x)*3.2);
+      float mist=(1.-smoothstep(.45,1.,y))*smoothstep(-1.,-.965,y);
+      float shimmer=.82+.27*wisp+.07*sin(y*14.-uTime*4.2+k);
+      float density=mix(.78*aura*shimmer,1.,core)+.54*flare;
+      vec3 saturated=col*mix(vec3(1.),col,.38);
+      vec3 hot=mix(col,vec3(1.,.96,.88),k==5. ? .14 : .32);
+      gl_FragColor=vec4(mix(saturated,hot,core),min(1.,density)*mist*vC.y);
     }else{
-      float shape=1., inner=0., bevel=0.;
+      float aa=max(.008,.48*fwidth(p.x));
+      float shape=1., inner=0.;
       if(k==1.){
         vec2 leaf=turn(.52)*p;
         shape=length(vec2(abs(leaf.x)+.36,leaf.y))-.82;
-        inner=band(leaf.x,.045,aa)*step(abs(leaf.y),.62);
+        inner=band(leaf.x,.032,aa)*step(abs(leaf.y),.62);
       }else if(k==2.){
-        float d=max(x*.92+abs(y+.04)*.72-.68,abs(y)-.76);
-        shape=d;
-        inner=max(band(abs(x-.22)-.12*(y+.1),.042,aa)*step(abs(y),.48),band(y+.18,.042,aa)*step(x,.26));
+        shape=max(x*.92+abs(y+.04)*.72-.68,abs(y)-.76);
+        inner=max(band(abs(x-.22)-.12*(y+.1),.03,aa)*step(abs(y),.48),band(y+.18,.03,aa)*step(x,.26));
       }else if(k==3.){
         shape=max(max(x-.54,abs(y)-.68),p.x+y-.82);
-        inner=band(abs(p.x)+abs(y+.05)*.82-.24,.048,aa);
+        inner=band(x+abs(y+.05)*.82-.24,.032,aa);
       }else if(k==4.){
-        float d=length(p);
-        float a=atan(p.y,p.x+.0001);
-        float star=.52+.28*cos(a*4.);
-        shape=d-star;
-        inner=1.-smoothstep(.16,.18+aa,d);
+        shape=legendaryStar(p);
+        inner=1.-smoothstep(.09,.09+aa,x+abs(y));
       }else{
         shape=x+abs(y)*.76-.66;
-        inner=band(x-.26+.34*abs(y),.038,aa);
-        col=mix(col,.64+.36*cos(vec3(0.,4.19,2.09)+p.x*4.2+y*3.2-uTime*1.2),.70);
+        inner=band(x-.26+.34*abs(y),.028,aa);
+        col=prism(p.x*4.2+y*3.2-uTime*1.2);
       }
+
+      // Opposing crown and bevel facets catch light on different sides of the cut.
+      float facet=mix(.25+.50*step(p.x,0.),step(0.,y),step(x,abs(y)));
+      float bevel=smoothstep(-.14-aa,-.14,shape);
+      float cut=mix(facet,1.-facet,bevel);
+      vec3 jewel=col*mix(.35,.85,cut);
+      vec3 glint=mix(col,vec3(1.,.96,.90),.19);
+      jewel=mix(jewel,glint,inner*.84);
       float fill=1.-smoothstep(-aa,0.,shape);
-      float rim=band(shape,.055,aa);
-      float outerEdge=1.-smoothstep(.04,.04+aa*1.4,shape);
-      bevel=clamp((p.y*.5-p.x*.35+.35)*fill,0.,1.);
-      vec3 jewel=mix(col*.72,mix(col*1.25,vec3(1.,.98,.94),.55),clamp(bevel*.72+inner*.85,0.,1.));
-      vec3 framed=mix(vec3(.02,.018,.026),jewel,clamp(fill*.94,0.,1.));
-      framed=mix(framed,mix(col*1.32,vec3(1.,.98,.92),.68),rim*.96);
+      float rim=1.-smoothstep(.028-.5*aa,.028+.5*aa,abs(shape));
+      float outerEdge=1.-smoothstep(.09,.09+aa,shape);
+      vec3 framed=mix(vec3(.018,.014,.024),jewel,fill);
+      framed=mix(framed,glint,rim);
       gl_FragColor=vec4(framed,outerEdge*vC.y);
     }
 `;
@@ -194,9 +255,11 @@ export const rainVertex = `
       float height=(1.-phase)*aV.x + uv.y*min(aV.y,phase*aV.x+.24);
       eye=modelViewMatrix*vec4(anchor+vec3(-.235,1.,-.095)*height,1.);
       float pixel=abs(eye.z)*uWarningDpr/(uPixels*projectionMatrix[1][1]);
-      eye.x+=(uv.x-.5)*max(.135,5.4*pixel);
+      eye.x+=(uv.x-.5)*max(.042,2.1*pixel);
     }else{
-      eye.xy+=(uv-.5)*vec2(1.18,.96);
+      // Rotate the entire splash about its impact point, parallel to the floor.
+      vec2 offset=turn(aS.z*7.13)*(uv*2.-1.)*(.39+.065*aS.z);
+      eye=modelViewMatrix*vec4(anchor+vec3(offset.x,0.,-offset.y),1.);
     }
     gl_Position=projectionMatrix*eye;
     vUv=uv; vS=vec4(aS.x,phase,aS.y,aS.z); vC=aC;
@@ -211,25 +274,26 @@ export const rainFragment = `
     if(vS.x==0.){
       float x=abs(p.x);
       if(vS.z==3.) x=abs(p.x+.29*sign(p.y)*(.8-abs(p.y)));
-      float core=1.-smoothstep(.02,.24,x);
-      float lobe=1.-smoothstep(.06,.62,x);
-      float fade=(1.-smoothstep(.12,1.,vUv.y))*smoothstep(0.,.06,vUv.y);
+      float fade=smoothstep(0.,.11,vUv.y)*(1.-smoothstep(.12,1.,vUv.y));
+      float strand=1.-smoothstep(.0,.4+.59*fade,x);
       float crystal=vS.z==2. ? 1.-abs(p.y) : 1.;
-      vec3 sheath=mix(col,tint(vC.z),.38);
-      vec3 c=mix(sheath,vec3(.95,.99,1.),core*.78);
-      gl_FragColor=vec4(c,fade*crystal*vC.y*(lobe*.82+core*.28)*(1.-smoothstep(.48,.98,x)));
+      vec3 silver=mix(col,tint(vC.z),.18+.24*strand*fade);
+      float density=(.51+.10*vS.w)*fade*crystal*strand;
+      gl_FragColor=vec4(silver*.82,density*vC.y);
     }else{
-      float d=length(p*vec2(1.,1.48));
-      float breakUp=smoothstep(.0,.18,abs(p.x+vS.w*p.y));
-      float ripple=band(d-.12-.80*t,.032,max(.016,fwidth(d)))*.72*breakUp;
-      float inner=band(d-.06-.48*t,.024,max(.016,fwidth(d)))*.46;
-      float x=abs(p.x+.06*vS.w);
-      float side=sign(p.x)*vS.w;
-      vec2 spray=vec2(.10+(.54+.16*side)*t,(2.15+.82*side)*t*(1.-t));
-      float splash=length((vec2(x,p.y)-spray)*vec2(1.25,1.));
-      float foam=1.-smoothstep(.05,.18,splash);
-      vec3 c=mix(col,tint(vC.z),max(foam,inner*.65));
-      gl_FragColor=vec4(c,min(1.,max(foam,max(ripple,inner))*(1.-t*.85)*vC.y));
+      float d=length(p), aa=clamp(fwidth(d),.035,.2);
+      float seed=vS.w;
+      float n=noise2(p*4.6+seed*17.);
+      float radius=.105+.73*t*(1.6-.6*t)+.075*(n-.5);
+      float ripple=(1.-smoothstep(.0,.014+.78*aa,abs(d-radius)))
+                   *smoothstep(.23,.61,n)*(1.-smoothstep(.06,1.,t));
+      vec2 dropA=vec2(.06+.81*t,(.18+.23*seed)*t);
+      vec2 dropB=vec2(-.37*t,.08+(.56-.25*seed)*t);
+      float glint=1.-smoothstep(.0,.041+.43*aa,length(p-dropA));
+      glint=max(glint,(.5+.35*seed)*(1.-smoothstep(.0,.031+.37*aa,length(p-dropB))));
+      glint*=1.-smoothstep(.09,.58,t);
+      vec3 c=mix(col*.64,tint(vC.z),glint);
+      gl_FragColor=vec4(c,max(.52*ripple,.77*glint)*vC.y);
     }
 `;
 
@@ -243,10 +307,14 @@ export const fieldInk = `
       float gap=1.-smoothstep(.245,.33,abs(sector));
       float trim=band(d-(1.-stroke*1.46),stroke*.72,aa);
       if(k==${RAIN_EDGE}.){
-        float mistWave=fbm(p*2.6+vec2(uTime*.35,-uTime*.28));
-        float wetPool=smoothstep(.52,.98,d)*(.14+.16*mistWave);
-        float softRim=exp(-pow((d-.965)/.055,2.))*(.26+.20*mistWave);
-        light=wetPool+softRim;
+        vec2 drift=vec2(.18,-.13)*uTime;
+        float warp=fbm(p*3.7+drift);
+        float wet=1.-smoothstep(.53+.25*warp,.94+.04*warp,d);
+        float film=noise2(p*vec2(8.,13.)+warp*2.7-drift*1.8);
+        float caustic=(1.-smoothstep(.0,.12,abs(film-.5)))*smoothstep(.31,.71,warp);
+        float mist=smoothstep(.52,.84,d+.18*(warp-.5))*smoothstep(.34,.72,film);
+        col=mix(vec3(.022,.038,.092),col,.19*caustic+.13*mist);
+        light=wet*(.19+.18*warp+.19*caustic+.23*mist);
       }else if(k==${WINTER_EDGE}.){
         float h=hex(turn(floor(a*1.909859+.5)*.523599)*p);
         float floe=band(h-.82,.011,aa)*smoothstep(.06,.18,abs(sector));

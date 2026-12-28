@@ -196,7 +196,7 @@ export class PlayfieldProjection {
   private readonly ray = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly cullBounds: GroundCullBounds = { minX: -30, maxX: 30, minZ: -30, maxZ: 30 };
-  private rect: PlayfieldRect = { x: 0, y: 0, width: 1, height: 1 };
+  protected rect: PlayfieldRect = { x: 0, y: 0, width: 1, height: 1 };
   private distance = 21;
   private radiusFactor = 0;
   private halfTanV = 0;
@@ -248,6 +248,8 @@ export class PlayfieldProjection {
     return (this.distance + this.recoil) * this.radiusFactor;
   }
 
+  getPlayfieldHeight(): number { return this.rect.height; }
+
   getPlayfieldRect(): PlayfieldRect {
     return { ...this.rect };
   }
@@ -267,14 +269,13 @@ export class PlayfieldProjection {
     return this.cullBounds;
   }
 
-  projectWorldToCss(x: number, y: number, z: number) {
+  projectWorldToCss(x: number, y: number, z: number, out = { x: 0, y: 0, visible: false }) {
     const r = this.rect;
     const p = this.point.set(x, y, z).project(this.camera);
-    return {
-      x: r.x + (1 + p.x) * r.width / 2,
-      y: r.y + (1 - p.y) * r.height / 2,
-      visible: Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 && Math.abs(p.z) <= 1,
-    };
+    out.x = r.x + (1 + p.x) * r.width / 2;
+    out.y = r.y + (1 - p.y) * r.height / 2;
+    out.visible = Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 && Math.abs(p.z) <= 1;
+    return out;
   }
 
   unprojectCssToGround(cssX: number, cssY: number): { x: number; y: number; z: number } | null {
@@ -815,10 +816,12 @@ export class SceneManager extends PlayfieldProjection {
       const bloomPass = new ScaledUnrealBloomPass(new THREE.Vector2(physW, physH), strength, radius, threshold, bloomScale);
       (bloomPass.highPassUniforms as Record<string, THREE.IUniform>).smoothWidth.value = 0.14;
       bloomPass.compositeMaterial.uniforms.bloomFactors.value = BLOOM_FACTORS;
+      const frame = { rect: this.rect, bottom: 0 };
       const outputPass = new PlayfieldOutputPass(() => {
         if (this.outputFrameOverride) return this.outputFrameOverride;
-        const current = this.getPlayfieldRect();
-        return { rect: current, bottom: this.height - current.y - current.height };
+        frame.rect = this.rect;
+        frame.bottom = this.height - this.rect.y - this.rect.height;
+        return frame;
       });
       composer.addPass(renderPass);
       composer.addPass(overlayPass);
@@ -911,7 +914,7 @@ export class SceneManager extends PlayfieldProjection {
     if (this.restoreProbe) this.ensureEnvironment();
     if (!this.targetUpdated && this.shakeDuration) this.advanceCamera();
     this.targetUpdated = false;
-    const rect = this.getPlayfieldRect();
+    const rect = this.rect;
     const bottom = this.height - rect.y - rect.height;
     const r = this.renderer;
     if (updateShadow && r.shadowMap.enabled) r.shadowMap.needsUpdate = true;

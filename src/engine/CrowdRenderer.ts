@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { FloatingTextEvent, RenderEntitySnapshot as Entity, RenderVfxEvent, V2Asset, WorldSnapshot } from '../types/game';
 import type { AssetLoader } from './AssetLoader';
-import { upload } from './VfxProfiles';
+import { reserveUpload, upload } from './VfxProfiles';
 import { releaseContextBindings, type GroundCullBounds } from './SceneManager';
 
 type Model = Awaited<ReturnType<AssetLoader['acquireModel']>>;
@@ -171,6 +171,10 @@ class Motion {
   private wispClock = 0;
 
   constructor(public e: Entity, private tick: number) {
+    // An actor can already be frozen on its first snapshot, before animate() runs.
+    this.pose.x = e.x;
+    this.pose.z = e.z;
+    this.pose.yaw = e.yaw;
     this.spawnYaw = e.yaw;
     this.yaw = this.castYaw = this.prevYaw = this.currYaw = e.yaw;
     this.footX = this.prevX = this.currX = e.x;
@@ -181,7 +185,7 @@ class Motion {
       : gaitCodeOf(this.gait, e.kind === 'player' || e.kind === 'pet');
     this.strideLength = [MAGE_STRIDE, 0.78, e.kind === 'minion' ? 2.4 : 1.32, 1.95, 2,
       Math.min(3.2, heightOf(e) * 0.90), 1.30, 2, 1][this.gait];
-    this.spawnProgress = e.kind === 'player' || e.kind === 'pet' ? 1 : 0;
+    this.spawnProgress = e.kind === 'player' || e.kind === 'pet' || e.freezeTint > .5 ? 1 : 0;
     // Decorrelate idle poses without consuming simulation RNG.
     for (let i = 0; i < e.uid.length; i++) this.clock = (this.clock * 31 + e.uid.charCodeAt(i)) % 997;
     this.runCycle = this.clock / 997 * TAU;
@@ -767,7 +771,10 @@ class EnemyBatch {
     this.mesh.frustumCulled = false;
     this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * ENEMIES), 3);
     this.buffers = [this.mesh.instanceMatrix, this.mesh.instanceColor, ...Object.values(this.fields)];
-    for (const buffer of this.buffers) buffer.setUsage(THREE.DynamicDrawUsage);
+    for (const buffer of this.buffers) {
+      buffer.setUsage(THREE.DynamicDrawUsage);
+      reserveUpload(buffer);
+    }
   }
 
   beginFrame() {
@@ -1391,6 +1398,8 @@ class GhostTrail {
         }`,
     });
     this.mesh = new THREE.InstancedMesh(geometry, material, BLINK_COPIES + FROST_CAP);
+    reserveUpload(this.mesh.instanceMatrix);
+    reserveUpload(this.layer);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.name = 'crowd/blink';
     this.mesh.frustumCulled = false;
@@ -1734,6 +1743,8 @@ class Marks {
     });
     mat.customProgramCacheKey = () => 'ds_faction_marks_v5';
     this.mesh = new THREE.InstancedMesh(geometry, mat, capacity);
+    reserveUpload(this.mesh.instanceMatrix);
+    reserveUpload(this.code);
     this.mesh.name = upright ? 'crowd/accents' : 'crowd/ground';
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;

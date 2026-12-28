@@ -35,7 +35,7 @@ function status(root: HTMLElement, failed: boolean, inRaid = false) {
     const detail = document.createElement('p');
     detail.style.cssText = 'max-width:40ch;margin:0;color:var(--ds-text-secondary)';
     detail.textContent = '请检查网络连接和浏览器硬件加速设置，再重新加载。' +
-      (inRaid ? '重新加载将按本局中断结算，仅保留携入物和已确认保护的物品。' : '');
+      (inRaid ? '重新加载将中断本局，仅保留携入和已受保护的装备。' : '');
     const retry = statusButton('重新加载');
     retry.addEventListener('click', () => location.reload(), { once: true });
     panel.append(detail, retry);
@@ -82,6 +82,12 @@ async function bootstrap() {
 
   try {
     if (!canvas) throw new Error('无法找到战场画布');
+    const showcase = new URLSearchParams(location.search).get('vfxShowcase');
+    if (showcase !== null) {
+      const { runVfxShowcase } = await import('./vfxShowcase');
+      await runVfxShowcase(canvas, root, showcase, fail);
+      return;
+    }
     status(root, false);
     assertV2Catalogs();
     const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
