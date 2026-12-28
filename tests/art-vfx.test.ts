@@ -305,4 +305,25 @@ describe('battlefield silhouette hierarchy', () => {
       expect(positions[1][2]).toBeCloseTo(x * 2.8);
     }
   });
+
+  it('uses volumetric fireball particles without STATIC_FIRE, dense rain, and visible dual-layer XP orbs', () => {
+    const { vfx, scene, render, rows } = fixture();
+    vfx.emit({ ...event('core_ember', undefined, 1.8), element: 'fire' });
+    render();
+    expect(rows('ground_rune', 'aS').every(s => s[0] !== STATIC_FIRE)).toBe(true);
+    expect(scene.getObjectByName('ds_incandescent_particles')?.visible).toBe(true);
+    expect(scene.getObjectByName('ds_billowing_mist')?.visible).toBe(true);
+
+    render({ tick: 1, activeEffects: [event('core_rain', 'heavy-rain', 4.5)] });
+    expect(rows('rain', 'aP').length).toBeGreaterThanOrEqual(80);
+    expect(rows('rain', 'aS').some(s => s[0] === 1)).toBe(true);
+
+    const xpDrop: RenderLootDropSnapshot = {
+      uid: 'xp-1', x: 1, z: 0, kind: 'xp', rarity: null, label: '', unextracted: false,
+    };
+    render({ tick: 2, lootDrops: [xpDrop] });
+    const xpPoints = rows('points_add', 'aP');
+    expect(xpPoints.length).toBeGreaterThanOrEqual(2);
+    expect(xpPoints.every(p => p[3] >= 0.35)).toBe(true);
+  });
 });

@@ -257,7 +257,6 @@ export class HudOverlay {
   private readonly auraBadges: AuraView[] = [];
   private readonly auraSizes = new Map<number, Size>();
   private readonly abort = new AbortController();
-  private readonly reduced = matchMedia('(prefers-reduced-motion: reduce)');
   private readonly landscape = matchMedia('(orientation: landscape) and (max-height: 500px)');
   private readonly portrait = matchMedia('(orientation: portrait)');
   private readonly canvas: HTMLCanvasElement | null;
@@ -973,7 +972,7 @@ export class HudOverlay {
     this.placeHints(hints, blocked);
     this.placeAuraBadges(world?.entities ?? [], project, r, blocked);
     this.floatingText.update({ sessionId: this.session, tick, project, rect: r, obstacles: blocked,
-      importantTargets: important, heroUid: player?.uid ?? '', reducedMotion: this.reduced.matches || this.reducedMotion });
+      importantTargets: important, heroUid: player?.uid ?? '', reducedMotion: this.reducedMotion });
   }
 
   private placeAuraBadges(entities: readonly RenderEntitySnapshot[], project: ProjectPoint, rect: HudRect, blocked: HudRect[]) {

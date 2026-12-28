@@ -122,7 +122,9 @@ export const lootVertex = `
       eye=modelViewMatrix*vec4(aP.xyz+vec3(0.,uv.y*aP.w,0.),1.);
       eye.x+=(uv.x-.5)*aS.z;
     }else{
-      float unit=max(aS.z,14.*uWarningDpr*abs(eye.z)/(uPixels*projectionMatrix[1][1]));
+      float bob=uTime>0. ? sin(uTime*2.8+aP.x+aP.z)*.08 : 0.;
+      eye=modelViewMatrix*vec4(aP.xyz+vec3(0.,bob,0.),1.);
+      float unit=max(aS.z*.95,22.*uWarningDpr*abs(eye.z)/(uPixels*projectionMatrix[1][1]));
       eye.xy+=(uv-.5)*unit;
     }
     gl_Position=projectionMatrix*eye;
@@ -135,44 +137,50 @@ export const lootFragment = `
     vec2 p=vUv;
     float x=abs(p.x), y=p.y, k=vS.x;
     vec3 col=tint(vC.x);
-    float aa=max(.018,fwidth(p.x));
+    float aa=max(.016,fwidth(p.x));
     if(vS.y==0.){
-      float width=.06+.018*k;
-      float offset=k==5. ? .145 : 0.;
+      float width=.052+.016*k;
+      float offset=k==5. ? .13 : 0.;
       float spine=band(x-offset,width,aa);
-      float haze=exp(-x*4.)*.44;
-      if(k==4.) spine=max(spine,band(x-.22-.08*y,.024,aa)*.65);
-      if(k==5.) col=mix(col,.56+.44*cos(vec3(0.,4.19,2.09)+p.x*7.+2.35*y),.74);
-      float fade=(1.-smoothstep(.62,1.,y))*(.88-.13*y);
-      gl_FragColor=vec4(mix(col,col*1.24+vec3(.04),spine),min(.96,(spine+haze)*fade*vC.y));
+      float haze=exp(-x*4.4)*.42;
+      if(k==4.) spine=max(spine,band(x-.20-.07*y,.022,aa)*.62);
+      if(k==5.) col=mix(col,.58+.42*cos(vec3(0.,4.19,2.09)+p.x*6.5+2.35*y-uTime*1.4),.76);
+      float shimmer=uTime>0. ? .90+.10*sin(y*14.-uTime*4.2+k) : 1.;
+      float fade=(1.-smoothstep(.58,1.,y))*(.92-.16*y)*smoothstep(-.98,-.82,y);
+      vec3 beamCol=mix(col*1.08,mix(col,vec3(1.,.98,.94),.62)*1.38,spine);
+      gl_FragColor=vec4(beamCol,min(.96,(spine*.95+haze)*fade*shimmer*vC.y));
     }else{
-      float glyph=0., paper=0.;
+      float shape=1., inner=0., bevel=0.;
       if(k==1.){
-        vec2 leaf=turn(.56)*p;
-        float shape=length(vec2(abs(leaf.x)+.37,leaf.y))-.81;
-        glyph=max(band(shape,.058,aa),band(leaf.x,.044,aa)*step(abs(leaf.y),.65));
-        paper=1.-smoothstep(0.,aa,shape);
+        vec2 leaf=turn(.52)*p;
+        shape=length(vec2(abs(leaf.x)+.36,leaf.y))-.82;
+        inner=band(leaf.x,.045,aa)*step(abs(leaf.y),.62);
       }else if(k==2.){
-        float horns=abs(x-.31-.33*y);
-        glyph=max(band(horns,.078,aa)*step(abs(y),.68),band(y+.35,.055,aa)*step(x,.25));
+        float d=max(x*.92+abs(y+.04)*.72-.68,abs(y)-.76);
+        shape=d;
+        inner=max(band(abs(x-.22)-.12*(y+.1),.042,aa)*step(abs(y),.48),band(y+.18,.042,aa)*step(x,.26));
       }else if(k==3.){
-        float page=max(max(x-.57,abs(y)-.70),p.x+y-.86);
-        float rune=abs(p.x)+abs(y+.065)*.84;
-        glyph=max(band(page,.063,aa),band(rune-.255,.045,aa));
-        paper=1.-smoothstep(0.,aa,page);
+        shape=max(max(x-.54,abs(y)-.68),p.x+y-.82);
+        inner=band(abs(p.x)+abs(y+.05)*.82-.24,.048,aa);
       }else if(k==4.){
         float d=length(p);
-        float ray=abs(sin(atan(p.y,p.x+.0001)*4.))*d;
-        glyph=max(band(ray,.108,aa)*smoothstep(.32,.42,d)*(1.-smoothstep(.73,.89,d)),
-                  1.-smoothstep(.21,.24+aa,d));
+        float a=atan(p.y,p.x+.0001);
+        float star=.52+.28*cos(a*4.);
+        shape=d-star;
+        inner=1.-smoothstep(.16,.18+aa,d);
       }else{
-        float facet=x+abs(y)*.76;
-        glyph=max(band(facet-.59,.054,aa),band(x-.27+.34*abs(y),.032,aa)*step(facet,.59));
-        paper=1.-smoothstep(0.,aa,facet);
-        col=mix(col,.65+.35*cos(vec3(0.,4.19,2.09)+p.x*4.+y*3.),.66);
+        shape=x+abs(y)*.76-.66;
+        inner=band(x-.26+.34*abs(y),.038,aa);
+        col=mix(col,.64+.36*cos(vec3(0.,4.19,2.09)+p.x*4.2+y*3.2-uTime*1.2),.70);
       }
-      float dark=max(paper*.78,.65*(1.-smoothstep(.48,.96,length(p))));
-      gl_FragColor=vec4(mix(vec3(.012,.015,.024),col*1.22,glyph),max(dark,glyph));
+      float fill=1.-smoothstep(-aa,0.,shape);
+      float rim=band(shape,.055,aa);
+      float outerEdge=1.-smoothstep(.04,.04+aa*1.4,shape);
+      bevel=clamp((p.y*.5-p.x*.35+.35)*fill,0.,1.);
+      vec3 jewel=mix(col*.72,mix(col*1.25,vec3(1.,.98,.94),.55),clamp(bevel*.72+inner*.85,0.,1.));
+      vec3 framed=mix(vec3(.02,.018,.026),jewel,clamp(fill*.94,0.,1.));
+      framed=mix(framed,mix(col*1.32,vec3(1.,.98,.92),.68),rim*.96);
+      gl_FragColor=vec4(framed,outerEdge*vC.y);
     }
 `;
 
@@ -183,12 +191,12 @@ export const rainVertex = `
     vec3 anchor=aP.xyz;
     vec4 eye=modelViewMatrix*vec4(anchor,1.);
     if(aS.x==0.){
-      float height=(1.-phase)*aV.x + uv.y*min(aV.y,phase*aV.x+.16);
+      float height=(1.-phase)*aV.x + uv.y*min(aV.y,phase*aV.x+.24);
       eye=modelViewMatrix*vec4(anchor+vec3(-.235,1.,-.095)*height,1.);
       float pixel=abs(eye.z)*uWarningDpr/(uPixels*projectionMatrix[1][1]);
-      eye.x+=(uv.x-.5)*max(.104,4.6*pixel);
+      eye.x+=(uv.x-.5)*max(.135,5.4*pixel);
     }else{
-      eye.xy+=(uv-.5)*vec2(.78,.68);
+      eye.xy+=(uv-.5)*vec2(1.18,.96);
     }
     gl_Position=projectionMatrix*eye;
     vUv=uv; vS=vec4(aS.x,phase,aS.y,aS.z); vC=aC;
@@ -203,21 +211,25 @@ export const rainFragment = `
     if(vS.x==0.){
       float x=abs(p.x);
       if(vS.z==3.) x=abs(p.x+.29*sign(p.y)*(.8-abs(p.y)));
-      float lobe=1.-smoothstep(.04,.54,x);
-      float fade=(1.-smoothstep(.04,1.,vUv.y))*smoothstep(0.,.075,vUv.y);
+      float core=1.-smoothstep(.02,.24,x);
+      float lobe=1.-smoothstep(.06,.62,x);
+      float fade=(1.-smoothstep(.12,1.,vUv.y))*smoothstep(0.,.06,vUv.y);
       float crystal=vS.z==2. ? 1.-abs(p.y) : 1.;
-      vec3 c=mix(vec3(.015,.075,.115),mix(col,tint(vC.z),lobe*.59),lobe);
-      gl_FragColor=vec4(c,fade*crystal*vC.y*(1.-smoothstep(.42,.97,x)));
+      vec3 sheath=mix(col,tint(vC.z),.38);
+      vec3 c=mix(sheath,vec3(.95,.99,1.),core*.78);
+      gl_FragColor=vec4(c,fade*crystal*vC.y*(lobe*.82+core*.28)*(1.-smoothstep(.48,.98,x)));
     }else{
-      float d=length(p*vec2(1.,1.5));
-      float breakUp=smoothstep(.01,.21,abs(p.x+vS.w*p.y));
-      float ripple=band(d-.14-.77*t,.019,max(.018,fwidth(d)))*.32*breakUp;
-      float x=abs(p.x+.08*vS.w);
+      float d=length(p*vec2(1.,1.48));
+      float breakUp=smoothstep(.0,.18,abs(p.x+vS.w*p.y));
+      float ripple=band(d-.12-.80*t,.032,max(.016,fwidth(d)))*.72*breakUp;
+      float inner=band(d-.06-.48*t,.024,max(.016,fwidth(d)))*.46;
+      float x=abs(p.x+.06*vS.w);
       float side=sign(p.x)*vS.w;
-      vec2 spray=vec2(.08+(.46+.15*side)*t,(1.92+.76*side)*t*(1.-t));
-      float splash=length((vec2(x,p.y)-spray)*vec2(1.35,1.));
-      float foam=1.-smoothstep(.04,.14,splash);
-      gl_FragColor=vec4(mix(col,tint(vC.z),foam),max(foam,ripple)*(1.-t)*vC.y);
+      vec2 spray=vec2(.10+(.54+.16*side)*t,(2.15+.82*side)*t*(1.-t));
+      float splash=length((vec2(x,p.y)-spray)*vec2(1.25,1.));
+      float foam=1.-smoothstep(.05,.18,splash);
+      vec3 c=mix(col,tint(vC.z),max(foam,inner*.65));
+      gl_FragColor=vec4(c,min(1.,max(foam,max(ripple,inner))*(1.-t*.85)*vC.y));
     }
 `;
 
@@ -231,8 +243,10 @@ export const fieldInk = `
       float gap=1.-smoothstep(.245,.33,abs(sector));
       float trim=band(d-(1.-stroke*1.46),stroke*.72,aa);
       if(k==${RAIN_EDGE}.){
-        float bead=length(vec2(sector*1.8,(d-.93)*1.5));
-        light=trim*gap*.39+.45*(1.-smoothstep(.022,.042+aa,bead));
+        float mistWave=fbm(p*2.6+vec2(uTime*.35,-uTime*.28));
+        float wetPool=smoothstep(.52,.98,d)*(.14+.16*mistWave);
+        float softRim=exp(-pow((d-.965)/.055,2.))*(.26+.20*mistWave);
+        light=wetPool+softRim;
       }else if(k==${WINTER_EDGE}.){
         float h=hex(turn(floor(a*1.909859+.5)*.523599)*p);
         float floe=band(h-.82,.011,aa)*smoothstep(.06,.18,abs(sector));

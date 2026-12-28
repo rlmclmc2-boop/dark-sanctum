@@ -101,7 +101,6 @@ export class V2Renderer implements V2EnginePorts {
   readonly crowd: CrowdRenderer;
   readonly env: EnvironmentBuilder;
   private readonly governor: FrameGovernor;
-  private readonly motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   private readonly disconnectUiAudio?: () => void;
   private readonly leases: TextureLease[] = [];
   private readonly textures = new Map<string, THREE.Texture>();
@@ -145,7 +144,6 @@ export class V2Renderer implements V2EnginePorts {
     if (ui) this.disconnectUiAudio = observeUiAudio(ui, this.audio);
     this.env = new EnvironmentBuilder(this.scene.scene, this.scene.mobile, options.acidRain);
     this.crowd = new CrowdRenderer(this.scene.scene, this.assets, this.report, this.warmup);
-    this.motion.addEventListener('change', this.updateMotion);
     canvas.addEventListener('webglcontextlost', this.onLost);
     canvas.addEventListener('webglcontextrestored', this.redraw);
     if (options.settings) this.applySettings(options.settings);
@@ -312,13 +310,13 @@ export class V2Renderer implements V2EnginePorts {
     }
     if (!this.sanctuary) {
       this.sanctuary = new SanctuaryStage(this.assets, this.textures, this.scene.mobile);
-      const reducedMotion = this.motion.matches || !!this.settings?.reducedMotion;
+      const reducedMotion = !!this.settings?.reducedMotion;
       this.sanctuary.setReducedMotion(reducedMotion);
       this.sanctuary.applyPerfTier(this.governor.profile);
     }
     const { width, height } = this.scene.getCanvasSize();
     const stateKey = opts.arena + '|' + (opts.starterElement ?? '') + '|' + (opts.petAssetId ?? '') + '|' + width + 'x' + height;
-    const reducedMotion = this.motion.matches || !!this.settings?.reducedMotion;
+    const reducedMotion = !!this.settings?.reducedMotion;
     const stageDirty = this.sanctuary.consumeNeedsRender();
     if (reducedMotion && this.lastSanctuaryVisible && this.sanctuaryDrawnOnce && !stageDirty
         && this.sanctuaryStateKey === stateKey && !this.sanctuary.retryDue()) {
@@ -465,7 +463,7 @@ export class V2Renderer implements V2EnginePorts {
   }
 
   private readonly updateMotion = () => {
-    const reducedMotion = this.motion.matches || !!this.settings?.reducedMotion;
+    const reducedMotion = !!this.settings?.reducedMotion;
     this.crowd.setReducedMotion(reducedMotion);
     const visual: GameSettings = {
       graphicsQuality: 'high', cameraShake: true, damageNumbers: true, showFps: false,
@@ -502,7 +500,6 @@ export class V2Renderer implements V2EnginePorts {
     if (this.disposed) return;
     this.disposed = true;
     this.canvas.style.visibility = '';
-    this.motion.removeEventListener('change', this.updateMotion);
     this.canvas.removeEventListener('webglcontextlost', this.onLost);
     this.canvas.removeEventListener('webglcontextrestored', this.redraw);
     this.previous = undefined;
