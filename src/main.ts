@@ -195,8 +195,12 @@ async function bootstrap() {
         const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
         lastNow = now;
         controller.frame(now);
-        if (controller.phase === 'sanctuary') {
+        if (controller.phase === 'sanctuary' && !document.hidden) {
           const shell = root.querySelector<HTMLElement>('.ds-shell');
+          const tab = shell?.dataset.tab ?? 'deploy';
+          const hasModal = !!root.querySelector('.ds-dialog, [role=alertdialog]');
+          const wideStage = window.innerWidth >= 900 && window.innerHeight >= 501;
+          const stageVisible = tab === 'deploy' && !hasModal && wideStage;
           const rawArena = shell?.dataset.previewArena ?? 'crypt';
           const arena = (ARENAS.has(rawArena) ? rawArena : 'crypt') as import('./types/game').ArenaId;
           renderer.renderSanctuaryPreview({
@@ -204,6 +208,7 @@ async function bootstrap() {
             starterElement: shell?.dataset.previewElement || null,
             petAssetId: shell?.dataset.previewPetAsset || 'pet-4',
             dt,
+            visible: stageVisible,
           });
         }
         if (!disposed) frameId = requestAnimationFrame(draw);

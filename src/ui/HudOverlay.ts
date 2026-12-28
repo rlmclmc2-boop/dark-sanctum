@@ -4,21 +4,43 @@ import { MODULE_BY_ID } from '../data/mageModules';
 import type {
   DeepReadonly, FloatingTextEvent, GameSettings, HudSnapshot, RenderEntitySnapshot, WorldSnapshot,
 } from '../types/game';
-import { FloatingTextManager, inside, intersects, type HudRect, type ProjectPoint } from './FloatingTextManager';
+import {
+  FloatingTextManager, glyphShape, inside, intersects, type HudRect, type ProjectPoint,
+} from './FloatingTextManager';
 import { icon, moduleIcon } from './shared';
 
 type HudAction = 'bag' | 'pause' | 'resume' | 'blink';
 type EdgeHint = { kind: 'sword' | 'crown' | 'door'; angle: number; priority: number; eta: number; label: string };
 type Point = { x: number; y: number };
 type Move = (x: number, z: number) => void;
+type Size = { width: number; height: number };
+/** One pooled edge hint. Every DOM write is compared against the last value written. */
+type HintView = {
+  node: HTMLElement; arrow: HTMLElement; label: HTMLElement;
+  kind: string; text: string; key: string; turn: string; transform: string;
+};
+type AuraView = { node: HTMLElement; sig: string; transform: string };
+type Obstacle = { node: HTMLElement; rect: HudRect };
 const tiers = ['', 'I', 'II', 'III', 'IV', 'V', 'VI'];
 const movementKeys = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
-const enemyCatalog = Object.values(ENEMY_DEFS);
+const activePhases = new Set<HudSnapshot['phase']>(['combat', 'paused', 'fullBag', 'levelUp']);
+const enemyByKey = new Map<string, (typeof ENEMY_DEFS)[keyof typeof ENEMY_DEFS]>();
+// First match wins, exactly like the former linear Array.prototype.find scan.
+for (const enemy of Object.values(ENEMY_DEFS)) {
+  const key = enemy.assetId + '|' + String(enemy.isEliteVariant);
+  if (!enemyByKey.has(key)) enemyByKey.set(key, enemy);
+}
+const auraMeta = { fire: '火', water: '水', ice: '冰', lightning: '雷', frozen: '冻' } as const;
+type AuraKey = keyof typeof auraMeta;
 const blink = CLASS_DEFS['hero-4'].blink;
+const STICK = 96;
 const s = Math.sqrt(3) / 2, c = 0.5;
 const clamp = (n: number, min = 0, max = 1) => Math.max(min, Math.min(max, n));
-const deg = (radians: number) => 'rotate(' + radians + 'rad)';
-const percent = (value: number) => (100 * clamp(value)).toFixed(2) + '%';
+const deg = (radians: number) => 'rotate(' + Math.round(radians * 1000) / 1000 + 'rad)';
+/** Quarter-percent steps: sub-pixel on every gauge, yet steady values never rewrite the property. */
+const percent = (value: number) => Math.round(clamp(value) * 400) / 4 + '%';
+/** Half-percent recharge sweeps cut conic-gradient repaints without visible stepping. */
+const recharge = (value: number) => Math.round(clamp(value) * 200) / 2 + '%';
 const time = (seconds: number) => String(Math.floor(seconds / 60)).padStart(2, '0') + ':' +
   String(Math.floor(seconds % 60)).padStart(2, '0');
 export function formatExtraction(progress: number, seconds = 4) {
@@ -69,6 +91,9 @@ function angleArrow() {
   arrow.setAttribute('aria-hidden', 'true');
   return arrow;
 }
+function box(rect: DOMRect): HudRect {
+  return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+}
 function gauge(host: HTMLElement, cls: string) {
   const meter = element(host, 'ds-meter ' + cls);
   const label = element(meter, 'ds-meter-label', 'span');
@@ -76,12 +101,13 @@ function gauge(host: HTMLElement, cls: string) {
   meter.setAttribute('role', 'meter');
   meter.setAttribute('aria-valuemin', '0');
   meter.setAttribute('aria-valuemax', '100');
-  let last = '';
+  let last = '', fill = '';
   return {
     meter,
     update(name: string, value: number, text = name) {
       const amount = Math.round(100 * clamp(value));
-      setStyle(track, '--ds-fill', percent(value));
+      const next = percent(value);
+      if (fill !== next) { fill = next; track.style.setProperty('--ds-fill', next); }
       if (last === name + amount + text) return;
       last = name + amount + text;
       setText(label, text);
@@ -109,6 +135,11 @@ function projection(rect: HudRect, player: Point, landscape: boolean, portrait: 
   };
 }
 
+/**
+ * Combat HUD. Geometry is read only from ResizeObserver callbacks (layout is already clean there),
+ * on explicit invalidation, or once when a surface first appears. The per-frame path performs
+ * zero synchronous layout reads: every rectangle it needs is cached or derived arithmetically.
+ */
 export class HudOverlay {
   readonly root = document.createElement('div');
   private readonly top = element(this.root, 'ds-hud-top');
@@ -116,6 +147,7 @@ export class HudOverlay {
   private readonly stats = element(this.telemetry, 'ds-hud-stats');
   private readonly message = element(this.telemetry, 'ds-hud-announcement');
   private readonly portal = element(this.telemetry, 'ds-hud-portal');
+  private readonly compass = document.createElement('span');
   private readonly portalArrow = angleArrow();
   private readonly portalTime = document.createElement('span');
   private readonly boss = element(this.top, 'ds-boss');
@@ -151,11 +183,12 @@ export class HudOverlay {
   private readonly labels = element(this.root, 'ds-hud-labels');
   readonly floatingText = new FloatingTextManager(this.labels, text => {
     setText(this.message, text);
-    this.message.hidden = !text;
-    this.stats.hidden = !!text;
+    hide(this.message, !text);
+    hide(this.stats, !!text);
   });
-  private readonly hints: HTMLElement[] = [];
-  private readonly auraBadges: HTMLElement[] = [];
+  private readonly hints: HintView[] = [];
+  private readonly hintSizes = new Map<string, Size>();
+  private readonly auraBadges: AuraView[] = [];
   private readonly abort = new AbortController();
   private readonly reduced = matchMedia('(prefers-reduced-motion: reduce)');
   private readonly landscape = matchMedia('(orientation: landscape) and (max-height: 500px)');
@@ -163,6 +196,7 @@ export class HudOverlay {
   private readonly canvas: HTMLCanvasElement | null;
   private readonly held = new Set<string>();
   private readonly observer: ResizeObserver;
+  private readonly overlayWatch: MutationObserver;
   private readonly sessionMotion = { x: 0, z: 0 };
   private snapshot?: HudSnapshot;
   private world?: WorldSnapshot;
@@ -179,6 +213,19 @@ export class HudOverlay {
   private stick?: { id: number; x: number; y: number };
   private project?: ProjectPoint;
   private rect: HudRect = { x: 0, y: 0, width: 0, height: 0 };
+  private reducedMotion = false;
+  private portalTurn = '';
+  private stickTransform = '';
+  private stickX = 0;
+  private stickY = 0;
+  private extractionRect: HudRect | null = null;
+  private extractionDirty = true;
+  private obstacles: Obstacle[] = [];
+  private obstaclesDirty = true;
+  private lastProjected?: WorldSnapshot;
+  private lastProjectedTick = -1;
+  private lastProjectedPhase = '';
+  private lastProjectedRect?: HudRect;
 
   constructor(host: HTMLElement, private readonly onAction: (action: HudAction) => void, private readonly move?: Move) {
     this.root.className = 'ds-hud';
@@ -187,23 +234,30 @@ export class HudOverlay {
     this.message.setAttribute('role', 'status');
     this.fans.setAttribute('role', 'group');
     this.fans.setAttribute('aria-label', '自动法阵冷却');
-    const compass = document.createElement('span');
-    compass.className = 'ds-compass';
-    compass.setAttribute('aria-hidden', 'true');
-    compass.append(this.portalArrow);
-    this.portal.append(icon('door'), compass, this.portalTime);
+    this.compass.className = 'ds-compass';
+    this.compass.setAttribute('aria-hidden', 'true');
+    this.compass.append(this.portalArrow);
+    this.portal.append(icon('door'), this.compass, this.portalTime);
     this.meniscus.setAttribute('aria-hidden', 'true');
     this.shield.before(icon('shield'));
     this.pips.append(document.createElement('i'), document.createElement('i'));
-    this.joystick.hidden = this.message.hidden = this.extraction.meter.hidden = this.fps.hidden = true;
+    this.joystick.hidden = this.message.hidden = this.extraction.meter.hidden = true;
+    this.showFps(false);
     this.blinkFeedback.hidden = true;
     this.blinkFeedback.setAttribute('role', 'status');
     this.labels.setAttribute('aria-hidden', 'true');
     host.append(this.root);
     this.canvas = host.ownerDocument.querySelector<HTMLCanvasElement>('#game-canvas');
-    this.observer = new ResizeObserver(() => this.measure());
+    // Callbacks run after layout, so reading rectangles here never forces an extra reflow.
+    this.observer = new ResizeObserver(() => {
+      this.measure();
+      this.syncOverlays(true);
+    });
     this.observer.observe(this.field);
     this.observer.observe(this.root);
+    this.observer.observe(this.extraction.meter);
+    // Tutorial and toast surfaces can move without resizing (class, hidden or inline style changes).
+    this.overlayWatch = new MutationObserver(() => { this.obstaclesDirty = true; });
     const opts = { signal: this.abort.signal };
     this.pause.addEventListener('click', () => {
       if (this.snapshot?.phase === 'paused') this.onAction('resume');
@@ -236,6 +290,7 @@ export class HudOverlay {
     window.addEventListener('resize', this.resize, opts);
     window.addEventListener('orientationchange', this.resize, opts);
     window.visualViewport?.addEventListener('resize', this.resize, opts);
+    host.ownerDocument.fonts?.addEventListener('loadingdone', this.resetMeasurements, opts);
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.clearInput(); }, opts);
   }
 
@@ -291,15 +346,31 @@ export class HudOverlay {
     this.stick = { id: e.pointerId, x: e.clientX, y: e.clientY };
     this.canvas.setPointerCapture(e.pointerId);
     this.joystick.hidden = false;
-    this.joystick.style.transform = 'translate(' + (e.clientX - r.x - 48) + 'px,' + (e.clientY - r.y - 48) + 'px)';
-    this.clearStickArea();
+    this.joystick.style.transform = 'translate3d(' + (e.clientX - r.x - STICK / 2) + 'px,' +
+      (e.clientY - r.y - STICK / 2) + 'px,0)';
+    this.clearStickArea(this.stickRect());
     this.moveStick(e);
   };
 
-  private clearStickArea() {
-    const tutorial = document.querySelector('.ds-tutorial-combat:not(.ds-clear-stick)');
-    if (tutorial && intersects(tutorial.getBoundingClientRect(), this.joystick.getBoundingClientRect())) {
-      tutorial.classList.add('ds-clear-stick');
+  /** The stick is a fixed 96px disc translated inside the battlefield, so its box is pure arithmetic. */
+  private stickRect(): HudRect {
+    const t = this.joystick.style.transform;
+    if (t !== this.stickTransform) {
+      this.stickTransform = t;
+      const m = /translate(?:3d)?\(\s*([-+\d.e]+)px\s*,\s*([-+\d.e]+)px/i.exec(t);
+      this.stickX = m ? Number(m[1]) || 0 : 0;
+      this.stickY = m ? Number(m[2]) || 0 : 0;
+    }
+    return { x: this.rect.x + this.stickX, y: this.rect.y + this.stickY, width: STICK, height: STICK };
+  }
+
+  /** Slides the combat tutorial aside when the stick lands on it, using cached rectangles only. */
+  private clearStickArea(stick: HudRect) {
+    for (const { node, rect } of this.obstacles) {
+      const list = node.classList;
+      if (list.contains('ds-tutorial-combat') && !list.contains('ds-clear-stick') && intersects(rect, stick)) {
+        list.add('ds-clear-stick');
+      }
     }
   }
 
@@ -308,7 +379,7 @@ export class HudOverlay {
     const dx = e.clientX - this.stick.x, dy = e.clientY - this.stick.y;
     const len = Math.hypot(dx, dy);
     const scale = Math.min(1, 48 / (len || 1));
-    this.thumb.style.transform = 'translate(' + (dx * scale) + 'px,' + (dy * scale) + 'px)';
+    this.thumb.style.transform = 'translate3d(' + (dx * scale) + 'px,' + (dy * scale) + 'px,0)';
     const gain = len <= 8 ? 0 : (len - 8) / (40 * len);
     this.sendMotion(dx * gain, dy * gain);
   };
@@ -327,8 +398,8 @@ export class HudOverlay {
     const stick = this.stick?.id, finger = this.blinkId;
     this.blinkId = this.stick = undefined;
     this.held.clear();
-    this.joystick.hidden = true;
-    document.querySelector('.ds-tutorial-combat')?.classList.remove('ds-clear-stick');
+    hide(this.joystick, true);
+    document.querySelector('.ds-tutorial-combat.ds-clear-stick')?.classList.remove('ds-clear-stick');
     if (stick !== undefined && this.canvas?.hasPointerCapture(stick)) this.canvas.releasePointerCapture(stick);
     if (finger !== undefined && this.blinkButton.hasPointerCapture(finger)) this.blinkButton.releasePointerCapture(finger);
     this.sendMotion(0, 0);
@@ -336,16 +407,58 @@ export class HudOverlay {
 
   private readonly resize = () => {
     this.clearInput();
+    this.resetMeasurements();
     this.measure();
+    this.obstaclesDirty = this.extractionDirty = true;
   };
+
+  /** Zoom, DPR and late web fonts change glyph advances: forget every cached label size. */
+  private readonly resetMeasurements = () => {
+    this.hintSizes.clear();
+    this.floatingText.resetMeasurements();
+  };
+
+  /** Tutorial bars and toasts changed outside the HUD. Re-read them before the next projection. */
+  invalidateOverlays(): void {
+    this.obstaclesDirty = true;
+  }
 
   private measure() {
     if (this.root.hidden) return;
     const topH = this.top.getBoundingClientRect().height;
     const mode = !this.landscape.matches || topH >= 44 ? 'normal' : topH >= 20 ? 'compact' : 'side';
     if (this.root.dataset.mode !== mode) this.root.dataset.mode = mode;
-    const { x, y, width, height } = this.field.getBoundingClientRect();
-    this.rect = { x, y, width, height };
+    this.rect = box(this.field.getBoundingClientRect());
+    this.extractionDirty = true;
+  }
+
+  /** Read-only batch. Call before any write of the current frame, or from an observer callback. */
+  private syncOverlays(force = false) {
+    if (this.root.hidden) return;
+    if (force || this.obstaclesDirty) {
+      this.obstaclesDirty = false;
+      const nodes = [...this.root.ownerDocument.querySelectorAll<HTMLElement>('.ds-tutorial, .ds-toast')];
+      const known = this.obstacles.map(o => o.node);
+      if (nodes.length !== known.length || nodes.some((node, i) => node !== known[i])) {
+        for (const node of known) if (!nodes.includes(node)) this.observer.unobserve(node);
+        for (const node of nodes) if (!known.includes(node)) this.observer.observe(node);
+        this.overlayWatch.disconnect();
+        for (const node of nodes) {
+          this.overlayWatch.observe(node, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+        }
+      }
+      this.obstacles = [];
+      for (const node of nodes) {
+        if (node.hidden) continue;
+        const rect = box(node.getBoundingClientRect());
+        if (rect.width && rect.height) this.obstacles.push({ node, rect });
+      }
+    }
+    if (this.extraction.meter.hidden) this.extractionRect = null;
+    else if (force || this.extractionDirty || !this.extractionRect) {
+      this.extractionDirty = false;
+      this.extractionRect = box(this.extraction.meter.getBoundingClientRect());
+    }
   }
 
   getBattlefieldRect(): HudRect {
@@ -359,43 +472,61 @@ export class HudOverlay {
     if (this.settings?.damageNumbers !== false || event.tier === 0) this.floatingText.emit(event);
   }
 
+  private showFps(visible: boolean) {
+    hide(this.fps, !visible);
+    const flag = visible ? 'true' : 'false';
+    if (this.xp.meter.dataset.fps !== flag) this.xp.meter.dataset.fps = flag;
+  }
+
   update(snapshot: HudSnapshot, world?: WorldSnapshot | null, settings?: DeepReadonly<GameSettings>): void {
     const prev = this.snapshot;
-    const session = JSON.stringify([snapshot.sessionId, snapshot.raidId]);
+    const session = snapshot.sessionId + '\n' + (snapshot.raidId ?? '\0');
     const changed = this.session !== session;
-    const active = ['combat', 'paused', 'fullBag', 'levelUp'].includes(snapshot.phase);
+    const active = activePhases.has(snapshot.phase);
     if (changed || (prev?.phase === 'combat' && snapshot.phase !== 'combat')) {
       this.clearInput();
       this.floatingText.clear();
       this.lastUpdate = -Infinity;
-      this.world = undefined;
+      this.world = this.lastProjected = undefined;
       this.blinkStart = undefined;
       this.sampleStart = this.sampleFrames = this.lastFrame = 0;
-      this.fps.hidden = true;
+      this.showFps(false);
       this.session = session;
     }
     if (settings && this.settings?.damageNumbers && !settings.damageNumbers) this.floatingText.clear();
     if (settings) this.settings = settings;
+    // UIManager mirrors the saved preference on its root right before this call. One attribute read, no ancestor walk.
+    this.reducedMotion = !!this.settings?.reducedMotion || this.root.parentElement?.dataset.reducedMotion === 'true';
     if (!this.settings?.showFps) {
-      hide(this.fps, true);
+      this.showFps(false);
       this.sampleStart = this.sampleFrames = 0;
     }
     this.snapshot = snapshot;
     if (world !== undefined) this.world = world ?? undefined;
     if (this.root.hidden === active) {
       this.root.hidden = !active;
-      if (active) this.measure();
+      if (active) {
+        this.measure();
+        this.obstaclesDirty = true;
+      }
     }
     if (!active) return;
+    this.syncOverlays();
     const paused = snapshot.phase === 'paused';
     const unslotted = snapshot.unslottedPoolCount ?? 0;
     if (changed || prev?.phase !== snapshot.phase || unslotted !== (prev?.unslottedPoolCount ?? 0)) {
       const action = paused ? '继续' : '暂停';
-      const count = document.createElement('span');
-      count.className = 'ds-pending-modules';
-      count.textContent = '待编 ' + unslotted;
-      this.pause.replaceChildren(icon(paused ? 'resume' : 'pause'), action, ...(unslotted > 0 ? [count] : []));
-      this.pause.setAttribute('aria-label', action + (unslotted > 0 ? ' ' + count.textContent : ''));
+      // The pending-module badge replaces the glyph outright, so no :has() selector has to watch the button.
+      if (unslotted > 0) {
+        const count = document.createElement('span');
+        count.className = 'ds-pending-modules';
+        count.textContent = '待编 ' + unslotted;
+        this.pause.replaceChildren(action, count);
+        this.pause.setAttribute('aria-label', action + ' ' + count.textContent);
+      } else {
+        this.pause.replaceChildren(icon(paused ? 'resume' : 'pause'), action);
+        this.pause.setAttribute('aria-label', action);
+      }
     }
     const rejected = snapshot.blinkRejectedTick;
     const showReject = snapshot.phase === 'combat' && snapshot.blinkRejectReason && rejected !== undefined
@@ -406,12 +537,13 @@ export class HudOverlay {
     if (health !== this.lastHealth) {
       this.lastHealth = health;
       const { hp, shield, stats: { maxHp } } = snapshot;
-      setText(this.hpCurrent, String(Math.round(hp)));
-      setText(this.hpLimit, '/' + Math.round(maxHp));
-      setText(this.shield, String(Math.round(shield)));
+      const current = String(Math.round(hp)), limit = String(Math.round(maxHp)), guard = String(Math.round(shield));
+      setText(this.hpCurrent, current);
+      setText(this.hpLimit, '/' + limit);
+      setText(this.shield, guard);
       hide(this.guard, Math.round(shield) === 0);
       this.globe.classList.toggle('ds-low-hp', hp <= maxHp * 0.25);
-      this.globe.setAttribute('aria-label', '生命 ' + this.hp.textContent + ' 护盾 ' + this.shield.textContent);
+      this.globe.setAttribute('aria-label', '生命 ' + current + '/' + limit + ' 护盾 ' + guard);
       setStyle(this.globe, '--ds-hp', percent(hp / maxHp));
       // The liquid surface spans the circle's chord at the fill height, so the meniscus meets the glass wall.
       const level = clamp(hp / maxHp);
@@ -427,7 +559,6 @@ export class HudOverlay {
       this.lastCharges = snapshot.blinkCharges;
       this.blinkButton.dataset.charges = String(snapshot.blinkCharges);
       this.blinkButton.setAttribute('aria-label', '闪现 剩余 ' + snapshot.blinkCharges + ' 层');
-
     }
     if (snapshot.tick - this.lastUpdate >= 6 || snapshot.tick < this.lastUpdate || prev?.phase !== snapshot.phase) {
       this.lastUpdate = snapshot.tick;
@@ -438,14 +569,21 @@ export class HudOverlay {
         snapshot.xp / Math.max(1, snapshot.xpNext), '等级 ' + snapshot.level);
     }
     if (world) this.sampleFrame();
-    this.renderFrame();
+    // The controller calls renderWorld(world) and then update(hud, world) inside the same animation
+    // frame. Re-run the projection pass only when its inputs actually changed since that call.
+    const tick = Math.max(snapshot.tick, this.world?.tick ?? 0);
+    const stale = !this.world || this.world !== this.lastProjected || tick !== this.lastProjectedTick
+      || snapshot.phase !== this.lastProjectedPhase || this.rect !== this.lastProjectedRect
+      || this.floatingText.hasQueued;
+    this.renderFrame(stale);
   }
 
   renderWorld(world: WorldSnapshot): void {
     this.world = world;
     if (!this.root.hidden && this.snapshot) {
+      this.syncOverlays();
       this.sampleFrame();
-      this.renderFrame();
+      this.renderFrame(true);
     }
   }
 
@@ -459,13 +597,12 @@ export class HudOverlay {
     const elapsed = now - this.sampleStart;
     if (elapsed < 500) return;
     setText(this.fps, Math.round(this.sampleFrames * 1000 / elapsed) + ' 帧');
-    hide(this.fps, false);
+    this.showFps(true);
     this.sampleStart = now;
     this.sampleFrames = 0;
   }
 
-
-  private renderFrame() {
+  private renderFrame(projectLabels: boolean) {
     const hud = this.snapshot!;
     const world = this.world;
     const tick = Math.max(hud.tick, world?.tick ?? 0);
@@ -489,25 +626,31 @@ export class HudOverlay {
       setText(this.windup, winding ? '预警 ' + clean(windup.name, '首领招式') + ' ' +
         (Math.ceil((windup.endTick - tick) / 6) / 10).toFixed(1) + ' 秒' : '');
       this.mainHp.update('本体生命', boss.hpRatio, '本体 ' + Math.round(boss.hpRatio * 100) + '%');
-      this.parts.forEach((bar, i) => {
-        const part = boss.parts[i];
+      for (let i = 0; i < this.parts.length; i++) {
+        const bar = this.parts[i], part = boss.parts[i];
         hide(bar.meter, !part);
         if (part) {
           const name = clean(part.name, '部件');
           const short = this.portrait.matches && boss.parts.length > 1 ? i === 0 ? '左卫' : '右卫' : name;
           bar.update(name, part.hpRatio, short);
         }
-      });
+      }
       this.poise.update('韧性', boss.poiseRatio, '韧性 ' + Math.round(boss.poiseRatio * 100));
     }
     hide(this.portal, !portal);
-    hide(this.extraction.meter, !portal?.active || !(portal.progress > 0));
+    const metering = !!portal?.active && portal.progress > 0;
+    if (metering && this.extraction.meter.hidden) this.extractionDirty = true;
+    hide(this.extraction.meter, !metering);
     if (portal) {
-      hide(this.portalArrow, !portal.active || !player);
-      if (!this.portalArrow.hidden) this.portalArrow.style.transform = deg(bearing(portal));
+      const pointing = portal.active && !!player;
+      hide(this.compass, !pointing);
+      if (pointing) {
+        const turn = deg(bearing(portal));
+        if (turn !== this.portalTurn) { this.portalTurn = turn; this.portalArrow.style.transform = turn; }
+      }
       setText(this.portalTime, portal.active ? '关窗 ' + Math.ceil(portal.remainingSeconds) + ' 秒'
         : '下一撤离窗 ' + time(Math.ceil(portal.nextWindowSeconds)));
-      if (!this.extraction.meter.hidden) {
+      if (metering) {
         const total = hud.utility.extractionTicks / 60;
         this.extraction.update('撤离读条', portal.progress,
           '撤离 ' + formatExtraction(portal.progress, total) + ' 秒\n圈内可移动，受伤不中断，离圈重置');
@@ -525,16 +668,24 @@ export class HudOverlay {
         slot.setAttribute('role', 'img');
         slot.setAttribute('aria-label', '法阵 ' + (i + 1) + ' ' + (root ? MODULE_BY_ID[root.id].name : '空位'));
       }
-      const timer = root && hud.cooldowns.find(cd => cd.uid === root.uid);
+      let timer: (typeof hud.cooldowns)[number] | undefined;
+      if (root) for (const cd of hud.cooldowns) if (cd.uid === root.uid) { timer = cd; break; }
       const pending = timer && timer.end > timer.start ? (timer.end - tick) / (timer.end - timer.start) : 0;
-      setStyle(slot, '--ds-recharge', percent(pending));
+      setStyle(slot, '--ds-recharge', recharge(pending));
     }
-    const blinkTimer = hud.cooldowns.find(cd => cd.uid === 'blink');
+    let blinkTimer: (typeof hud.cooldowns)[number] | undefined;
+    for (const cd of hud.cooldowns) if (cd.uid === 'blink') { blinkTimer = cd; break; }
     const pending = blinkTimer && blinkTimer.end > blinkTimer.start
       ? (blinkTimer.end - tick) / (blinkTimer.end - blinkTimer.start)
       : this.blinkStart !== undefined ? 1 - (tick - this.blinkStart) / blink.rechargeTicks : 0;
-    setStyle(this.blinkButton, '--ds-recharge', percent(pending));
-    if (hud.phase !== 'combat' || r.width <= 0 || r.height <= 0) return;
+    setStyle(this.blinkButton, '--ds-recharge', recharge(pending));
+    if (!projectLabels || hud.phase !== 'combat' || r.width <= 0 || r.height <= 0) return;
+    // A surface that just appeared is measured once here; ResizeObserver keeps it fresh afterwards.
+    if (metering && (this.extractionDirty || !this.extractionRect)) this.syncOverlays();
+    this.lastProjected = world;
+    this.lastProjectedTick = tick;
+    this.lastProjectedPhase = hud.phase;
+    this.lastProjectedRect = r;
     const blocked: HudRect[] = [];
     const important = new Set<string>();
     const hints: EdgeHint[] = [];
@@ -556,7 +707,7 @@ export class HudOverlay {
             hints.push({ kind: 'sword', angle, priority: 0, eta, label: eta.toFixed(1) + ' 秒' });
           }
         } else if (entity.animState === 'windup') {
-          const enemy = enemyCatalog.find(e => e.assetId === entity.assetId && e.isEliteVariant === entity.isElite);
+          const enemy = enemyByKey.get(entity.assetId + '|' + String(entity.isElite));
           if (!enemy) continue;
           const flight = enemy.behavior.kind === 'projectile' ? Math.hypot(entity.x - x, entity.z - z) / enemy.behavior.speed : 0;
           const eta = (1 - clamp(entity.animPhase)) * enemy.windupTicks / 60 + flight;
@@ -583,6 +734,16 @@ export class HudOverlay {
         if (distance > portal.radius) hints.push({ kind: 'door', angle: bearing(portal),
           priority: 2, eta: 0, label: Math.round(distance) + ' 米 ' + Math.ceil(portal.remainingSeconds) + ' 秒' });
       }
+      let count = 0, left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+      const corner = (cx: number, cz: number) => {
+        const p = project(cx, 0, cz);
+        if (!p) return;
+        count++;
+        if (p.x < left) left = p.x;
+        if (p.x > right) right = p.x;
+        if (p.y < top) top = p.y;
+        if (p.y > bottom) bottom = p.y;
+      };
       for (const t of world.telegraphs) {
         // Circumscribe whole effects, including tips and danger cores. Perspective is
         // monotone along the edges of each ground-aligned bounding rectangle.
@@ -591,43 +752,41 @@ export class HudOverlay {
         const radius = Math.max(t.radius, t.shape === 'cone' ? length : 0);
         const minX = Math.min(t.x, endX) - radius, maxX = Math.max(t.x, endX) + radius;
         const minZ = Math.min(t.z, endZ) - radius, maxZ = Math.max(t.z, endZ) + radius;
-        const points = [project(minX, 0, minZ), project(minX, 0, maxZ), project(maxX, 0, minZ), project(maxX, 0, maxZ)];
-        const valid = points.filter((p): p is Point => !!p);
-        if (valid.length === 0) continue;
-        if (valid.length < 4) { blocked.push(r); continue; }
-        const left = Math.min(...valid.map(p => p.x)), top = Math.min(...valid.map(p => p.y));
-        blocked.push({ x: left - 3, y: top - 3, width: Math.max(...valid.map(p => p.x)) - left + 6,
-          height: Math.max(...valid.map(p => p.y)) - top + 6 });
+        count = 0;
+        left = top = Infinity;
+        right = bottom = -Infinity;
+        corner(minX, minZ);
+        corner(minX, maxZ);
+        corner(maxX, minZ);
+        corner(maxX, maxZ);
+        if (count === 0) continue;
+        if (count < 4) { blocked.push(r); continue; }
+        blocked.push({ x: left - 3, y: top - 3, width: right - left + 6, height: bottom - top + 6 });
       }
     } else {
       this.blockEntity({ x, z, radius: 0.5, height: 1.85 }, project, blocked);
     }
-    if (!this.extraction.meter.hidden) blocked.push(this.extraction.meter.getBoundingClientRect());
+    if (metering && this.extractionRect) blocked.push(this.extractionRect);
     // InputController also drives this element when movement is owned externally.
     if (!this.joystick.hidden) {
-      this.clearStickArea();
-      blocked.push(this.joystick.getBoundingClientRect());
+      const stick = this.stickRect();
+      this.clearStickArea(stick);
+      blocked.push(stick);
     }
-    for (const overlay of document.querySelectorAll<HTMLElement>('.ds-tutorial:not([hidden]), .ds-toast:not([hidden])')) {
-      const box = overlay.getBoundingClientRect();
-      if (box.width && box.height) blocked.push(box);
-    }
+    for (const { rect } of this.obstacles) blocked.push(rect);
     this.placeHints(hints, blocked);
     this.placeAuraBadges(world?.entities ?? [], project, r, blocked);
     this.floatingText.update({ sessionId: this.session, tick, project, rect: r, obstacles: blocked,
-      importantTargets: important, heroUid: player?.uid ?? '', reducedMotion: this.reduced.matches ||
-        !!this.settings?.reducedMotion || !!this.root.closest('[data-reduced-motion="true"]') });
+      importantTargets: important, heroUid: player?.uid ?? '', reducedMotion: this.reduced.matches || this.reducedMotion });
   }
 
   private placeAuraBadges(entities: readonly RenderEntitySnapshot[], project: ProjectPoint, rect: HudRect, blocked: HudRect[]) {
-    const auraMeta: Record<'fire' | 'water' | 'ice' | 'lightning' | 'frozen', string> = {
-      fire: '火', water: '水', ice: '冰', lightning: '雷', frozen: '冻',
-    };
     const px = this.world?.player.x ?? 0, pz = this.world?.player.z ?? 0;
-    const candidates: { e: RenderEntitySnapshot; labels: (keyof typeof auraMeta)[]; score: number; x: number; y: number }[] = [];
+    const candidates: { labels: AuraKey[]; score: number; x: number; y: number }[] = [];
     for (const e of entities) {
       if (e.faction !== 'enemy' || e.hpRatio <= 0) continue;
-      const tags: (keyof typeof auraMeta)[] = [];
+      if (!(e.freezeTint > 0) && !e.auras?.length) continue;
+      const tags: AuraKey[] = [];
       if (e.freezeTint > 0) tags.push('frozen');
       if (e.auras?.length) {
         for (const a of e.auras) {
@@ -640,28 +799,28 @@ export class HudOverlay {
       if (!p || p.x < rect.x + 12 || p.x > rect.x + rect.width - 12 || p.y < rect.y + 10 || p.y > rect.y + rect.height - 10) continue;
       const dist = Math.hypot(e.x - px, e.z - pz);
       const priority = e.kind === 'boss' ? -100 : e.isElite ? -50 : 0;
-      candidates.push({ e, labels: tags, score: priority + dist, x: Math.round(p.x), y: Math.round(p.y) });
+      candidates.push({ labels: tags, score: priority + dist, x: Math.round(p.x), y: Math.round(p.y) });
     }
     candidates.sort((a, b) => a.score - b.score);
     const limit = Math.min(24, candidates.length);
-    const placed: { x: number; y: number }[] = [];
+    const placed: Point[] = [];
     let count = 0;
-    for (const c of candidates) {
+    for (const cand of candidates) {
       if (count >= limit) break;
-      if (placed.some(pt => Math.abs(pt.x - c.x) < 28 && Math.abs(pt.y - c.y) < 22)) continue;
-      placed.push({ x: c.x, y: c.y });
+      if (placed.some(pt => Math.abs(pt.x - cand.x) < 28 && Math.abs(pt.y - cand.y) < 22)) continue;
+      placed.push({ x: cand.x, y: cand.y });
       // Register the rune strip (20px pips, 2px gaps, bottom-centred) so floating text never lands on it.
-      const stripWidth = c.labels.length * 22 - 2;
-      blocked.push({ x: c.x - stripWidth / 2 - 2, y: c.y - 22, width: stripWidth + 4, height: 24 });
-      const node = this.auraBadges[count] ??= (() => {
+      const stripWidth = cand.labels.length * 22 - 2;
+      blocked.push({ x: cand.x - stripWidth / 2 - 2, y: cand.y - 22, width: stripWidth + 4, height: 24 });
+      const view = this.auraBadges[count] ??= (() => {
         const div = element(this.labels, 'ds-enemy-auras');
         div.setAttribute('aria-hidden', 'true');
-        return div;
+        return { node: div, sig: '', transform: '' };
       })();
-      const sig = c.labels.join(',');
-      if (node.dataset.auras !== sig) {
-        node.dataset.auras = sig;
-        node.replaceChildren(...c.labels.map(key => {
+      const sig = cand.labels.join(',');
+      if (view.sig !== sig) {
+        view.sig = sig;
+        view.node.replaceChildren(...cand.labels.map(key => {
           const badge = document.createElement('span');
           badge.className = 'ds-aura-pip';
           badge.dataset.element = key;
@@ -669,11 +828,12 @@ export class HudOverlay {
           return badge;
         }));
       }
-      node.hidden = false;
-      node.style.transform = 'translate3d(' + c.x + 'px,' + c.y + 'px,0) translate(-50%,-100%)';
+      hide(view.node, false);
+      const transform = 'translate3d(' + cand.x + 'px,' + cand.y + 'px,0) translate(-50%,-100%)';
+      if (view.transform !== transform) { view.transform = transform; view.node.style.transform = transform; }
       count++;
     }
-    for (let i = count; i < this.auraBadges.length; i++) this.auraBadges[i].hidden = true;
+    for (let i = count; i < this.auraBadges.length; i++) hide(this.auraBadges[i].node, true);
   }
 
   private blockEntity(e: Pick<RenderEntitySnapshot, 'x' | 'z' | 'height' | 'radius'>, project: ProjectPoint, blocked: HudRect[]) {
@@ -683,6 +843,17 @@ export class HudOverlay {
     const radius = Math.max(14, left ? Math.abs(head.x - left.x) : 0);
     const box = { x: head.x - radius, y: head.y - radius - 10, width: radius * 2, height: radius * 2 + 10 };
     if (intersects(box, this.rect)) blocked.push(box);
+  }
+
+  private hintView(): HintView {
+    const node = element(this.labels, 'ds-edge');
+    return { node, arrow: angleArrow(), label: document.createElement('span'),
+      kind: '', text: '', key: '', turn: '', transform: '' };
+  }
+
+  private moveHint(view: HintView, x: number, y: number) {
+    const transform = 'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0)';
+    if (view.transform !== transform) { view.transform = transform; view.node.style.transform = transform; }
   }
 
   private placeHints(hints: EdgeHint[], blocked: HudRect[]) {
@@ -701,22 +872,46 @@ export class HudOverlay {
     }
     for (const { hint, count } of merged.values()) if (count > 1) hint.label = Number.isFinite(hint.eta) ? hint.label + ' ×' + count : '逼近 ' + count;
     const n = Math.min(24, queue.length);
+    const sizes: Size[] = [];
+    let misses: number[] | undefined;
+    // Write pass: content, bearings and cache lookups. Labels with the same glyph shape share one size,
+    // because the HUD sets tabular numerals and CJK glyphs share one advance.
     for (let i = 0; i < n; i++) {
       const hint = queue[i];
-      const node = this.hints[i] ??= element(this.labels, 'ds-edge');
-      if (node.dataset.kind !== hint.kind) {
-        node.dataset.kind = hint.kind;
-        node.replaceChildren(angleArrow(), icon(hint.kind), document.createElement('span'));
+      const view = this.hints[i] ??= this.hintView();
+      if (view.kind !== hint.kind) {
+        view.kind = hint.kind;
+        view.text = '';
+        view.node.dataset.kind = hint.kind;
+        view.node.replaceChildren(view.arrow, icon(hint.kind), view.label);
       }
-      node.hidden = false;
-      (node.firstElementChild as HTMLElement).style.transform = deg(hint.angle);
-      setText(node.lastElementChild as HTMLElement, hint.label);
+      const turn = deg(hint.angle);
+      if (view.turn !== turn) { view.turn = turn; view.arrow.style.transform = turn; }
+      if (view.text !== hint.label) {
+        view.text = hint.label;
+        view.label.textContent = hint.label;
+        view.key = hint.kind + '|' + glyphShape(hint.label);
+      }
+      const size = this.hintSizes.get(view.key);
+      if (size) sizes[i] = size;
+      else {
+        hide(view.node, false);
+        (misses ??= []).push(i);
+      }
     }
-    for (let i = n; i < this.hints.length; i++) this.hints[i].hidden = true;
-    const sizes = this.hints.slice(0, n).map(h => h.getBoundingClientRect());
+    for (let i = n; i < this.hints.length; i++) hide(this.hints[i].node, true);
+    // Read pass, only for label shapes never seen this viewport (a handful per raid).
+    if (misses) {
+      for (const i of misses) {
+        const view = this.hints[i];
+        const { width, height } = view.node.getBoundingClientRect();
+        sizes[i] = { width, height };
+        if (width && height) this.hintSizes.set(view.key, sizes[i]);
+      }
+    }
     const reserved: HudRect[] = [];
     for (let i = 0; i < n; i++) {
-      const { width, height } = sizes[i], node = this.hints[i];
+      const { width, height } = sizes[i], view = this.hints[i];
       const dx = Math.sin(queue[i].angle), dy = -Math.cos(queue[i].angle);
       const sx = (r.width / 2 - width / 2 - 8) / Math.abs(dx);
       const sy = (r.height / 2 - height / 2 - 8) / Math.abs(dy);
@@ -732,7 +927,7 @@ export class HudOverlay {
           const b = { x: vertical ? xEdge : x + offset, y: vertical ? y + offset : yEdge, width, height };
           if (b.x < r.x + 7.99 || b.y < r.y + 7.99 || b.x + width > r.x + r.width - 7.99 ||
             b.y + height > r.y + r.height - 7.99 || blocked.some(other => intersects(other, b))) continue;
-          node.style.transform = 'translate(' + b.x + 'px,' + b.y + 'px)';
+          this.moveHint(view, b.x, b.y);
           blocked.push(b);
           reserved.push(b);
           fits = true;
@@ -743,17 +938,22 @@ export class HudOverlay {
       const critical = queue[i].priority < 3;
       if (!fits && critical) {
         // Keep critical indicators at the perimeter even when projected obstacles fill it.
-        const fallback = Array.from({ length: 12 }, (_, slot) => ({
-          x: r.x + 8 + (slot % 3) * (r.width - width - 16) / 2,
-          y: slot < 6 ? r.y + 8 + Math.floor(slot / 3) * height
-            : r.y + r.height - 8 - (1 + Math.floor((slot - 6) / 3)) * height,
-          width, height,
-        })).find(box => !reserved.some(other => intersects(other, box))) ?? { x, y, width, height };
-        node.style.transform = 'translate(' + fallback.x + 'px,' + fallback.y + 'px)';
+        let fallback: HudRect | undefined;
+        for (let slot = 0; slot < 12 && !fallback; slot++) {
+          const candidate = {
+            x: r.x + 8 + (slot % 3) * (r.width - width - 16) / 2,
+            y: slot < 6 ? r.y + 8 + Math.floor(slot / 3) * height
+              : r.y + r.height - 8 - (1 + Math.floor((slot - 6) / 3)) * height,
+            width, height,
+          };
+          if (!reserved.some(other => intersects(other, candidate))) fallback = candidate;
+        }
+        fallback ??= { x, y, width, height };
+        this.moveHint(view, fallback.x, fallback.y);
         blocked.push(fallback);
         reserved.push(fallback);
       }
-      node.hidden = !fits && !critical;
+      hide(view.node, !fits && !critical);
     }
   }
 
@@ -761,8 +961,8 @@ export class HudOverlay {
     this.clearInput();
     this.abort.abort();
     this.observer.disconnect();
+    this.overlayWatch.disconnect();
     this.floatingText.dispose();
     this.root.remove();
   }
 }
-

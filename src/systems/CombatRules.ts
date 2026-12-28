@@ -8,7 +8,8 @@ import { circleContact, distanceSquaredXZ, firstObstacle } from './DungeonGenera
 import { forkCast, type CastIdentity } from './EventQueue';
 import { triggerBatch } from './RuleCompiler';
 
-const templateOf = (id: SummonId) => SUMMONS.find(s => s.id === id)!;
+const summonById = new Map<SummonId, (typeof SUMMONS)[number]>(SUMMONS.map(s => [s.id, s]));
+const templateOf = (id: SummonId) => summonById.get(id)!;
 const byUid = (a: { uid: string }, b: { uid: string }) => a.uid === b.uid ? 0 : a.uid < b.uid ? -1 : 1;
 
 /** The caller supplies one atomic queue admission for the whole batch. */
@@ -28,25 +29,60 @@ export function selectThreatTarget(
   enemy: CombatEntity, candidates: readonly ThreatTarget[], tick: number,
   reachable: (unit: CombatEntity) => boolean,
 ): string | null {
-  const eligible = candidates.filter(unit => unit.alive && unit.targetable && unit.faction === 'ally'
-    && unit.kind !== 'pet' && reachable(unit));
-  const current = eligible.find(unit => unit.uid === enemy.targetUid);
-  if (current && (tick - enemy.spawnTick) % 15 !== 0) return current.uid;
-  function score(unit: ThreatTarget) {
-    const distance = Math.sqrt(distanceSquaredXZ(enemy.positionXZ, unit.positionXZ));
+  const currentUid = enemy.targetUid;
+  const holdCurrent = currentUid !== null && (tick - enemy.spawnTick) % 15 !== 0;
+  let currentFailed = false;
+  if (holdCurrent) {
+    for (let i = 0; i < candidates.length; i++) {
+      const unit = candidates[i];
+      if (unit.uid !== currentUid) continue;
+      if (unit.alive && unit.targetable && unit.faction === 'ally' && unit.kind !== 'pet' && reachable(unit)) {
+        return unit.uid;
+      }
+      currentFailed = true;
+      break;
+    }
+  }
+  const ex = enemy.positionXZ.x, ez = enemy.positionXZ.z;
+  let current: ThreatTarget | undefined;
+  let currentScore = 0;
+  let best: ThreatTarget | undefined;
+  let bestScore = -1;
+  for (let i = 0; i < candidates.length; i++) {
+    const unit = candidates[i];
+    if (currentFailed && unit.uid === currentUid) continue;
+    if (!unit.alive || !unit.targetable || unit.faction !== 'ally' || unit.kind === 'pet') continue;
+    if (!reachable(unit)) continue;
+    const dx = ex - unit.positionXZ.x, dz = ez - unit.positionXZ.z;
+    const distance = Math.sqrt(dx * dx + dz * dz);
     const template = unit.template && templateOf(unit.template);
     const base = unit.kind === 'player' ? 100 : unit.kind === 'colossus' ? colossusDef.threat : template?.threat ?? 30;
-    const taunt = unit.kind === 'colossus'
-      ? { periodTicks: colossusDef.tauntIntervalTicks, durationTicks: colossusDef.tauntTicks,
-          radius: colossusDef.tauntRadius, bonus: colossusDef.tauntBonus } : template?.taunt;
     const age = tick - unit.spawnTick;
-    const bonus = taunt && age >= taunt.periodTicks && age % taunt.periodTicks < taunt.durationTicks
-      && distance <= taunt.radius ? taunt.bonus : 0;
-    return (base + bonus) / (1 + 0.2 * distance);
+    let bonus = 0;
+    if (unit.kind === 'colossus') {
+      if (age >= colossusDef.tauntIntervalTicks
+        && age % colossusDef.tauntIntervalTicks < colossusDef.tauntTicks
+        && distance <= colossusDef.tauntRadius) {
+        bonus = colossusDef.tauntBonus;
+      }
+    } else if (template?.taunt) {
+      const taunt = template.taunt;
+      if (age >= taunt.periodTicks && age % taunt.periodTicks < taunt.durationTicks && distance <= taunt.radius) {
+        bonus = taunt.bonus;
+      }
+    }
+    const s = (base + bonus) / (1 + 0.2 * distance);
+    if (unit.uid === currentUid) {
+      current = unit;
+      currentScore = s;
+    }
+    if (!best || s > bestScore || (s === bestScore && byUid(unit, best) < 0)) {
+      best = unit;
+      bestScore = s;
+    }
   }
-  const best = eligible.sort((a, b) => score(b) - score(a) || byUid(a, b))[0];
   if (!best) return null;
-  return current && score(best) <= 1.25 * score(current) ? current.uid : best.uid;
+  return current && bestScore <= 1.25 * currentScore ? current.uid : best.uid;
 }
 
 function canHit(owner: ProjectileOwner, unit: CombatEntity): boolean {

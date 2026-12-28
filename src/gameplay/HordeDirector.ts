@@ -35,6 +35,8 @@ export class HordeDirector {
   readonly ai: EnemyAI;
   private readonly layout: ArenaLayout;
   private readonly live = new Map<string, EnemyUnit>();
+  private readonly liveList: EnemyUnit[] = [];
+  private liveDirty = false;
   private readonly chests: Chest[] = [];
   private readonly deaths = new Map<string, Drop>();
   private readonly removed = new Set<string>();
@@ -52,7 +54,14 @@ export class HordeDirector {
     this.ports.index.upsert(ports.player);
   }
 
-  get entities(): EnemyUnit[] { return [...this.live.values()].filter(e => e.alive); }
+  get entities(): EnemyUnit[] {
+    if (this.liveDirty) {
+      this.liveList.length = 0;
+      for (const e of this.live.values()) if (e.alive) this.liveList.push(e);
+      this.liveDirty = false;
+    }
+    return this.liveList;
+  }
 
   private pick<T>(items: readonly T[]): T { return items[Math.floor(this.ports.rng() * items.length)]; }
 
@@ -64,11 +73,13 @@ export class HordeDirector {
 
   private add(unit: EnemyUnit) {
     this.live.set(unit.uid, unit);
+    this.liveDirty = true;
     this.ai.add(unit);
   }
 
   private retire(uid: string) {
     this.live.delete(uid);
+    this.liveDirty = true;
     this.ai.remove(uid);
   }
 
@@ -245,7 +256,16 @@ export class HordeDirector {
 
   step(tick: number): void {
     for (const u of this.live.values()) {
-      if (u.statuses.some(s => s.expiry <= tick)) u.statuses = u.statuses.filter(s => s.expiry > tick);
+      const statuses = u.statuses;
+      if (!statuses.length) continue;
+      let w = 0;
+      for (let i = 0; i < statuses.length; i++) {
+        if (statuses[i].expiry > tick) {
+          if (w !== i) statuses[w] = statuses[i];
+          w++;
+        }
+      }
+      if (w !== statuses.length) statuses.length = w;
     }
     this.environment(tick);
     this.ai.step(tick);
@@ -261,6 +281,7 @@ export class HordeDirector {
     this.removed.add(u.uid);
     u.hp = 0;
     u.alive = u.targetable = false;
+    this.liveDirty = true;
     this.ai.killed(u, tick);
     if (u.tier === 'part') return;
     if (u.tier === 'boss') {
@@ -335,6 +356,7 @@ export class HordeDirector {
     }));
   }
 
-  renderEntities(tick: number) { return this.ai.renderEntities(tick); }
+  renderEntities(tick: number, flashOf?: (uid: string) => number) { return this.ai.renderEntities(tick, flashOf); }
+  activeBossInfo() { return this.ai.activeBossInfo(); }
   bossHud() { return this.ai.bossHud(); }
 }

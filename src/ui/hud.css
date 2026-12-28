@@ -13,8 +13,12 @@
   user-select: none;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  /* Isolate HUD style and layout invalidation from the rest of the document */
+  contain: layout style;
 }
 .ds-hud[hidden], .ds-hud [hidden] { display: none !important; }
+/* Layout only: the side-mode rails and blink feedback deliberately overflow these strips, so no paint containment */
+.ds-hud-top, .ds-hud-bottom, .ds-health, .ds-fan, .ds-boss { contain: layout style; }
 .ds-hud-top, .ds-hud-bottom {
   position: relative;
   /* Smoked obsidian with an engraved bronze keyline. No backdrop blur: the renderer scissors to the net
@@ -40,7 +44,8 @@
 .ds-hud-announcement { color: var(--ds-rx-triune); font-weight: 700; }
 .ds-hud-portal { color: var(--ds-accent-bronze-hover); }
 .ds-hud-portal svg, .ds-edge svg { width: 18px; height: 18px; flex: none; }
-.ds-hud-portal > svg { color: #f3d48f; filter: drop-shadow(0 0 4px rgba(232, 168, 72, 0.5)); }
+/* Crisp gilt glyph: no offscreen filter pass on a label that repaints every second */
+.ds-hud-portal > svg { color: #f6dc9c; }
 /* Gold extraction compass: forged ring, four cardinal ticks and a gilded needle */
 .ds-compass {
   position: relative;
@@ -58,12 +63,13 @@
     radial-gradient(circle, #241a14 0 52%, #0c0a0f 70%);
   box-shadow: inset 0 0 0 1px rgba(243, 212, 143, 0.75), 0 0 0 1px #07050a, 0 0 10px rgba(232, 168, 72, 0.4);
 }
-.ds-compass:has(> .ds-bearing[hidden]) { display: none; }
+/* HudOverlay hides the whole compass when the needle has no target, so no relational selector is needed */
 .ds-compass > .ds-bearing {
   width: 10px;
   height: 14px;
-  background: linear-gradient(90deg, #9e713c, #ffdf9d 45%, #fff1c9 50%, #865328 52%, #f4cc88);
-  filter: drop-shadow(0 0 2px rgba(255, 214, 140, 0.7));
+  /* Brighter gilt ramp replaces the former shadow-filter glow at zero filter cost while the needle turns */
+  background: linear-gradient(90deg, #b8864a, #ffe4a8 45%, #fff6d8 50%, #9a6230 52%, #f8d796);
+  will-change: transform;
 }
 .ds-bearing {
   display: inline-block;
@@ -113,6 +119,7 @@
 .ds-joystick, .ds-stick-thumb {
   position: absolute;
   border-radius: 50%;
+  will-change: transform;
 }
 .ds-joystick {
   width: 96px;
@@ -193,9 +200,9 @@
   background: radial-gradient(ellipse at 50% 50%, rgba(255, 178, 156, 0.62), rgba(255, 110, 90, 0.16) 58%, transparent 72%);
   box-shadow: inset 0 1px 0 rgba(255, 228, 214, 0.55);
   pointer-events: none;
-  animation: ds-meniscus 3.2s var(--ds-ease-out) infinite alternate;
+  /* Static highlight: no infinite repaint loop on the orb during combat */
+  opacity: 0.85;
 }
-@keyframes ds-meniscus { from { opacity: 0.55; } to { opacity: 1; } }
 .ds-hp-value { display: flex; width: 100%; justify-content: center; flex-wrap: wrap; }
 .ds-hp-value span { flex: none; }
 .ds-guard { display: flex; align-items: center; }
@@ -216,7 +223,6 @@
   place-items: center;
   color: var(--ds-accent-bronze-hover);
 }
-.ds-fan > svg { filter: drop-shadow(0 0 3px rgba(232, 168, 72, 0.35)); }
 .ds-fan[data-spell=""] { border-color: var(--ds-border-subtle); opacity: 0.6; }
 .ds-fan svg { width: 78%; height: 78%; }
 .ds-fan::after, .ds-hud-blink::before {
@@ -276,7 +282,8 @@
 .ds-charges { display: flex; gap: 3px; }
 .ds-charges i { width: 10px; height: 4px; border-radius: 1px; background: var(--ds-accent-bronze-hover); }
 .ds-hud-blink[data-charges="1"] i:last-child, .ds-hud-blink[data-charges="0"] i { background: #3b333c; box-shadow: none; }
-.ds-hud-labels { position: absolute; inset: 0; overflow: clip; }
+/* Up to 96 moving labels: strict containment keeps their churn out of document layout */
+.ds-hud-labels { position: absolute; inset: 0; overflow: clip; contain: strict; }
 .ds-edge, .ds-float-text {
   position: absolute;
   top: 0;
@@ -285,6 +292,9 @@
   pointer-events: none;
   color: var(--ds-text-primary);
   padding: 2px 4px;
+  contain: layout style;
+  transform-origin: 0 0;
+  will-change: transform;
 }
 .ds-edge {
   gap: 4px;
@@ -296,17 +306,17 @@
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
   text-shadow: 0 1px 2px #000;
 }
+/* An obsidian arrow silhouette under a 1px-inset gilt arrow gives the dark rim without any filter pass */
 .ds-edge > .ds-bearing {
   position: relative;
-  background: none;
-  clip-path: none;
-  filter: drop-shadow(0 0 1px #080508) drop-shadow(0 0 2px #dec08080);
+  background: #080508;
+  clip-path: polygon(50% 0, 100% 87%, 68% 70%, 50% 100%, 32% 70%, 0 87%);
 }
 .ds-edge > .ds-bearing::before,
 .ds-edge > .ds-bearing::after {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: 1px;
 }
 .ds-edge > .ds-bearing::before {
   background: linear-gradient(90deg, #9e713c, #ffdf9d 43%, #fff1c9 50%, #865328 51%, var(--ds-accent-bronze) 78%, #f4cc88);
@@ -435,7 +445,7 @@
   .ds-fans { grid-area: 2 / 2; align-self: center; gap: 3px; }
   .ds-fan { width: min(20px, calc((100% - 12px) / 5)); height: auto; aspect-ratio: 1; }
   .ds-xp { grid-area: 1 / 1 / 2 / 3; margin-right: 60px; }
-  .ds-xp:has(.ds-frame-rate:not([hidden])) { margin-right: 44px; gap: 3px; }
+  .ds-hud .ds-xp[data-fps="true"] { margin-right: 44px; gap: 3px; }
   .ds-legion { grid-area: 1 / 2 / 2 / 5; justify-self: center; margin: 0; align-self: center; }
   .ds-hud-counts { grid-area: 1 / 4 / 2 / 6; justify-self: end; }
   .ds-hud-bottom .ds-hud-bag { grid-area: 2 / 3; }
@@ -549,12 +559,7 @@
   outline-offset: 2px;
   box-shadow: 0 0 0 1px #07050a, 0 0 16px rgba(217, 56, 41, 0.6);
 }
-@media (prefers-reduced-motion: reduce) {
-  .ds-health-meniscus { animation: none; opacity: 0.85; }
-}
-[data-reduced-motion="true"] .ds-health-meniscus { animation: none; opacity: 0.85; }
 .ds-pending-modules { font-size: 13px; line-height: 16px; color: var(--ds-accent-bronze-hover); }
-.ds-hud-pause:has(.ds-pending-modules) > svg { display: none; }
 .ds-blink-feedback {
   position: absolute;
   bottom: 100%;

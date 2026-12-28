@@ -29,9 +29,35 @@ export function inside(a: HudRect, r: HudRect): boolean {
   return a.x >= r.x && a.y >= r.y && a.x + a.width <= r.x + r.width && a.y + a.height <= r.y + r.height;
 }
 
+/**
+ * Collapses a label to its glyph-advance signature. The HUD renders tabular numerals, so every
+ * digit has one width, and CJK ideographs share one full-width advance. Labels with equal
+ * signatures in the same style class therefore lay out to identical boxes.
+ */
+export function glyphShape(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    out += code >= 48 && code <= 57 ? '0' : code >= 0x2e80 ? '\u4e00' : text[i];
+  }
+  return out;
+}
+
+/** A pooled span that stays mounted. Every style write is compared against the last value written. */
+type View = {
+  node: HTMLSpanElement;
+  visible: boolean;
+  transform: string;
+  opacity: string;
+  text: string;
+  playerHit: boolean;
+  crit: string;
+  kill: string;
+};
+
 type Hit = {
   event: FloatingTextEvent;
-  node: HTMLSpanElement;
+  view: View;
   born: number;
   order: number;
   amount: number;
@@ -71,6 +97,16 @@ function textFor(hit: Hit): string {
   return hit.importantKill || tier <= 1 ? '−' + value + ' 击杀' : '−' + value + '!';
 }
 
+function setTransform(view: View, transform: string) {
+  if (view.transform !== transform) { view.transform = transform; view.node.style.transform = transform; }
+}
+function setVisible(view: View, visible: boolean) {
+  if (view.visible !== visible) { view.visible = visible; view.node.style.visibility = visible ? 'visible' : 'hidden'; }
+}
+function setOpacity(view: View, opacity: string) {
+  if (view.opacity !== opacity) { view.opacity = opacity; view.node.style.opacity = opacity; }
+}
+
 /** One frame in, one preflight pass, then and only then publish visible labels. */
 export class FloatingTextManager {
   private readonly hits: Hit[] = [];
@@ -78,7 +114,9 @@ export class FloatingTextManager {
   private readonly seen = new Set<string>();
   private readonly queue: { event: FloatingTextEvent; tick?: number }[] = [];
   private readonly bounds: FloatingBounds[] = [];
-  private readonly pool: HTMLSpanElement[] = [];
+  private readonly pool: View[] = [];
+  /** Unscaled label boxes keyed by style class and glyph signature. */
+  private readonly sizeCache = new Map<string, { w: number; h: number }>();
   private sessionId?: string;
   private sequence = 0;
 
@@ -91,8 +129,26 @@ export class FloatingTextManager {
     this.queue.push({ event, tick });
   }
 
+  /** True while emitted events still wait for their first projection pass. */
+  get hasQueued(): boolean { return this.queue.length > 0; }
+
+  /** Forget cached label sizes after zoom, DPR or font changes. */
+  resetMeasurements(): void {
+    this.sizeCache.clear();
+  }
+
   getActiveBounds(): FloatingBounds[] {
     return this.bounds.map(b => ({ ...b }));
+  }
+
+  private acquire(): View {
+    const pooled = this.pool.pop();
+    if (pooled) return pooled;
+    const node = document.createElement('span');
+    node.className = 'ds-float-text';
+    node.style.visibility = 'hidden';
+    this.host.append(node);
+    return { node, visible: false, transform: '', opacity: '', text: '', playerHit: false, crit: '', kill: '' };
   }
 
   private add(event: FloatingTextEvent, tick: number, importantTarget: boolean): void {
@@ -106,7 +162,8 @@ export class FloatingTextManager {
     if (tier > 0 && kind !== 'reaction' && !(Math.round(amount) > 0)) return;
     if (kind === 'reaction' && !event.recipeLabel) return;
     // Multiplication keeps fractional tick thresholds exact. Never extend a window on merge.
-    const key = kind !== 'reaction' && !isKill && (tier === 3 || tier === 2) ? JSON.stringify([targetUid, kind, damageType]) : null;
+    const key = kind !== 'reaction' && !isKill && (tier === 3 || tier === 2)
+      ? targetUid + '|' + kind + '|' + (damageType ?? '') : null;
     const previous = key && this.merging.get(key);
     if (previous && (tick - previous.born) * 100 < (kind === 'heal' ? 28 : 24) * 60) {
       previous.amount += amount;
@@ -114,19 +171,17 @@ export class FloatingTextManager {
       previous.event = { ...event, tier, id: previous.event.id };
       return;
     }
-    const node = this.pool.pop() ?? document.createElement('span');
-    node.className = 'ds-float-text';
-    node.dataset.tier = String(tier);
-    node.dataset.kind = kind;
-    node.dataset.element = damageType ?? 'physical';
-    node.dataset.crit = String(Boolean(isCrit));
-    node.dataset.kill = String(Boolean(isKill));
-    node.style.visibility = 'hidden';
-    node.style.opacity = '1';
-    node.style.transform = '';
-    node.style.transformOrigin = '0 0';
+    const view = this.acquire();
+    const node = view.node;
+    const element = damageType ?? 'physical';
+    const tierText = String(tier);
+    if (node.dataset.tier !== tierText) node.dataset.tier = tierText;
+    if (node.dataset.kind !== kind) node.dataset.kind = kind;
+    if (node.dataset.element !== element) node.dataset.element = element;
+    setVisible(view, false);
+    setOpacity(view, '1');
     const hit: Hit = {
-      event: { ...event, tier }, node, born: tick, amount, mergeKey: key, width: 0, height: 0,
+      event: { ...event, tier }, view, born: tick, amount, mergeKey: key, width: 0, height: 0,
       slot: 0, order: this.sequence++, priority: 0, importantKill, kickResolved: false, kickX: 0,
       placed: false, lastX: 0, lastY: 0,
     };
@@ -134,15 +189,12 @@ export class FloatingTextManager {
     if (key) this.merging.set(key, hit);
   }
 
+  /** Park the span hidden in place. It stays mounted, so recycling never touches the DOM tree. */
   private drop(hit: Hit): void {
     if (hit.mergeKey && this.merging.get(hit.mergeKey) === hit) this.merging.delete(hit.mergeKey);
-    hit.node.style.opacity = '1';
-    hit.node.style.transform = '';
-    hit.node.style.visibility = 'hidden';
-    delete hit.node.dataset.crit;
-    delete hit.node.dataset.kill;
-    hit.node.remove();
-    if (this.pool.length < maxVisible) this.pool.push(hit.node);
+    setVisible(hit.view, false);
+    if (this.pool.length < maxVisible) this.pool.push(hit.view);
+    else hit.view.node.remove();
   }
 
   update(frame: FloatingFrame): void {
@@ -171,28 +223,42 @@ export class FloatingTextManager {
     }
     this.hits.sort((a, b) => a.event.tier - b.event.tier || a.priority - b.priority || a.order - b.order);
     while (this.hits.length > maxVisible) this.drop(this.hits.pop()!);
-    // Batch all text writes before measuring real unscaled CJK glyphs, pseudo-elements and line boxes.
+    // Write pass: content for new or merged labels, sizes from the glyph-shape cache. Only true misses
+    // are measured afterwards, in one batch, with the scale transform cleared so boxes stay unscaled.
+    let misses: { hit: Hit; key: string }[] | undefined;
     for (const hit of this.hits) {
       if (hit.width) continue;
-      hit.node.classList.toggle('ds-player-hit', hit.event.kind === 'damage' && hit.event.targetUid === frame.heroUid);
-      hit.node.dataset.crit = String(Boolean(hit.event.isCrit));
-      hit.node.dataset.kill = String(Boolean(hit.event.isKill));
-      hit.node.style.transform = '';
-      hit.node.style.transformOrigin = '0 0';
-      hit.node.style.opacity = '1';
-      hit.node.textContent = textFor(hit);
-      if (!hit.node.parentNode) this.host.append(hit.node);
+      const view = hit.view, node = view.node, { event } = hit;
+      const playerHit = event.kind === 'damage' && event.targetUid === frame.heroUid;
+      if (view.playerHit !== playerHit) { view.playerHit = playerHit; node.classList.toggle('ds-player-hit', playerHit); }
+      const crit = String(Boolean(event.isCrit)), kill = String(Boolean(event.isKill));
+      if (view.crit !== crit) { view.crit = crit; node.dataset.crit = crit; }
+      if (view.kill !== kill) { view.kill = kill; node.dataset.kill = kill; }
+      const text = textFor(hit);
+      if (view.text !== text) { view.text = text; node.textContent = text; }
+      const key = event.tier + '|' + event.kind + '|' + (node.dataset.element ?? '') + '|' + glyphShape(text);
+      const size = this.sizeCache.get(key);
+      if (size) {
+        hit.width = size.w;
+        hit.height = size.h;
+      } else {
+        setTransform(view, '');
+        (misses ??= []).push({ hit, key });
+      }
     }
-    for (const hit of this.hits) {
-      if (hit.width) continue;
-      const box = hit.node.getBoundingClientRect();
-      hit.width = Math.ceil(box.width);
-      hit.height = Math.ceil(box.height);
+    if (misses) {
+      for (const { hit, key } of misses) {
+        const box = hit.view.node.getBoundingClientRect();
+        hit.width = Math.ceil(box.width);
+        hit.height = Math.ceil(box.height);
+        if (hit.width && hit.height) this.sizeCache.set(key, { w: hit.width, h: hit.height });
+      }
     }
     let announcement = '';
     let retained = 0;
     for (const hit of this.hits) {
       const { tier, id, x, y, z, sourceX, sourceZ } = hit.event;
+      const view = hit.view;
       const anchor = frame.project(x, y, z);
       const rise = frame.reducedMotion ? 0 : tier === 1 ? 18 : 12;
       const maxScale = !frame.reducedMotion && tier <= 1 ? POP_MAX_SCALE : 1;
@@ -212,7 +278,7 @@ export class FloatingTextManager {
       if (!box) {
         if (tier === 0) {
           if (!announcement) announcement = textFor(hit);
-          hit.node.style.visibility = 'hidden';
+          setVisible(view, false);
           this.hits[retained++] = hit;
         } else this.drop(hit);
         continue;
@@ -235,16 +301,16 @@ export class FloatingTextManager {
       const tx = Math.round((baseX + kickX * kickProgress + padX) * 10) / 10;
       const ty = Math.round((box.y + margin + offsetY + padY) * 10) / 10;
 
-      hit.node.style.transformOrigin = '0 0';
-      hit.node.style.transform = scale > 1.001
+      // transform-origin: 0 0 lives in hud.css, so the hot loop only writes what changed.
+      setTransform(view, scale > 1.001
         ? 'translate3d(' + tx + 'px,' + ty + 'px,0) scale(' + scale.toFixed(3) + ')'
-        : 'translate3d(' + tx + 'px,' + ty + 'px,0)';
+        : 'translate3d(' + tx + 'px,' + ty + 'px,0)');
       const fadeStart = total * 0.7;
       const opacity = !frame.reducedMotion && age > fadeStart
         ? Math.max(0, 1 - (age - fadeStart) / (total - fadeStart))
         : 1;
-      hit.node.style.opacity = opacity < 0.999 ? opacity.toFixed(3) : '1';
-      hit.node.style.visibility = 'visible';
+      setOpacity(view, opacity < 0.999 ? opacity.toFixed(3) : '1');
+      setVisible(view, true);
     }
     this.hits.length = retained;
     this.announce?.(announcement);
@@ -321,6 +387,8 @@ export class FloatingTextManager {
 
   dispose(): void {
     this.clear();
+    for (const view of this.pool) view.node.remove();
     this.pool.length = 0;
+    this.sizeCache.clear();
   }
 }

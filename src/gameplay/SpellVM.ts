@@ -1,8 +1,8 @@
 import { DUO_BOONS } from '../data';
 import {
-  admitProjectile, bindingStillValid, compileLinks, distanceSquaredXZ, duoEligible, echoSource, EventQueue,
+  bindingStillValid, compileLinks, distanceSquaredXZ, duoEligible, echoSource, EventQueue,
   forkCast, retimeCooldown, rootCooldownTicks, terminateProjectile, triggerBatch, triggerTicks,
-  type BoundSegment, type CombatProjectile, type Compilation, type TriggerBinding,
+  type admitProjectile, type BoundSegment, type CombatProjectile, type Compilation, type TriggerBinding,
 } from '../systems';
 import type {
   CastFlags, CastIdentity, CombatEntity, CombatStats, DamageType, DuoId, ProjectileOwner,
@@ -64,6 +64,8 @@ const identity = (cast: CastIdentity): CastIdentity => {
   const { rootCastId, castId, ownerId, sourceId, casterId, depth, originFlags, chainId, segmentId } = cast;
   return { rootCastId, castId, ownerId, sourceId, casterId, depth, originFlags, chainId, segmentId };
 };
+const shotPriority = (shot: CombatProjectile) =>
+  shot.owner.faction === 'enemy' ? 3 : shot.cast.originFlags.isSecondary ? 0 : shot.cast.originFlags.isEcho ? 1 : 2;
 
 /** One instance per raid. All delays use the simulation clock; presentation has no callback into attacks. */
 export class SpellVM {
@@ -78,6 +80,13 @@ export class SpellVM {
   private readonly fields: Field[] = [];
   private readonly shadows: Shadow[] = [];
   private readonly shotData = new Map<string, ShotData>();
+  private readonly shotUids = new Set<string>();
+  private readonly shotIter: CombatProjectile[] = [];
+  private readonly fieldIter: Field[] = [];
+  private readonly fieldWaves = new Map<string, Set<string>>();
+  private readonly pooledSet = new Set<string>();
+  private readonly cachedMinionCtx: MinionContext;
+  private readonly onMinionAttack = (attack: MinionAttack) => this.minionAttack(attack);
   private shots: CombatProjectile[] = [];
   private rainCast?: CastIdentity;
   private clipped = 0;
@@ -96,6 +105,25 @@ export class SpellVM {
       ...opts, signal: event => this.observe(event),
       retain: root => this.queue.retain(root), release: root => this.queue.release(root),
     });
+    this.cachedMinionCtx = {
+      run: opts.run(),
+      stats: opts.stats(),
+      rules: opts.rules(),
+      layout: opts.layout,
+      player: opts.player,
+      enemies: opts.enemies(),
+      spatial: opts.index,
+      onFusionConsume: unit => opts.emitVfx?.({
+        ...effect('fusion_consume', unit.positionXZ, unit.radius, 'arcane'), label: unit.uid,
+      }),
+      onFusion: unit => {
+        opts.emitVfx?.(effect('astral_colossus_fusion', unit.positionXZ, 3.6, 'arcane'));
+        opts.onFusion?.(unit);
+      },
+      retain: root => this.queue.retain(root),
+      release: root => this.queue.release(root),
+      admitMicro: cast => this.admit(cast, { kind: 'micro' }),
+    };
     this.links = compileLinks(opts.run().links, opts.rules());
     this.recompile();
   }
@@ -111,19 +139,12 @@ export class SpellVM {
   private ready(uid: string) { return this.timers.get(uid)?.end ?? 0; }
 
   private minionContext(): MinionContext {
-    const o = this.opts;
-    return { run: o.run(), stats: o.stats(), rules: o.rules(), layout: o.layout, player: o.player,
-      enemies: o.enemies(), spatial: o.index,
-      onFusionConsume: unit => o.emitVfx?.({
-        ...effect('fusion_consume', unit.positionXZ, unit.radius, 'arcane'), label: unit.uid,
-      }),
-      onFusion: unit => {
-        o.emitVfx?.(effect('astral_colossus_fusion', unit.positionXZ, 3.6, 'arcane'));
-        o.onFusion?.(unit);
-      },
-      retain: root => this.queue.retain(root), release: root => this.queue.release(root),
-      admitMicro: cast => this.admit(cast, { kind: 'micro' }),
-    };
+    const o = this.opts, ctx = this.cachedMinionCtx;
+    ctx.run = o.run();
+    ctx.stats = o.stats();
+    ctx.rules = o.rules();
+    ctx.enemies = o.enemies();
+    return ctx;
   }
 
   /** A changed duration rescales the remaining fraction. Detached modules retain their own absolute clocks. */
@@ -167,7 +188,9 @@ export class SpellVM {
     }
     if (!rules.leg_triune) this.combat.clearHistory();
     if (!rules.leg_froststep) while (this.shadows.length) this.dropShadow();
-    this.minions.reconcile(this.minionContext(), next);
+    if (this.minions.entities.length > 0 || this.minions.fusionActive) {
+      this.minions.reconcile(this.minionContext(), next);
+    }
   }
 
   private duration(seg: BoundSegment) {
@@ -203,7 +226,7 @@ export class SpellVM {
 
   beginTick() {
     this.combat.beginTick();
-    this.minions.beginTick(this.minionContext());
+    if (this.minions.entities.length > 0) this.minions.beginTick(this.minionContext());
     if (this.legion.until <= this.tick) this.legion.stacks = 0;
   }
 
@@ -219,14 +242,27 @@ export class SpellVM {
     this.advanceShadows();
     if (this.opts.player.alive) {
       this.autoCast();
-      this.minions.attack(this.minionContext(), attack => this.minionAttack(attack), this.legion.stacks * 0.15);
+      if (this.minions.entities.length > 0) {
+        this.minions.attack(this.minionContext(), this.onMinionAttack, this.legion.stacks * 0.15);
+      }
     }
-    for (const shot of this.shots.slice()) if (!shot.ended) this.advanceShot(shot);
+    const shotIter = this.shotIter;
+    shotIter.length = 0;
+    for (let i = 0; i < this.shots.length; i++) shotIter.push(this.shots[i]);
+    for (let i = 0; i < shotIter.length; i++) {
+      const shot = shotIter[i];
+      if (!shot.ended) this.advanceShot(shot);
+    }
+    shotIter.length = 0;
     if (this.opts.player.alive) this.castOnDamage();
     this.queue.step(event => this.consume(identity(event), event.payload));
   }
 
-  finishTick() { this.minions.finishTick(this.minionContext()); }
+  finishTick() {
+    if (this.minions.entities.length > 0 || this.minions.fusionActive) {
+      this.minions.finishTick(this.minionContext());
+    }
+  }
 
   hurt(loss: number, maxHp: number) {
     if (!(loss > 0 && maxHp > 0)) return;
@@ -270,7 +306,11 @@ export class SpellVM {
       .filter(unit => !visible || this.opts.index.visible(origin, unit.positionXZ,
         def.shape === 'projectile' ? this.projectileRadius(seg, stats) : 0));
     if (def.kind === 'core' && def.targeting === 'densest') {
-      const count = new Map(targets.map(t => [t.uid, this.combat.targets(t.positionXZ, radius).length]));
+      const count = new Map<string, number>();
+      for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
+        count.set(t.uid, this.opts.index.countInCircle(t.positionXZ, radius, isEnemy));
+      }
       targets.sort((a, b) => count.get(b.uid)! - count.get(a.uid)!);
     } else if (def.kind === 'core' && def.preferWater) {
       targets.sort((a, b) => Number((b.aura.water?.expiry ?? 0) > this.tick) - Number((a.aura.water?.expiry ?? 0) > this.tick));
@@ -496,33 +536,49 @@ export class SpellVM {
   }
 
   private advanceFields() {
-    const waves = new Map<string, Set<string>>();
-    const pooled = new Set<string>();
-    for (const field of this.fields.slice()) {
-      const { point, radius, attack, dir } = field;
-      if (field.kind === 'orbit') { this.orbit(field); continue; }
-      if (this.tick < field.next) {
-        if (field.kind === 'gravity') this.pull(point, radius);
-        continue;
-      }
-      const wave = waves.get(attack.cast.castId) ?? new Set<string>();
-      waves.set(attack.cast.castId, wave);
-      if (field.kind === 'gravity') {
-        this.gravity(field, wave);
-        field.kind = 'pulse';
-      } else if (field.kind === 'pool') {
-        for (const unit of this.combat.targets(point, radius)) {
-          if (pooled.has(unit.uid)) continue;
-          pooled.add(unit.uid);
-          this.combat.hit(attack, unit, dir);
+    if (!this.fields.length) return;
+    const waves = this.fieldWaves;
+    const pooled = this.pooledSet;
+    const iter = this.fieldIter;
+    waves.clear();
+    pooled.clear();
+    iter.length = 0;
+    for (let i = 0; i < this.fields.length; i++) iter.push(this.fields[i]);
+    try {
+      for (let i = 0; i < iter.length; i++) {
+        const field = iter[i];
+        const { point, radius, attack, dir } = field;
+        if (field.kind === 'orbit') { this.orbit(field); continue; }
+        if (this.tick < field.next) {
+          if (field.kind === 'gravity') this.pull(point, radius);
+          continue;
         }
-      } else {
-        this.area(attack, point, radius, dir, wave);
-        if (field.kind === 'pulse' && field.next > field.start + (field.segment?.spell.kind === 'core'
-          ? field.segment.spell.delayTicks ?? 0 : 0)) this.opts.emitVfx?.(effect('core_frostnova', point, radius, attack.damageType));
+        let wave = waves.get(attack.cast.castId);
+        if (!wave) {
+          wave = new Set<string>();
+          waves.set(attack.cast.castId, wave);
+        }
+        if (field.kind === 'gravity') {
+          this.gravity(field, wave);
+          field.kind = 'pulse';
+        } else if (field.kind === 'pool') {
+          for (const unit of this.combat.targets(point, radius)) {
+            if (pooled.has(unit.uid)) continue;
+            pooled.add(unit.uid);
+            this.combat.hit(attack, unit, dir);
+          }
+        } else {
+          this.area(attack, point, radius, dir, wave);
+          if (field.kind === 'pulse' && field.next > field.start + (field.segment?.spell.kind === 'core'
+            ? field.segment.spell.delayTicks ?? 0 : 0)) this.opts.emitVfx?.(effect('core_frostnova', point, radius, attack.damageType));
+        }
+        field.next += field.period;
+        if (--field.remaining <= 0) this.removeField(field);
       }
-      field.next += field.period;
-      if (--field.remaining <= 0) this.removeField(field);
+    } finally {
+      iter.length = 0;
+      waves.clear();
+      pooled.clear();
     }
   }
 
@@ -696,15 +752,40 @@ export class SpellVM {
 
   private insertShot(shot: CombatProjectile, data?: ShotData) {
     shot.serial = ++this.shotSerial;
-    const result = admitProjectile(this.shots, shot, this.tick);
-    if (result.eviction) {
-      this.clipped++;
-      this.evictions.push(result.eviction);
-      if (this.evictions.length > 256) this.evictions.shift();
-      if (result.eviction.uid === shot.uid) return false;
-      this.removeShot(this.shots.find(p => p.uid === result.eviction!.uid)!);
+    const len = this.shots.length;
+    if (len > 240 || this.shotUids.has(shot.uid)) throw new RangeError('弹体池状态无效');
+    if (len < 240) {
+      this.shots.push(shot);
+      this.shotUids.add(shot.uid);
+      this.queue.retain(shot.cast.rootCastId);
+      if (data) this.shotData.set(shot.uid, data);
+      return true;
     }
-    this.shots = result.live;
+    let victim = this.shots[0];
+    let victimPri = shotPriority(victim);
+    for (let i = 1; i < len; i++) {
+      const cand = this.shots[i];
+      const pri = shotPriority(cand);
+      if (pri < victimPri || (pri === victimPri && cand.serial > victim.serial)) {
+        victim = cand;
+        victimPri = pri;
+      }
+    }
+    const newPri = shotPriority(shot);
+    if (newPri < victimPri || (newPri === victimPri && shot.serial > victim.serial)) {
+      victim = shot;
+      victimPri = newPri;
+    }
+    this.clipped++;
+    this.evictions.push({
+      uid: victim.uid, tick: this.tick, rootCastId: victim.cast.rootCastId,
+      type: victim.owner.kind, priority: victimPri, count: 1, reason: 'capacity',
+    });
+    if (this.evictions.length > 256) this.evictions.shift();
+    if (victim === shot) return false;
+    this.removeShot(victim);
+    this.shots.push(shot);
+    this.shotUids.add(shot.uid);
     this.queue.retain(shot.cast.rootCastId);
     if (data) this.shotData.set(shot.uid, data);
     return true;
@@ -714,6 +795,7 @@ export class SpellVM {
     const i = this.shots.indexOf(shot);
     if (i < 0) return;
     this.shots.splice(i, 1);
+    this.shotUids.delete(shot.uid);
     this.shotData.delete(shot.uid);
     shot.ended = true;
     this.queue.release(shot.cast.rootCastId);
@@ -742,7 +824,7 @@ export class SpellVM {
     while (travel > 0) {
       const from = shot.positionXZ;
       const end = advance(from, shot.direction, travel);
-      const [hit] = this.opts.index.sweep(from, end, shot.radius, unit =>
+      const hit = this.opts.index.sweepFirst(from, end, shot.radius, unit =>
         unit.faction === (hostile ? 'ally' : 'enemy') && unit.kind !== 'pet' && !shot.visited.includes(unit.uid));
       const distance = (hit?.t ?? 1) * travel;
       shot.positionXZ = hit?.point ?? end;

@@ -7,14 +7,23 @@ import { AssetLoader, type TextureLease } from './AssetLoader';
 import { AudioManager } from './AudioManager';
 import { CrowdRenderer } from './CrowdRenderer';
 import { EnvironmentBuilder, SanctuaryStage, type SanctuaryPreviewOptions } from './EnvironmentBuilder';
-import { releaseContextBindings, SceneManager, type PlayfieldRect } from './SceneManager';
+import {
+  FrameGovernor, releaseContextBindings, SceneManager, TIER_PROFILES,
+  type PlayfieldRect, type TierProfile,
+} from './SceneManager';
 import { VFX_TEXTURES, VfxManager } from './VfxManager';
 
-export { AssetLoader, AudioManager, CrowdRenderer, EnvironmentBuilder, SanctuaryStage, SceneManager, VfxManager };
+export {
+  AssetLoader, AudioManager, CrowdRenderer, EnvironmentBuilder, FrameGovernor,
+  SanctuaryStage, SceneManager, TIER_PROFILES, VfxManager,
+};
 export { AssetLoadError } from './AssetLoader';
 export type { SanctuaryPreviewOptions };
 export { VFX_CAPS, VFX_TEXTURES } from './VfxManager';
-export { calculatePlayfieldRect, PlayfieldProjection, type PlayfieldRect, type SafeAreaInsets } from './SceneManager';
+export {
+  calculatePlayfieldRect, PlayfieldProjection,
+  type GroundCullBounds, type PerfTier, type PlayfieldRect, type SafeAreaInsets, type TierProfile,
+} from './SceneManager';
 
 export interface RendererOptions {
   /** Inject the raid's layout or its shared createArenaLayout factory at composition time. */
@@ -90,6 +99,7 @@ export class V2Renderer implements V2EnginePorts {
   readonly audio: AudioManager;
   readonly crowd: CrowdRenderer;
   readonly env: EnvironmentBuilder;
+  private readonly governor: FrameGovernor;
   private readonly motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   private readonly disconnectUiAudio?: () => void;
   private readonly leases: TextureLease[] = [];
@@ -106,6 +116,12 @@ export class V2Renderer implements V2EnginePorts {
   private vfx?: VfxManager;
   private sanctuary?: SanctuaryStage;
   private sanctuaryActive = false;
+  private sanctuaryStateKey = '';
+  private sanctuaryDrawnOnce = false;
+  private sanctuaryAccum = 0;
+  private sanctuarySkipped = false;
+  private lastSanctuaryVisible = false;
+  private lastRenderWallMs = -1;
   private arena?: ArenaId;
   private session?: string;
   private previous?: WorldSnapshot;
@@ -121,6 +137,7 @@ export class V2Renderer implements V2EnginePorts {
   constructor(private readonly canvas: HTMLCanvasElement, private readonly options: RendererOptions) {
     this.scene = new SceneManager(canvas);
     this.scene.renderer.info.autoReset = false;
+    this.governor = new FrameGovernor(this.scene.mobile, options.settings?.graphicsQuality ?? 'high');
     this.assets = new AssetLoader(this.scene.mobile);
     this.audio = new AudioManager(this.assets);
     const ui = canvas.parentElement?.querySelector<HTMLElement>('#ui-root');
@@ -141,12 +158,20 @@ export class V2Renderer implements V2EnginePorts {
     else console.error(error);
   };
 
-  private readonly warmup = () => {
+  private readonly warmup = (node?: THREE.Object3D) => {
     if (this.disposed || this.scene.renderer.getContext().isContextLost()) return;
-    // A despawn can dispose an actor on the very next frame. Do not leave
-    // r174 polling material properties on those short-lived instances.
-    this.scene.renderer.compile(this.scene.scene, this.scene.camera);
+    // A despawn can dispose an actor on the very next frame. Scope shader compilation to
+    // the newly added subtree instead of traversing the entire scene graph mid-combat.
+    if (node) this.scene.renderer.compile(node, this.scene.camera, this.scene.scene);
+    else this.scene.renderer.compile(this.scene.scene, this.scene.camera);
   };
+
+  private applyPerfTier(profile: TierProfile) {
+    this.scene.applyPerfTier(profile);
+    this.env.applyPerfTier(profile);
+    this.vfx?.applyPerfTier(profile);
+    this.sanctuary?.applyPerfTier(profile);
+  }
 
   /** Call before enabling play. Lazy initialization also accepts a first frame while assets load. */
   async prepare(assetIds: readonly string[] = ['hero-4']): Promise<void> {
@@ -222,6 +247,8 @@ export class V2Renderer implements V2EnginePorts {
   private reset() {
     this.previous = undefined;
     this.frameTime = -1;
+    this.lastRenderWallMs = -1;
+    this.governor.resetWarmup(30);
     this.arena = undefined;
     this.lastWarning = undefined;
     this.bossMusic = false;
@@ -237,24 +264,27 @@ export class V2Renderer implements V2EnginePorts {
   }
 
   private readonly onLost = () => {
+    this.lastRenderWallMs = -1;
+    this.sanctuaryDrawnOnce = false;
     this.crowd.releaseCachedBindings();
     this.vfx?.releaseWarningBindings();
     if (this.sanctuary) releaseContextBindings(this.sanctuary.scene);
   };
   private readonly redraw = () => {
+    this.lastRenderWallMs = -1;
+    this.governor.resetWarmup(30);
+    this.env.markShadowDirty();
+    this.sanctuary?.markDirty();
+    this.sanctuaryDrawnOnce = false;
     if (this.previous && this.ready && !this.disposed && !this.sanctuaryActive) this.draw(this.previous, this.interpolation);
   };
 
   /**
    * Render the live 3D Dark Sanctum diorama stage while in Sanctuary UI.
-   * Uses an isolated scene & 29-degree altar camera so combat PlayfieldProjection and net rect R stay intact.
+   * Gates rendering to 0 GPU draws while obscured on non-deploy tabs/modals/mobile,
+   * and paces visible frames to the FrameGovernor's Sanctuary cadence.
    */
-  renderSanctuaryPreview(opts: {
-    arena: ArenaId;
-    starterElement?: string | null;
-    petAssetId?: string | null;
-    dt: number;
-  }): void {
+  renderSanctuaryPreview(opts: SanctuaryPreviewOptions): void {
     if (this.disposed || this.paused || this.scene.renderer.getContext().isContextLost()) return;
     if (!this.ready) {
       if (!this.loading && !this.failed) {
@@ -267,17 +297,73 @@ export class V2Renderer implements V2EnginePorts {
       this.sanctuary = new SanctuaryStage(this.assets, this.textures, this.scene.mobile);
       const reducedMotion = this.motion.matches || !!this.settings?.reducedMotion;
       this.sanctuary.setReducedMotion(reducedMotion);
+      this.sanctuary.applyPerfTier(this.governor.profile);
     }
-    this.sanctuaryActive = true;
+    if (!this.sanctuaryActive) {
+      this.sanctuaryActive = true;
+      this.lastRenderWallMs = -1;
+      this.sanctuaryAccum = 0;
+      this.sanctuarySkipped = false;
+      this.governor.resetWarmup(20);
+    }
     const { width, height } = this.scene.getCanvasSize();
-    this.sanctuary.update(opts, width, height);
+    const stateKey = opts.arena + '|' + (opts.starterElement ?? '') + '|' + (opts.petAssetId ?? '') + '|' + width + 'x' + height;
+    const visible = opts.visible !== false;
+    const stageDirty = this.sanctuary.consumeNeedsRender();
+
+    if (!visible) {
+      this.lastSanctuaryVisible = false;
+      this.lastRenderWallMs = -1;
+      this.sanctuarySkipped = false;
+      if (this.sanctuaryDrawnOnce && this.sanctuaryStateKey === stateKey && !stageDirty) return;
+      this.sanctuary.update(opts, width, height);
+      this.scene.renderer.info.reset();
+      this.scene.renderCustomStage(this.sanctuary.scene, this.sanctuary.camera, undefined, this.sanctuary.consumeShadowDirty());
+      this.sanctuaryStateKey = stateKey;
+      this.sanctuaryDrawnOnce = true;
+      return;
+    }
+
+    if (!this.lastSanctuaryVisible) {
+      this.lastSanctuaryVisible = true;
+      this.lastRenderWallMs = -1;
+      this.sanctuarySkipped = false;
+      this.sanctuaryAccum = Math.max(this.sanctuaryAccum, 1);
+    }
+    const reducedMotion = this.motion.matches || !!this.settings?.reducedMotion;
+    const maxFps = reducedMotion
+      ? Math.min(15, this.governor.profile.sanctuaryMaxFps)
+      : this.governor.profile.sanctuaryMaxFps;
+    this.sanctuaryAccum += Math.max(0, Number.isFinite(opts.dt) ? opts.dt : 0);
+    if (maxFps < 60 && !stageDirty && this.sanctuaryDrawnOnce && this.sanctuaryStateKey === stateKey
+        && this.sanctuaryAccum < 1 / maxFps - 0.002) {
+      this.sanctuarySkipped = true;
+      return;
+    }
+    const wallNow = performance.now();
+    if (!this.sanctuarySkipped && this.lastRenderWallMs >= 0) {
+      const nextProfile = this.governor.sample(wallNow - this.lastRenderWallMs);
+      if (nextProfile) this.applyPerfTier(nextProfile);
+    }
+    this.lastRenderWallMs = wallNow;
+    this.sanctuarySkipped = false;
+
+    const stepDt = Math.min(0.1, this.sanctuaryAccum);
+    this.sanctuaryAccum = 0;
+    this.sanctuary.update({ ...opts, dt: stepDt }, width, height);
     this.scene.renderer.info.reset();
-    this.scene.renderCustomStage(this.sanctuary.scene, this.sanctuary.camera);
+    this.scene.renderCustomStage(this.sanctuary.scene, this.sanctuary.camera, undefined, this.sanctuary.consumeShadowDirty());
+    this.sanctuaryStateKey = stateKey;
+    this.sanctuaryDrawnOnce = true;
   }
 
   render(world: WorldSnapshot, interpolation: number) {
     if (this.disposed || this.paused) return;
-    this.sanctuaryActive = false;
+    if (this.sanctuaryActive) {
+      this.sanctuaryActive = false;
+      this.lastRenderWallMs = -1;
+      this.governor.resetWarmup(30);
+    }
     if (this.previous && (world.arena !== this.previous.arena || world.tick < this.previous.tick)) this.reset();
     this.previous = world;
     this.interpolation = Math.max(0, Math.min(1, interpolation));
@@ -294,6 +380,14 @@ export class V2Renderer implements V2EnginePorts {
   private draw(world: WorldSnapshot, interpolation: number) {
     const { renderer, camera } = this.scene;
     if (!this.vfx || renderer.getContext().isContextLost()) return;
+    if (!this.paused) {
+      const wallNow = performance.now();
+      if (this.lastRenderWallMs >= 0) {
+        const nextProfile = this.governor.sample(wallNow - this.lastRenderWallMs);
+        if (nextProfile) this.applyPerfTier(nextProfile);
+      }
+      this.lastRenderWallMs = wallNow;
+    }
     const changed = this.arena !== world.arena;
     if (changed) {
       const provider = this.layout ?? this.options.layout;
@@ -301,6 +395,7 @@ export class V2Renderer implements V2EnginePorts {
       if (layout.id !== world.arena) throw new Error('战场与地图布局不一致，请重新进入');
       this.env.build(layout, this.textures);
       this.arena = world.arena;
+      this.governor.resetWarmup(30);
       this.updateMotion();
     }
     if (!this.paused) this.soundscape(world, changed);
@@ -308,13 +403,14 @@ export class V2Renderer implements V2EnginePorts {
     const now = (world.tick + interpolation) / 60;
     const dt = this.paused || this.frameTime < 0 ? 0 : Math.min(.05, Math.max(0, now - this.frameTime));
     this.frameTime = now;
-    this.crowd.render(world, interpolation, dt, this.vfx);
+    const cullBounds = this.scene.getGroundCullBounds(world.player);
+    this.crowd.render(world, interpolation, dt, this.vfx, cullBounds);
     const foot = this.crowd.getPlayerFootPosition() ?? world.player;
     this.scene.setCameraTarget(foot);
     renderer.info.reset();
     this.vfx.render(world, interpolation, this.scene.getPlayfieldRect().height * renderer.getPixelRatio(), dt, renderer);
     this.env.render(world, this.vfx.heatWaves, foot);
-    this.scene.render(() => this.vfx!.renderWarnings(renderer, camera, world.telegraphs));
+    this.scene.render(() => this.vfx!.renderWarnings(renderer, camera, world.telegraphs), this.env.consumeShadowDirty());
   }
 
   private soundscape(world: WorldSnapshot, changed: boolean) {
@@ -369,10 +465,12 @@ export class V2Renderer implements V2EnginePorts {
       masterVolume: 1, bgmVolume: 1, ambientVolume: 1, sfxVolume: 1, uiVolume: 1, muted: false,
       ...this.settings, reducedMotion,
     };
+    const profile = this.governor.setCeiling(visual.graphicsQuality, this.scene.mobile);
     this.scene.applySettings(visual);
     this.env.applySettings(visual);
     this.vfx?.applySettings(visual);
     this.sanctuary?.setReducedMotion(reducedMotion);
+    this.applyPerfTier(profile);
   };
 
   applySettings(settings: DeepReadonly<GameSettings>) {
@@ -383,6 +481,7 @@ export class V2Renderer implements V2EnginePorts {
   setPaused(paused: boolean) {
     if (this.disposed || paused === this.paused) return;
     this.paused = paused;
+    this.lastRenderWallMs = -1;
     if (paused) this.deferred.length = 0;
     this.audio.setPaused(paused);
   }

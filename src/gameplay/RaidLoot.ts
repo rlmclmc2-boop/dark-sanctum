@@ -13,11 +13,17 @@ export type GroundDrop = {
   | { kind: 'equipment'; item: EquipmentItem });
 
 type GroundItem = Extract<GroundDrop, { kind: 'equipment' }>;
+type SnapshotCandidate = { drop: GroundDrop; distSq: number; priority: number };
 const labels = { xp: '经验', gold: '金币', shards: '碎片', crystals: '结晶', equipment: '装备' };
 const legendaryNames = new Map(LEGENDARIES.map(entry => [entry.id, entry.name]));
 const LOOSE_SNAPSHOT_CAP = 64;
+const SNAPSHOT_RANGE_SQ = 42 * 42;
 const byDistance = (point: Vec2) => (a: GroundDrop, b: GroundDrop) =>
   distanceSquaredXZ(a.position, point) - distanceSquaredXZ(b.position, point) || (a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0);
+const compareLoose = (a: SnapshotCandidate, b: SnapshotCandidate) =>
+  a.distSq - b.distSq || b.priority - a.priority || (a.drop.uid < b.drop.uid ? -1 : a.drop.uid > b.drop.uid ? 1 : 0);
+const compareMerged = (a: SnapshotCandidate, b: SnapshotCandidate) =>
+  b.priority - a.priority || a.distSq - b.distSq || (a.drop.uid < b.drop.uid ? -1 : a.drop.uid > b.drop.uid ? 1 : 0);
 
 function snapshotPriority(drop: GroundDrop): number {
   if (drop.kind === 'equipment') {
@@ -53,6 +59,9 @@ export class RaidLoot {
   lastCollectedOrigin: Vec2 | null = null;
   private following = false;
   private petTargetUid: string | null = null;
+  private readonly protectedBuf: SnapshotCandidate[] = [];
+  private readonly looseBuf: SnapshotCandidate[] = [];
+  private readonly mergedBuf: SnapshotCandidate[] = [];
   candidate?: GroundItem;
 
   constructor(private readonly index: SpatialIndex, private readonly streams: LootStreams) {}
@@ -113,12 +122,13 @@ export class RaidLoot {
   /** Collect the owner's contacts first. The pet rechecks availability after every owner action. */
   contacts(player: Vec2, utility: MetaUtilityStats) {
     this.petTargetUid = null;
+    if (!this.ground.size) return [];
     const contacts: GroundDrop[] = [];
     for (const d of this.ground.values()) {
       if (!withinPickupRadius(player.x - d.position.x, player.z - d.position.z, utility)) d.blocked = false;
       else if (!d.blocked) contacts.push(d);
     }
-    return contacts.sort(byDistance(player));
+    return contacts.length > 1 ? contacts.sort(byDistance(player)) : contacts;
   }
 
   petGone(save: SaveDataV2) { return save.activeRaid!.protected.some(entry => entry.reason === 'escort'); }
@@ -128,13 +138,22 @@ export class RaidLoot {
     if (this.petGone(save)) return;
     const raid = save.activeRaid!, pet = PET_DEFS[raid.petId], pos = this.petPosition;
     const room = bagUsed(raid, run) < utility.bagCapacity;
-    const byPet = byDistance(pos);
+    const searchSq = pet.searchRadius * pet.searchRadius;
+    const px = player.x, pz = player.z, posX = pos.x, posZ = pos.z;
     let closest: GroundDrop | undefined;
+    let closestDistSq = Infinity;
     for (const d of this.ground.values()) {
-      if (d.blocked || distanceSquaredXZ(d.position, player) > pet.searchRadius ** 2) continue;
+      if (d.blocked) continue;
+      const dxp = d.position.x - px, dzp = d.position.z - pz;
+      if (dxp * dxp + dzp * dzp > searchSq) continue;
       if (d.kind !== 'xp' && d.kind !== 'gold' &&
         !(pet.collectCommon && room && d.kind === 'equipment' && !isSpecial(d.item.rarity))) continue;
-      if (!closest || byPet(d, closest) < 0) closest = d;
+      const dx = d.position.x - posX, dz = d.position.z - posZ;
+      const distSq = dx * dx + dz * dz;
+      if (!closest || distSq < closestDistSq || (distSq === closestDistSq && d.uid < closest.uid)) {
+        closest = d;
+        closestDistSq = distSq;
+      }
     }
     const follow = raid.petId === 'pet-4';
     const sin = Math.sin(playerYaw), cos = Math.cos(playerYaw);
@@ -217,36 +236,49 @@ export class RaidLoot {
   }
 
   snapshots(player: Vec2): RenderLootDropSnapshot[] {
-    type Candidate = { drop: GroundDrop; distSq: number; priority: number };
-    const protectedDrops: Candidate[] = [];
-    const looseDrops: Candidate[] = [];
+    if (!this.ground.size) return [];
+    const protectedDrops = this.protectedBuf;
+    const looseDrops = this.looseBuf;
+    const merged = this.mergedBuf;
+    protectedDrops.length = 0;
+    looseDrops.length = 0;
+    merged.length = 0;
+    const px = player.x, pz = player.z;
     for (const drop of this.ground.values()) {
-      const distSq = distanceSquaredXZ(player, drop.position);
-      if (distSq > 42 ** 2) continue;
-      const entry: Candidate = { drop, distSq, priority: snapshotPriority(drop) };
+      const dx = px - drop.position.x, dz = pz - drop.position.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > SNAPSHOT_RANGE_SQ) continue;
+      const entry: SnapshotCandidate = { drop, distSq, priority: snapshotPriority(drop) };
       if (isProtectedSnapshot(drop)) protectedDrops.push(entry);
       else looseDrops.push(entry);
     }
     if (looseDrops.length > LOOSE_SNAPSHOT_CAP) {
-      looseDrops.sort((a, b) => a.distSq - b.distSq || b.priority - a.priority
-        || (a.drop.uid < b.drop.uid ? -1 : a.drop.uid > b.drop.uid ? 1 : 0));
+      looseDrops.sort(compareLoose);
       looseDrops.length = LOOSE_SNAPSHOT_CAP;
     }
-    const merged = protectedDrops.concat(looseDrops);
-    merged.sort((a, b) => b.priority - a.priority || a.distSq - b.distSq
-      || (a.drop.uid < b.drop.uid ? -1 : a.drop.uid > b.drop.uid ? 1 : 0));
-    return merged.map(({ drop }) => ({
-      uid: drop.uid,
-      kind: drop.kind,
-      x: drop.position.x,
-      z: drop.position.z,
-      rarity: drop.kind === 'equipment' ? drop.item.rarity : null,
-      unextracted: drop.kind === 'equipment' && (drop.item.unextracted || isSpecial(drop.item.rarity)),
-      label: drop.kind === 'module'
-        ? MODULE_BY_ID[drop.module.id].name
-        : drop.kind === 'equipment'
-          ? (drop.item.legendaryId && legendaryNames.get(drop.item.legendaryId)) || labels.equipment
-          : labels[drop.kind],
-    }));
+    for (let i = 0; i < protectedDrops.length; i++) merged.push(protectedDrops[i]);
+    for (let i = 0; i < looseDrops.length; i++) merged.push(looseDrops[i]);
+    if (merged.length > 1) merged.sort(compareMerged);
+    const out: RenderLootDropSnapshot[] = new Array(merged.length);
+    for (let i = 0; i < merged.length; i++) {
+      const drop = merged[i].drop;
+      out[i] = {
+        uid: drop.uid,
+        kind: drop.kind,
+        x: drop.position.x,
+        z: drop.position.z,
+        rarity: drop.kind === 'equipment' ? drop.item.rarity : null,
+        unextracted: drop.kind === 'equipment' && (drop.item.unextracted || isSpecial(drop.item.rarity)),
+        label: drop.kind === 'module'
+          ? MODULE_BY_ID[drop.module.id].name
+          : drop.kind === 'equipment'
+            ? (drop.item.legendaryId && legendaryNames.get(drop.item.legendaryId)) || labels.equipment
+            : labels[drop.kind],
+      };
+    }
+    protectedDrops.length = 0;
+    looseDrops.length = 0;
+    merged.length = 0;
+    return out;
   }
 }

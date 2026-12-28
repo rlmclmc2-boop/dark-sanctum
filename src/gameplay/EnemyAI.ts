@@ -11,8 +11,14 @@ import { effect } from './CombatEngine';
 import type { SpatialIndex } from './SpatialIndex';
 
 export type EliteAffix = keyof typeof affixes;
-const auraOrder = ['fire', 'water', 'ice', 'lightning'] as const satisfies readonly NonNullable<AuraElement>[];
 export type EnemyTemplate = keyof typeof ENEMY_DEFS;
+const TINT_HEX = new Map<string, number>();
+for (const def of Object.values(ENEMY_DEFS)) {
+  if ('tint' in def && typeof def.tint === 'string') TINT_HEX.set(def.tint, Number.parseInt(def.tint.slice(1), 16));
+}
+for (const def of Object.values(BOSS_DEFS)) {
+  if ('tint' in def && typeof def.tint === 'string') TINT_HEX.set(def.tint, Number.parseInt(def.tint.slice(1), 16));
+}
 type BossPart = (typeof BOSS_DEFS)[BossId]['parts'][number];
 export interface EnemyUnit extends CombatEntity {
   tier: EnemyTier | 'part';
@@ -130,6 +136,7 @@ export class EnemyAI {
   private readonly brains = new Map<string, Brain>();
   private readonly units = new Map<string, EnemyUnit>();
   private readonly hazards: Action[] = [];
+  private readonly alliesScratch: CombatEntity[] = [];
   private boss: EnemyUnit | undefined;
   private parts: EnemyUnit[] = [];
   private sequence = 0;
@@ -408,7 +415,7 @@ export class EnemyAI {
   }
 
   step(tick: number): void {
-    const allies = this.index.all().filter(ally);
+    const allies = this.index.allies(this.alliesScratch);
     for (const b of this.brains.values()) {
       const u = this.units.get(b.uid)!;
       if (!u.alive) continue;
@@ -498,6 +505,11 @@ export class EnemyAI {
     }
   }
 
+  activeBossInfo(): { uid: string; bossId: BossId } | null {
+    const u = this.boss;
+    return u?.alive ? { uid: u.uid, bossId: u.templateId as BossId } : null;
+  }
+
   bossHud(): BossHudSnapshot | null {
     const u = this.boss;
     if (!u?.alive) return null;
@@ -529,7 +541,7 @@ export class EnemyAI {
     return result;
   }
 
-  renderEntities(tick: number): RenderEntitySnapshot[] {
+  renderEntities(tick: number, flashOf?: (uid: string) => number): RenderEntitySnapshot[] {
     const result: RenderEntitySnapshot[] = [];
     for (const u of this.units.values()) {
       if (!u.alive) continue;
@@ -537,25 +549,31 @@ export class EnemyAI {
       const def = u.part ?? (u.kind === 'boss' ? BOSS_DEFS[u.templateId as BossId] : ENEMY_DEFS[u.templateId as EnemyTemplate]);
       const isElite = u.tier === 'elite';
       const frozen = loaded(u, tick, 'frozen');
-      const auras = auraOrder.filter(element => {
-        const gauge = u.aura[element];
-        return gauge && gauge.expiry > tick && gauge.units100 > 0;
-      });
-      result.push({
+      let auras: NonNullable<AuraElement>[] | undefined;
+      const ua = u.aura;
+      if (ua.fire && ua.fire.expiry > tick && ua.fire.units100 > 0) (auras ??= []).push('fire');
+      if (ua.water && ua.water.expiry > tick && ua.water.units100 > 0) (auras ??= []).push('water');
+      if (ua.ice && ua.ice.expiry > tick && ua.ice.units100 > 0) (auras ??= []).push('ice');
+      if (ua.lightning && ua.lightning.expiry > tick && ua.lightning.units100 > 0) (auras ??= []).push('lightning');
+      const extFlash = flashOf ? flashOf(u.uid) : 0;
+      const hitFlash = extFlash > 0 ? extFlash : (loaded(u, tick, 'hit') ? 1 : 0);
+      const eliteTint = 'tint' in def ? (TINT_HEX.get(def.tint) ?? Number.parseInt(def.tint.slice(1), 16)) : null;
+      const snap: RenderEntitySnapshot = {
         uid: u.uid, kind: u.kind, faction: u.faction, assetId: def.assetId, height: def.height,
         x: u.positionXZ.x, z: u.positionXZ.z, yaw: u.yaw, radius: u.radius,
         hpRatio: u.hp / u.maxHp, shieldRatio: u.shield / u.maxHp,
         animState: tick < b.staggerUntil || frozen ? 'stagger' : b.action ? 'windup'
           : tick - b.lastRelease < 8 ? 'attack' : b.moved ? 'move' : 'idle',
         animPhase: b.action ? (tick - b.action.start) / (b.action.due - b.action.start) : ((tick - u.spawnTick) % 60) / 60,
-        hitFlash: loaded(u, tick, 'hit') ? 1 : 0, freezeTint: frozen ? 1 : 0, ditherFade: 0, isElite,
-        eliteTint: 'tint' in def ? Number.parseInt(def.tint.slice(1), 16) : null,
+        hitFlash, freezeTint: frozen ? 1 : 0, ditherFade: 0, isElite,
+        eliteTint,
         eliteAffixes: isElite ? [...u.affixes] : undefined,
         moveReason: u.spawnTick === tick ? 'spawn' : this.index.movement.get(u.bossUid ?? u.uid),
         bossUid: u.bossUid ?? null, partUid: u.partUid ?? null,
         poiseRatio: u.poise === undefined ? null : u.poise / BOSS_POISE.max,
-        ...(auras.length ? { auras } : {}),
-      });
+        ...(auras ? { auras } : {}),
+      };
+      result.push(snap);
     }
     return result;
   }

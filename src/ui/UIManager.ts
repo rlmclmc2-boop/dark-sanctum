@@ -5,7 +5,7 @@ import type {
 import { isSpecial } from '../data';
 import { CombatModals } from './CombatModals';
 import { HudOverlay } from './HudOverlay';
-import { SanctuaryUI } from './SanctuaryUI';
+import { SanctuaryUI, type SanctuaryPreview } from './SanctuaryUI';
 import { SpellEditor } from './SpellEditor';
 import { button, el, itemName, type Confirmation, type UIContext } from './shared';
 
@@ -117,6 +117,10 @@ export class UIManager {
   private lastVisit = '';
   private lastOffer = '';
   private landing = false;
+  /** Deploy tab with no dialog or confirmation on top. Mobile portrait is checked live, see below. */
+  private stageOpen = false;
+  /** Matches the dark-sanctum.css breakpoint where .ds-work becomes an opaque full-screen sheet. */
+  private readonly sheet = matchMedia('(max-width: 899px) and (orientation: portrait), (max-width: 899px) and (min-height: 501px)');
 
   constructor(private readonly options: UIManagerOptions) {}
 
@@ -151,6 +155,10 @@ export class UIManager {
   }
 
   get hud() { return this.overlay; }
+  /** Live, uncommitted sanctuary selections for the 3D stage. Read-only. */
+  get sanctuaryPreview(): Readonly<SanctuaryPreview> | undefined { return this.sanctuary.preview; }
+  /** True only when the 3D sanctum stage is actually visible behind the shell. */
+  isSanctuaryStageVisible(): boolean { return this.stageOpen && !this.sheet.matches; }
   getActiveBounds() { return this.overlay?.floatingText.getActiveBounds() ?? []; }
   getBattlefieldRect() { return this.overlay?.getBattlefieldRect(); }
   renderWorld(world: WorldSnapshot) {
@@ -223,7 +231,8 @@ export class UIManager {
       this.signature = '';
     }
     this.modals.observe(hud, save, this.view.run);
-    this.root.dataset.reducedMotion = String(!!save?.settings.reducedMotion);
+    const reducedMotion = String(!!save?.settings.reducedMotion);
+    if (this.root.dataset.reducedMotion !== reducedMotion) this.root.dataset.reducedMotion = reducedMotion;
     const sig = [hud.sessionId, hud.raidId, hud.phase, hud.revision, save?.revision, hud.phase === 'combat' ? null : this.view.run?.seq,
       hud.tutorial.active, hud.tutorial.skipped, hud.tutorial.completed, hud.tutorial.step, !!hud.bossHud, hud.unslottedPoolCount,
       hud.levelUpOffer?.offerId, hud.levelUpOffer?.generation, hud.fullBagOffer?.candidate.uid,
@@ -259,7 +268,9 @@ export class UIManager {
     const needsSave = ['sanctuary', 'paused', 'fullBag', 'result'].includes(hud.phase);
     const needsRun = hud.phase === 'paused' || hud.phase === 'fullBag';
     this.reading.hidden = !(needsSave && !save || needsRun && !run);
+    this.overlay?.invalidateOverlays();
     if (!this.reading.hidden) {
+      this.stageOpen = false;
       this.content.inert = true;
       if (this.overlay) this.overlay.root.inert = true;
       this.reading.replaceChildren('正在读取最新状态', button('重试', () => this.send('inspect')));
@@ -276,6 +287,7 @@ export class UIManager {
     if (this.overlay) this.overlay.root.inert = !!dialog;
     this.content.replaceChildren(...[shell, arrangement ?? tutorial, dialog].filter((n): n is HTMLElement => !!n));
     this.content.inert = !!this.pending || this.waitingRevision !== undefined;
+    this.stageOpen = !!shell && !dialog && !this.pending && this.sanctuary.preview?.tab === 'deploy';
     const panel = dialog?.querySelector<HTMLElement>('[role=dialog]');
     const label = panel?.getAttribute('aria-label');
     const drawerSource = shell?.querySelector<HTMLElement>('.has-drawer [data-source=true]');
@@ -354,8 +366,9 @@ export class UIManager {
       this.report('尚未取得待核对的请求，请稍后重试', true);
       return;
     }
+    // Movement and blink carry flat numeric payloads at input rate. A shallow copy is an exact clone there.
     const command: Command = { sessionId: hud.sessionId, raidId: hud.raidId, revision: hud.revision,
-      kind, requestId: request, payload: structuredClone(payload) };
+      kind, requestId: request, payload: kind === 'move' || kind === 'blink' ? { ...payload } : structuredClone(payload) };
     if (!confirmation) { this.dispatch(command, accept); return; }
     this.pending = { command, phase: hud.phase, confirmation, accept, seq: this.view.run?.seq,
       candidate: hud.fullBagOffer?.candidate.uid,
@@ -364,6 +377,7 @@ export class UIManager {
   };
 
   private showConfirmation(pending: Pending) {
+    this.stageOpen = false;
     this.overlay?.clearInput();
     this.content.inert = true;
     if (this.overlay) this.overlay.root.inert = true;
@@ -393,7 +407,10 @@ export class UIManager {
     this.pending = undefined;
     this.prompts.replaceChildren();
     this.content.inert = false;
-    if (this.overlay) this.overlay.root.inert = !!this.content.querySelector('[role=dialog]');
+    const dialog = !!this.content.querySelector('[role=dialog]');
+    if (this.overlay) this.overlay.root.inert = dialog;
+    this.stageOpen = this.snapshot?.phase === 'sanctuary' && !dialog && this.sanctuary.preview?.tab === 'deploy'
+      && !!this.content.querySelector('.ds-shell');
     if (origin?.isConnected) origin.focus({ preventScroll: true });
     this.syncBack();
   };
@@ -460,6 +477,7 @@ export class UIManager {
     this.root.classList.remove('has-error');
     this.toast.hidden = true;
     this.toast.replaceChildren();
+    this.overlay?.invalidateOverlays();
   };
 
   private report(message: string, error: boolean, resolved = false) {
@@ -475,6 +493,7 @@ export class UIManager {
       this.content.querySelector<HTMLElement>('[role=dialog]')?.focus({ preventScroll: true });
     }, 'ds-quiet'));
     else this.toastTimer = window.setTimeout(this.dismiss, 3000);
+    this.overlay?.invalidateOverlays();
   }
 
   private readonly resume = () => {

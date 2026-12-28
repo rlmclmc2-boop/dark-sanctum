@@ -45,6 +45,7 @@ export class RaidSession {
   private readonly pet: CombatEntity;
   private readonly trackPortal;
   private readonly flashes = new Map<string, { end: number; peak: number; len: number }>();
+  private readonly flashOf = (uid: string) => this.flashAmount(uid, this.run.tick);
   private readonly statsSource;
   private readonly killWindow: number[] = [];
   private lastMultikillTick = -60;
@@ -297,7 +298,9 @@ export class RaidSession {
     if (hit.loss || hit.absorbed) {
       const heavy = critical || hit.loss >= unit.maxHp * 0.25;
       this.flash(unit.uid, heavy ? 9 : 5, heavy ? 1.0 : 0.72);
-      this.urgent = true;
+      if (unit === this.player || unit.kind === 'boss' || unit.kind === 'part') {
+        this.urgent = true;
+      }
     }
     if (hit.killed && unit.faction === 'enemy') {
       this.horde.killed(unit, owner.faction === 'ally', this.run.tick);
@@ -378,7 +381,17 @@ export class RaidSession {
 
   private movement(tick: number) {
     const p = this.player;
-    p.statuses = p.statuses.filter(s => s.expiry > tick);
+    const statuses = p.statuses;
+    if (statuses.length) {
+      let w = 0;
+      for (let i = 0; i < statuses.length; i++) {
+        if (statuses[i].expiry > tick) {
+          if (w !== i) statuses[w] = statuses[i];
+          w++;
+        }
+      }
+      if (w !== statuses.length) statuses.length = w;
+    }
     if (this.shieldUntil && tick >= this.shieldUntil) this.run.shield = p.shield = this.shieldUntil = 0;
     if (this.rechargeAt && tick >= this.rechargeAt) {
       this.rechargeAt = ++this.run.blinkCharges < blink.charges ? tick + blink.rechargeTicks : 0;
@@ -430,7 +443,7 @@ export class RaidSession {
     this.vm.beginTick();
     this.movement(tick);
     this.horde.spawn(tick);
-    const boss = this.horde.bossHud();
+    const boss = this.horde.activeBossInfo();
     if (boss && boss.uid !== this.lastBossUid) {
       this.lastBossUid = boss.uid;
       this.engine?.audio?.playCue?.('boss_spawn_' + boss.bossId);
@@ -511,10 +524,7 @@ export class RaidSession {
 
   world(): WorldSnapshot {
     const { tick } = this.run;
-    const entities = this.horde.renderEntities(tick).map(e => {
-      const flash = this.flashAmount(e.uid, tick);
-      return flash > 0 ? { ...e, hitFlash: flash } : e;
-    });
+    const entities = this.horde.renderEntities(tick, this.flashOf);
     if (!this.loot.petGone(this.save)) {
       const pet = this.ally(this.pet, this.pet.uid, 0.9, this.loot.petYaw, this.loot.petMoving ? 'move' : 'idle');
       entities.push(this.loot.petMoving ? { ...pet, moveReason: 'walk' } : pet);
@@ -530,13 +540,15 @@ export class RaidSession {
         return { uid: a.uid, yaw, firing };
       }) : undefined,
     });
+    const chests = this.horde.chestEffects();
+    const vmEffects = this.vm.activeEffects;
     return {
       tick, arena: this.layout.id, torment: this.save.activeRaid!.torment,
       player: { ...this.ally(this.player, 'hero-4', 1.85, this.yaw,
         this.moving ? 'move' : tick < this.castUntil ? 'attack' : 'idle'), aimYaw: this.aimYaw },
       entities, projectiles: this.vm.projectiles, telegraphs: this.horde.telegraphs(tick),
       lootDrops: this.loot.snapshots(this.player.positionXZ), portal: this.portalView, bossHud: this.horde.bossHud(),
-      activeEffects: [...this.vm.activeEffects, ...this.horde.chestEffects()], ambientEvent: this.horde.ambientEvent(tick),
+      activeEffects: chests.length ? [...vmEffects, ...chests] : vmEffects, ambientEvent: this.horde.ambientEvent(tick),
     };
   }
 }

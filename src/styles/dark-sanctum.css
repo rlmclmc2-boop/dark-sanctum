@@ -82,9 +82,16 @@
   --ds-z-recovery: 90;
   --ds-column-pad: 20px;
   --ds-text-display: 22px;
-  --ds-glass: linear-gradient(180deg, rgba(24, 18, 30, 0.82), rgba(14, 10, 18, 0.88));
-  --ds-glass-strong: linear-gradient(180deg, rgba(26, 20, 32, 0.95), rgba(14, 10, 18, 0.97));
-  --ds-glass-blur: blur(14px) saturate(1.12);
+  /* Smoked obsidian with a forged-bronze specular bloom along the top edge. Opaque enough to read as frosted
+     glass with zero compositor readback over the live WebGL2 canvas. */
+  --ds-glass:
+    radial-gradient(ellipse 92% 40% at 50% 0%, rgba(232, 186, 108, 0.09), transparent 68%),
+    linear-gradient(180deg, rgba(24, 18, 30, 0.90) 0%, rgba(16, 12, 22, 0.94) 55%, rgba(11, 8, 15, 0.97) 100%);
+  --ds-glass-strong:
+    radial-gradient(ellipse 88% 36% at 50% 0%, rgba(232, 186, 108, 0.11), transparent 64%),
+    linear-gradient(180deg, rgba(26, 20, 34, 0.96) 0%, rgba(16, 12, 22, 0.98) 58%, rgba(11, 8, 15, 0.99) 100%);
+  /* Full-viewport modal veil: a smoked vignette in place of a blurred backdrop */
+  --ds-veil: radial-gradient(ellipse at 50% 48%, rgba(10, 8, 15, 0.74), rgba(6, 4, 10, 0.88) 82%);
   --ds-glass-edge: rgba(198, 156, 88, 0.24);
   --ds-glass-shadow: inset 0 1px 0 rgba(232, 186, 108, 0.26), inset 0 -1px 0 rgba(0, 0, 0, 0.55), 0 18px 44px rgba(0, 0, 0, 0.58);
   --ds-corner: rgba(236, 196, 124, 0.78);
@@ -283,8 +290,6 @@ body, #app { overflow: hidden; background: var(--ds-bg-void); }
   background: var(--ds-corners), var(--ds-glass);
   border: 1px solid var(--ds-glass-edge);
   border-radius: var(--ds-radius-sm);
-  -webkit-backdrop-filter: var(--ds-glass-blur);
-  backdrop-filter: var(--ds-glass-blur);
   box-shadow: var(--ds-glass-shadow);
 }
 
@@ -301,23 +306,20 @@ body, #app { overflow: hidden; background: var(--ds-bg-void); }
   background: transparent;
   pointer-events: auto;
 }
-/* The live 3D sanctum shows through. Dense pages get a darker blurred veil, deployment opens a vignette window. */
+/* The live 3D sanctum shows through. Dense pages get a deeper smoked veil, deployment opens a vignette window. */
 .ds-shell::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: rgba(10, 8, 14, 0.62);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  background:
+    radial-gradient(ellipse 75% 65% at 50% 42%, rgba(14, 11, 20, 0.78) 0%, rgba(9, 7, 13, 0.91) 68%, rgba(6, 5, 10, 0.96) 100%);
 }
 .ds-shell[data-tab="deploy"]::before {
   background:
     linear-gradient(180deg, rgba(10, 8, 14, 0.5) 0, rgba(10, 8, 14, 0) 128px, rgba(10, 8, 14, 0) calc(100% - 150px), rgba(10, 8, 14, 0.62) 100%),
     radial-gradient(ellipse at 50% 44%, rgba(10, 8, 14, 0.04) 0%, rgba(10, 8, 14, 0.34) 52%, rgba(10, 8, 14, 0.86) 100%);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 .ds-shell.has-tutorial { --ds-hint: 60px; }
 .ds-header {
@@ -413,9 +415,7 @@ body, #app { overflow: hidden; background: var(--ds-bg-void); }
   place-items: center;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   padding: calc(12px + var(--ds-sat)) calc(12px + var(--ds-sar)) calc(12px + var(--ds-sab)) calc(12px + var(--ds-sal));
-  background: rgba(8, 6, 10, 0.6);
-  -webkit-backdrop-filter: blur(5px);
-  backdrop-filter: blur(5px);
+  background: var(--ds-veil);
   pointer-events: auto;
   overscroll-behavior: contain;
 }
@@ -446,8 +446,6 @@ body, #app { overflow: hidden; background: var(--ds-bg-void); }
   background: var(--ds-glass-strong);
   border: 1px solid var(--ds-glass-edge);
   border-radius: var(--ds-radius-sm);
-  -webkit-backdrop-filter: var(--ds-glass-blur);
-  backdrop-filter: var(--ds-glass-blur);
   box-shadow: inset 3px 0 0 var(--ds-accent-bronze), 0 10px 28px rgba(0, 0, 0, 0.6);
   padding: 10px 16px;
   display: flex;
@@ -502,13 +500,13 @@ body, #app { overflow: hidden; background: var(--ds-bg-void); }
     margin: 0 -8px var(--ds-hint);
     padding: 12px 8px;
     scroll-padding-block: 8px;
-    /* One translucent sheet, no backdrop filter so the drawer keeps the shell as its containing block */
+    /* One translucent sheet so the drawer keeps the shell as its containing block */
     background: var(--ds-corners), linear-gradient(180deg, rgba(22, 16, 28, 0.9), rgba(12, 9, 16, 0.94));
     border: 1px solid var(--ds-glass-edge);
     border-radius: var(--ds-radius-sm);
     box-shadow: var(--ds-glass-shadow);
   }
-  .ds-shell .ds-column { flex: none; overflow: visible; background: transparent; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-radius: 0; }
+  .ds-shell .ds-column { flex: none; overflow: visible; background: transparent; border: 0; box-shadow: none; border-radius: 0; }
   .ds-shell .ds-action { gap: 6px; }
   .ds-action > .ds-primary { min-width: 88px; padding-inline: 12px; }
   .ds-action > .ds-summary { font-size: 13px; line-height: 18px; }
@@ -524,11 +522,9 @@ body, #app { overflow: hidden; background: var(--ds-bg-void); }
     height: 188px;
     padding: 10px 8px;
     overflow-y: auto;
-    background: var(--ds-glass-strong);
+    background: var(--ds-corners), var(--ds-glass-strong);
     border-top: 1px solid var(--ds-accent-bronze);
     border-radius: var(--ds-radius-sm) var(--ds-radius-sm) 0 0;
-    -webkit-backdrop-filter: var(--ds-glass-blur);
-    backdrop-filter: var(--ds-glass-blur);
     box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.65);
     animation: ds-arrive var(--ds-dur-base) var(--ds-ease-out);
   }
@@ -565,8 +561,6 @@ body, #app { overflow: hidden; background: var(--ds-bg-void); }
     background: transparent;
     border: 0;
     box-shadow: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
   }
   .ds-expedition > .ds-pair > .ds-column + .ds-column { border-top: 1px solid var(--ds-border-subtle); border-radius: 0; }
   .ds-shell > .ds-action { grid-column: 2; grid-row: 3; position: relative; padding: 4px 8px; gap: 8px; }

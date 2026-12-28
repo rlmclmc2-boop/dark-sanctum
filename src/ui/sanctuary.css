@@ -347,8 +347,6 @@
     border: 0;
     border-radius: 0;
     box-shadow: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
   }
   .ds-expedition > .ds-pair > .ds-bring-in {
     margin-inline: var(--ds-column-pad);
@@ -376,13 +374,13 @@
     align-items: center;
     gap: 16px;
     padding: 12px 12px 12px 14px;
+    /* Smoked obsidian with a bronze top bloom: reads as frosted glass without a backdrop readback pass */
     background:
       var(--ds-corners),
-      linear-gradient(180deg, rgba(24, 18, 30, 0.6), rgba(14, 10, 18, 0.76));
+      radial-gradient(ellipse 84% 58% at 50% 0%, rgba(232, 186, 108, 0.11), transparent 72%),
+      linear-gradient(180deg, rgba(24, 18, 30, 0.84), rgba(12, 9, 17, 0.93));
     border: 1px solid rgba(198, 156, 88, 0.32);
     border-radius: var(--ds-radius-sm);
-    -webkit-backdrop-filter: blur(10px) saturate(1.12);
-    backdrop-filter: blur(10px) saturate(1.12);
     box-shadow: var(--ds-glass-shadow);
   }
   /* Engraved center keyline across the top edge of the plaque */
@@ -425,13 +423,9 @@
     width: min(100%, 560px);
     margin: 0;
     padding: 12px 16px 14px;
-    background:
-      var(--ds-corners),
-      linear-gradient(180deg, rgba(24, 18, 30, 0.8), rgba(14, 10, 18, 0.88));
+    background: var(--ds-corners), var(--ds-glass-strong);
     border: 1px solid rgba(198, 156, 88, 0.3);
     border-radius: var(--ds-radius-sm);
-    -webkit-backdrop-filter: var(--ds-glass-blur);
-    backdrop-filter: var(--ds-glass-blur);
     box-shadow: var(--ds-glass-shadow);
     animation: ds-arrive var(--ds-dur-panel) var(--ds-ease-out);
   }

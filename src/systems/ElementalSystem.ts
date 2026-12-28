@@ -83,7 +83,10 @@ export function expireElements(old: ElementalState, tick: number): ElementalStat
     const time = old.history[e];
     if (time !== undefined && tick - time < 180) state.history[e] = time;
   }
-  state.ready = Object.fromEntries(Object.entries(old.ready).filter(([, due]) => due > tick));
+  for (const key in old.ready) {
+    const due = old.ready[key];
+    if (due > tick) state.ready[key] = due;
+  }
   if (old.frozen && old.frozen.expiry > tick) state.frozen = { ...old.frozen };
   else delete state.frozen;
   if (old.charge) state.charge = { ...old.charge };

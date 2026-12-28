@@ -36,6 +36,20 @@ export interface GameControllerOptions {
 
 const fresh = createFreshSave();
 const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
+function cloneLinks(links: readonly SpellLink[]): SpellLink[] {
+  return links.map(l => ({ capacity: l.capacity, slots: l.slots.map(s => ({ uid: s.uid, id: s.id })) }));
+}
+function cloneRecap(recap: RaidRecap | undefined): RaidRecap | undefined {
+  if (!recap) return undefined;
+  return {
+    durationSeconds: recap.durationSeconds,
+    kills: recap.kills,
+    causeOfDeath: recap.causeOfDeath,
+    secondsToFirstWindow: recap.secondsToFirstWindow,
+    unslottedModules: recap.unslottedModules,
+    newlyEarnedAchievements: recap.newlyEarnedAchievements.map(a => ({ id: a.id, name: a.name, embers: a.embers })),
+  };
+}
 
 /** Single writer. Receipt projections never contain an entity or a live storage witness. */
 export class GameController implements GameCommandDispatch {
@@ -154,7 +168,24 @@ export class GameController implements GameCommandDispatch {
       } else this.processed.add(command.requestId);
     }
     try {
-      const cmd = structuredClone(command) as Command;
+      const cmd: Command = command.kind === 'move'
+        ? {
+            sessionId: command.sessionId, raidId: command.raidId, revision: command.revision,
+            kind: 'move', requestId: command.requestId,
+            payload: { x: Number(command.payload.x), z: Number(command.payload.z) },
+          }
+        : command.kind === 'blink' || command.kind === 'inspect'
+          ? {
+              sessionId: command.sessionId, raidId: command.raidId, revision: command.revision,
+              kind: command.kind, requestId: command.requestId, payload: {},
+            }
+          : command.kind === 'previewVolume'
+            ? {
+                sessionId: command.sessionId, raidId: command.raidId, revision: command.revision,
+                kind: 'previewVolume', requestId: command.requestId,
+                payload: { volume: Number(command.payload.volume) },
+              }
+            : structuredClone(command) as Command;
       const soulSwap = cmd.kind === 'swap' && this.raid?.loot.candidate && isSpecial(this.raid.loot.candidate.item.rarity);
       const result = this.apply(cmd);
       if (cmd.kind !== 'move' && cmd.kind !== 'blink' && cmd.kind !== 'inspect' && cmd.kind !== 'previewVolume' &&
@@ -493,16 +524,19 @@ export class GameController implements GameCommandDispatch {
       equipment: p.stash.filter(i => Object.values(equipped).includes(i.uid)), bringIn: new Set(Object.values(equipped)) });
     const tick = run?.tick ?? 0;
     const result = this.state === 'result' ? save.lastSettlement : null;
-    const unslotted = unslottedModules(run);
+    const unslotted = !run || run.pool.length === 0
+      ? { count: 0, categories: { core: 0, summon: 0, trigger: 0, modifier: 0 } }
+      : unslottedModules(run);
     return {
       sessionId: this.sessionId, raidId: active?.raidId ?? null, revision: save.revision, phase: this.state, tick,
       hp: run?.hp ?? stats.combat.maxHp, shield: run?.shield ?? 0, level: run?.level ?? 1,
       xp: run?.xp ?? 0, xpNext: xpNext(run?.level ?? 1), blinkCharges: run?.blinkCharges ?? 2,
       stats: { ...stats.combat }, utility: { ...stats.utility }, currency: { ...(run?.currency ?? p.currency) },
-      equipped: { ...equipped }, links: structuredClone(run?.links ?? p.starter), tutorial: structuredClone(save.tutorial),
+      equipped: { ...equipped }, links: cloneLinks(run?.links ?? p.starter),
+      tutorial: { ...save.tutorial, stepsDone: [...save.tutorial.stepsDone] },
       unslottedPoolCount: unslotted.count, unslottedCategories: unslotted.categories,
       blinkRejectedTick: raid?.blinkRejectedTick, blinkRejectReason: raid?.blinkRejectReason,
-      lastRecap: structuredClone(this.lastRecap),
+      lastRecap: cloneRecap(this.lastRecap),
       cooldowns: raid?.cooldowns ?? [], arena: active?.arena ?? result?.arena ?? 'crypt',
       torment: active?.torment ?? result?.torment ?? 1, kills: run?.progress.kills ?? 0, elapsedSeconds: tick / 60,
       bagCount: active && run ? bagUsed(active, run) : 0, bagCapacity: stats.utility.bagCapacity,

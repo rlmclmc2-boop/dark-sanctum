@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { ArenaId, ArenaLayout, DeepReadonly, GameSettings, WorldSnapshot } from '../types/game';
 import type { AssetLoader, ModelLease } from './AssetLoader';
+import type { TierProfile } from './SceneManager';
 
 const PRESETS = {
   crypt: {
@@ -52,7 +53,7 @@ const PROFILES: Record<ArenaId, [number, number][]> = {
 
 function pillarGeometry(id: ArenaId) {
   const profile: [number, number][] = [[1, 0], [1, 0.2], [0.95, 0.26], [0.94, 0.4], ...PROFILES[id]];
-  const segments = 48;
+  const segments = 24;
   const geometry = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments);
   const vertex = geometry.getAttribute('position');
   // Recess flutes above the plinth. Never expand beyond the collision disk.
@@ -99,6 +100,72 @@ function wallBayGeometry() {
   return geometry;
 }
 
+let cachedStoneNoiseBytes: Uint8Array | undefined;
+
+function periodicHash(ix: number, iy: number, period: number, seed: number): number {
+  const x = ((ix % period) + period) % period;
+  const y = ((iy % period) + period) % period;
+  let h = (x * 374761393 + y * 668265263 + seed * 1442695041) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+function periodicNoise(u: number, v: number, period: number, seed: number): number {
+  const px = u * period;
+  const py = v * period;
+  const ix = Math.floor(px);
+  const iy = Math.floor(py);
+  const fx = px - ix;
+  const fy = py - iy;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const n00 = periodicHash(ix, iy, period, seed);
+  const n10 = periodicHash(ix + 1, iy, period, seed);
+  const n01 = periodicHash(ix, iy + 1, period, seed);
+  const n11 = periodicHash(ix + 1, iy + 1, period, seed);
+  const nx0 = n00 + (n10 - n00) * sx;
+  const nx1 = n01 + (n11 - n01) * sx;
+  return nx0 + (nx1 - nx0) * sy;
+}
+
+/** Pre-bake 256x256 seamless 4-channel stone noise once per page load (replaces 38 GLSL hashes/px). */
+function createStoneNoiseTexture(): THREE.DataTexture {
+  const size = 256;
+  if (!cachedStoneNoiseBytes) {
+    const data = new Uint8Array(size * size * 4);
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        // R: macro FBM (32m tile -> 0.125 / 0.25 cyc/m)
+        const r = 0.66 * periodicNoise(u, v, 4, 11) + 0.34 * periodicNoise(u, v, 8, 23);
+        // G: mid FBM (16m tile -> 0.50 / 1.00 cyc/m)
+        const g = 0.66 * periodicNoise(u, v, 8, 37) + 0.34 * periodicNoise(u, v, 16, 53);
+        // B: mineral grain (3.265m tile -> 9.8 / 19.6 cyc/m, hardware mipmapped)
+        const b = 0.62 * periodicNoise(u, v, 32, 71) + 0.38 * periodicNoise(u, v, 64, 89);
+        // A: organic ridge crack FBM centered around 0.5 (abs(a - 0.5) in GLSL gives sub-texel crisp cracks)
+        const a = 0.66 * periodicNoise(u, v, 6, 107) + 0.34 * periodicNoise(u, v, 13, 131);
+        const idx = (y * size + x) * 4;
+        data[idx] = Math.min(255, Math.max(0, Math.round(r * 255)));
+        data[idx + 1] = Math.min(255, Math.max(0, Math.round(g * 255)));
+        data[idx + 2] = Math.min(255, Math.max(0, Math.round(b * 255)));
+        data[idx + 3] = Math.min(255, Math.max(0, Math.round(a * 255)));
+      }
+    }
+    cachedStoneNoiseBytes = data;
+  }
+  const tex = new THREE.DataTexture(cachedStoneNoiseBytes, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 const SURFACE_INPUTS = /* glsl */ `
   varying vec3 vArenaPos;
   varying vec2 vArenaUv;
@@ -115,18 +182,14 @@ const SURFACE_INPUTS = /* glsl */ `
     return mix(mix(stoneHash(b), stoneHash(b+vec2(1,0)),f.x),
                mix(stoneHash(b+vec2(0,1)),stoneHash(b+1.),f.x),f.y);
   }
-  float stoneFbm(vec2 p) {
-    mat2 rot = mat2(.80, .60, -.60, .80);
-    float v = .66 * mineral(p);
-    p = rot * p * 2.07 + vec2(17.3, 9.1);
-    return v + .34 * mineral(p);
-  }
   float lineMask(float distanceToLine, float w, float aa) {
     return 1. - smoothstep(w, w + aa, abs(distanceToLine));
   }
   #ifdef ARENA_FLOOR
-    uniform vec3 uPillars[8];
+    uniform vec4 uPillars[8];
     uniform vec4 uHeatWaves[4];
+    uniform sampler2D uStoneNoise;
+    uniform float uFloorBump;
     #ifdef MARSH
       uniform float uRain;
       uniform float uRipple;
@@ -146,19 +209,21 @@ const FLOOR_FINISH = /* glsl */ `
     float band=1.-smoothstep(.05,.46,abs(delta));
     ground+=dir/max(.1,d)*sin(delta*9.2)*band*wave.w;
   }
-  float macroWear = stoneFbm(ground * .125);
-  float midWear = stoneFbm(ground * .52 + vec2(macroWear * 1.35, -macroWear * 1.10));
+  float macroWear = texture2D(uStoneNoise, ground * .03125).r;
+  float midWear = texture2D(uStoneNoise, ground * .0625 + vec2(macroWear * .168, -macroWear * .138)).g;
+  vec4 fineSample = texture2D(uStoneNoise, ground * .30625 + vec2(midWear * .24, -macroWear * .19));
   float wear = clamp(.44 * macroWear + .56 * midWear, 0., 1.);
-  float grain = mineral(ground * 9.8) * .62 + mineral(ground * 23.4) * .38;
+  float grain = fineSample.b;
   float originDist = length(ground);
   // Weathered radial stone walkways connecting the central arcane seal toward all eight pillars.
   float cardPath = min(abs(ground.x), abs(ground.y));
   float diagPath = min(abs(ground.x - ground.y), abs(ground.x + ground.y)) * .7071068;
   float pathDist = min(cardPath, diagPath);
+  float fwPath = max(.012, fwidth(pathDist));
   float walkFade = smoothstep(4.7, 5.5, originDist) * (1. - smoothstep(37., 46., originDist));
   float walkWeather = smoothstep(.22, .56, .82 - macroWear * .52);
   float walkMask = (1. - smoothstep(1.06, 1.38, pathDist)) * walkFade * walkWeather;
-  float curbLine = lineMask(pathDist - 1.24, .035, max(.014, fwidth(pathDist) * .9)) * walkFade * walkWeather;
+  float curbLine = lineMask(pathDist - 1.24, .035, max(.014, fwPath * .9)) * walkFade * walkWeather;
   // Irregular staggered stone courses with merged ashlar double-slabs (zero checkerboard repetition).
   vec2 tile = ground / 2.25;
   #if defined(CRYPT) || defined(MARSH)
@@ -201,35 +266,39 @@ const FLOOR_FINISH = /* glsl */ `
   // Walkways carry slightly smoother worn flagstones with chiseled stone curbs.
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.04, .98) + vec3(.004, .003, .002), walkMask * .42);
   diffuseColor.rgb *= 1. - .34 * curbLine;
-  diffuseColor.rgb += vec3(.018, .014, .010) * lineMask(pathDist - 1.18, .016, max(.012, fwidth(pathDist))) * walkFade * walkWeather * relief;
-  // Organic cracked flagstone veins driven by domain-warped FBM ridges.
-  float crackField = abs(stoneFbm(ground * 1.85 + vec2(midWear * 1.45, -macroWear * 1.15)) - .5);
+  diffuseColor.rgb += vec3(.018, .014, .010) * lineMask(pathDist - 1.18, .016, fwPath) * walkFade * walkWeather * relief;
+  // Organic cracked flagstone veins driven by domain-warped pre-baked FBM ridges.
+  float crackField = abs(fineSample.a - .5);
   float crackLine = (1. - smoothstep(.007, .026, crackField)) * smoothstep(.32, .70, midWear);
   diffuseColor.rgb *= 1. - .50 * crackLine;
-  // Sculpted central arcane inlay seal at origin (0, 0) + distant compass ring.
+  // Sculpted central arcane inlay seal at origin (0, 0) + distant compass ring (distance-gated).
   float fwOrig = max(.012, fwidth(originDist) * .85);
-  float sealOuter = lineMask(originDist - 5.15, .048, fwOrig);
-  float sealMid = lineMask(originDist - 4.60, .026, fwOrig);
-  float sealInner = lineMask(originDist - 2.35, .034, fwOrig);
-  float farRing = lineMask(originDist - 14.5, .042, fwOrig);
-  float sealAngle = atan(ground.y, ground.x + .00001);
-  float spokeWave = abs(sin(sealAngle * 4.));
-  float sealSpokes = (1. - smoothstep(.018, .045, spokeWave)) * smoothstep(2.35, 2.55, originDist) * (1. - smoothstep(4.50, 4.70, originDist));
-  float sealBand = smoothstep(2.1, 2.4, originDist) * (1. - smoothstep(5.05, 5.25, originDist));
-  float runeTicks = lineMask(originDist - 4.88, .12, fwOrig) * smoothstep(.58, .76, sin(sealAngle * 24.));
-  float groove = max(max(sealOuter, max(sealMid, sealInner)), max(farRing, sealSpokes * .75));
-  diffuseColor.rgb *= 1. - .26 * groove;
-  vec3 inlayTint = vec3(.082, .058, .028);
-  #ifdef MARSH
-    inlayTint = vec3(.026, .062, .054);
-  #elif defined(FOUNDRY)
-    inlayTint = vec3(.095, .044, .020);
-  #elif defined(CITADEL)
-    inlayTint = vec3(.098, .070, .032);
-  #endif
-  float inlayMask = max(lineMask(originDist - 5.21, .020, fwOrig), max(lineMask(originDist - 2.41, .016, fwOrig), runeTicks * .65));
-  diffuseColor.rgb = mix(diffuseColor.rgb, inlayTint * (.75 + .5 * relief), clamp(inlayMask * .62 + sealSpokes * .28, 0., .65));
-  totalEmissiveRadiance += inlayTint * (.16 * runeTicks + .08 * sealSpokes * sealBand) * (.65 + .35 * sin(uTime * 1.4 + originDist));
+  float groove = abs(originDist - 14.5) < .25 ? lineMask(originDist - 14.5, .042, fwOrig) : 0.;
+  if (originDist < 5.65) {
+    float sealOuter = lineMask(originDist - 5.15, .048, fwOrig);
+    float sealMid = lineMask(originDist - 4.60, .026, fwOrig);
+    float sealInner = lineMask(originDist - 2.35, .034, fwOrig);
+    float sealAngle = atan(ground.y, ground.x + .00001);
+    float spokeWave = abs(sin(sealAngle * 4.));
+    float sealSpokes = (1. - smoothstep(.018, .045, spokeWave)) * smoothstep(2.35, 2.55, originDist) * (1. - smoothstep(4.50, 4.70, originDist));
+    float sealBand = smoothstep(2.1, 2.4, originDist) * (1. - smoothstep(5.05, 5.25, originDist));
+    float runeTicks = lineMask(originDist - 4.88, .12, fwOrig) * smoothstep(.58, .76, sin(sealAngle * 24.));
+    groove = max(groove, max(max(sealOuter, max(sealMid, sealInner)), sealSpokes * .75));
+    diffuseColor.rgb *= 1. - .26 * groove;
+    vec3 inlayTint = vec3(.082, .058, .028);
+    #ifdef MARSH
+      inlayTint = vec3(.026, .062, .054);
+    #elif defined(FOUNDRY)
+      inlayTint = vec3(.095, .044, .020);
+    #elif defined(CITADEL)
+      inlayTint = vec3(.098, .070, .032);
+    #endif
+    float inlayMask = max(lineMask(originDist - 5.21, .020, fwOrig), max(lineMask(originDist - 2.41, .016, fwOrig), runeTicks * .65));
+    diffuseColor.rgb = mix(diffuseColor.rgb, inlayTint * (.75 + .5 * relief), clamp(inlayMask * .62 + sealSpokes * .28, 0., .65));
+    totalEmissiveRadiance += inlayTint * (.16 * runeTicks + .08 * sealSpokes * sealBand) * (.65 + .35 * sin(uTime * 1.4 + originDist));
+  } else if (groove > 0.) {
+    diffuseColor.rgb *= 1. - .26 * groove;
+  }
   float wetness = 0.;
   #ifdef FOUNDRY
     float rivet = length(local - .433);
@@ -270,14 +339,20 @@ const FLOOR_FINISH = /* glsl */ `
     float ashDust = smoothstep(.62, .88, 1. - macroWear) * grain;
     diffuseColor.rgb += vec3(.006, .007, .009) * ashDust;
   #endif
-  // Contact plinth AO and livelier flickering brazier light pools around the eight column disks.
+  // Contact plinth AO and CPU-hoisted flickering brazier light pools around the eight column disks.
   float clearance = 100.;
   float brazierPool = 0.;
   for (int i=0; i<8; ++i) {
-    float pDist = length(vArenaPos.xz - uPillars[i].xy) - uPillars[i].z;
-    clearance = min(clearance, pDist);
-    float flicker = .86 + .14 * sin(uTime * 4.3 + float(i) * 1.7) * sin(uTime * 7.1 + float(i) * 2.3);
-    brazierPool += pow(max(0., 1. - smoothstep(0., 4.1, pDist)), 2.05) * flicker;
+    vec4 pil = uPillars[i];
+    vec2 dp = vArenaPos.xz - pil.xy;
+    float maxR = pil.z + 4.1;
+    float d2 = dot(dp, dp);
+    if (d2 < maxR * maxR) {
+      float pDist = sqrt(d2) - pil.z;
+      clearance = min(clearance, pDist);
+      float fall = 1. - smoothstep(0., 4.1, pDist);
+      brazierPool += fall * fall * pil.w;
+    }
   }
   brazierPool = min(brazierPool, 1.35);
   diffuseColor.rgb *= .28 + .72 * smoothstep(0., .72, clearance);
@@ -493,7 +568,10 @@ export class EnvironmentBuilder {
   private readonly time = { value: 0 };
   private readonly rain = { value: 0 };
   private readonly ripple = { value: 0 };
+  private readonly floorBump = { value: 1 };
   private readonly heat = { value: new Float32Array(16) };
+  private readonly pillarUniforms: THREE.Vector4[] = Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 1.4, 1));
+  private stoneNoise?: THREE.DataTexture;
   private rainEnd = -Infinity;
   private baseKeyIntensity = 1.8;
   private readonly baseFogColor = new THREE.Color();
@@ -502,6 +580,13 @@ export class EnvironmentBuilder {
   private fog?: THREE.FogExp2;
   private quality: GameSettings['graphicsQuality'] = 'high';
   private reduced = false;
+  private tierShadows = true;
+  private tierFloorBump = true;
+  private tierVfxScale = 1;
+  private shadowMapSize: 512 | 1024 = 1024;
+  private shadowAnchorX = NaN;
+  private shadowAnchorZ = NaN;
+  private shadowDirty = true;
 
   constructor(private readonly scene: THREE.Scene, private readonly mobile: boolean) {}
 
@@ -515,6 +600,11 @@ export class EnvironmentBuilder {
     const atmosphere = AIR[layout.id].map(style => ({ style, texture: sprite(style.texture) }));
     const ripple = layout.id === 'marsh' ? sprite('water_ripple') : undefined;
     this.dispose();
+    this.stoneNoise = createStoneNoiseTexture();
+    for (let i = 0; i < 8; i++) {
+      const p = layout.pillars[i];
+      this.pillarUniforms[i].set(p.x, p.z, p.radius, 1);
+    }
     this.root.name = 'arena-' + layout.id;
     this.scene.add(this.root);
     this.createLights(layout.id);
@@ -556,7 +646,11 @@ export class EnvironmentBuilder {
     this.root.add(walls);
     for (const { style, texture } of atmosphere) this.addEmitter(layout, style, texture);
     this.focus.value.set(layout.spawn.x, layout.spawn.z);
-    this.lighting.position.set(layout.spawn.x, 0, layout.spawn.z);
+    const texel = 40 / this.shadowMapSize;
+    this.shadowAnchorX = Math.round(layout.spawn.x / texel) * texel;
+    this.shadowAnchorZ = Math.round(layout.spawn.z / texel) * texel;
+    this.lighting.position.set(this.shadowAnchorX, 0, this.shadowAnchorZ);
+    this.shadowDirty = true;
     this.updateBudget();
   }
 
@@ -570,7 +664,7 @@ export class EnvironmentBuilder {
     this.baseKeyIntensity = key[1];
     this.key.position.set(key[2], key[3], key[4]);
     const shadow = this.key.shadow;
-    shadow.mapSize.set(1024, 1024);
+    shadow.mapSize.set(this.shadowMapSize, this.shadowMapSize);
     Object.assign(shadow.camera, { left: -20, right: 20, bottom: -20, top: 20, near: .2, far: 54 });
     shadow.camera.updateProjectionMatrix();
     shadow.bias = -.00025;
@@ -588,14 +682,14 @@ export class EnvironmentBuilder {
       color: ground ? floor[0] : wall, metalness: ground ? floor[2] : .12,
       roughness: ground ? floor[1] : .78, envMapIntensity: .65,
     });
-    const pillars = layout.pillars.map(p => new THREE.Vector3(p.x, p.z, p.radius));
     const id = layout.id;
-    material.customProgramCacheKey = () => 'arena-v4-' + role + '-' + id;
+    material.customProgramCacheKey = () => 'arena-v5-' + role + '-' + id;
     material.onBeforeCompile = shader => {
       shader.defines = { ...shader.defines, [id.toUpperCase()]: 1, ['ARENA_' + role.toUpperCase()]: 1 };
       Object.assign(shader.uniforms, {
         uFocus: this.focus, uTime: this.time, uRain: this.rain, uRipple: this.ripple,
-        uWater: { value: ripple }, uPillars: { value: pillars }, uHeatWaves: this.heat,
+        uWater: { value: ripple }, uPillars: { value: this.pillarUniforms }, uHeatWaves: this.heat,
+        uStoneNoise: { value: this.stoneNoise }, uFloorBump: this.floorBump,
       });
       shader.vertexShader = 'varying vec3 vArenaPos; varying vec2 vArenaUv;\n' +
         shader.vertexShader.replace('#include <project_vertex>', `
@@ -617,12 +711,14 @@ export class EnvironmentBuilder {
           `)
           .replace('#include <normal_fragment_maps>', `
             #include <normal_fragment_maps>
-            float heightField = (relief * .030 + grain * .006 + wear * .020 - crackLine * .018 - groove * .014 - curbLine * .014) * (1. - .82 * wetness);
-            vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
-            vec3 bx = cross(dy, normal), by = cross(normal, dx);
-            float det = dot(dx, bx);
-            vec3 gradient = sign(det) * (dFdx(heightField) * bx + dFdy(heightField) * by);
-            normal = normalize(max(abs(det), .0000001) * normal - gradient);
+            if (uFloorBump > 0.5) {
+              float heightField = (relief * .030 + grain * .006 + wear * .020 - crackLine * .018 - groove * .014 - curbLine * .014) * (1. - .82 * wetness);
+              vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
+              vec3 bx = cross(dy, normal), by = cross(normal, dx);
+              float det = dot(dx, bx);
+              vec3 gradient = sign(det) * (dFdx(heightField) * bx + dFdy(heightField) * by);
+              normal = normalize(max(abs(det), .0000001) * normal - gradient);
+            }
           `);
       }
     };
@@ -672,9 +768,48 @@ export class EnvironmentBuilder {
     this.updateBudget();
   }
 
+  applyPerfTier(profile: TierProfile): void {
+    this.tierShadows = profile.shadows;
+    this.tierFloorBump = profile.floorBump;
+    this.tierVfxScale = profile.vfxDensityScale;
+    const wantShadows = !this.mobile && this.quality !== 'low' && this.tierShadows;
+    if (this.key) {
+      if (this.key.castShadow !== wantShadows) {
+        this.key.castShadow = wantShadows;
+        if (wantShadows) this.shadowDirty = true;
+      }
+      if (wantShadows && this.shadowMapSize !== profile.shadowSize) {
+        this.shadowMapSize = profile.shadowSize;
+        this.key.shadow.mapSize.set(profile.shadowSize, profile.shadowSize);
+        this.key.shadow.map?.dispose();
+        this.key.shadow.map = null;
+        this.shadowDirty = true;
+      }
+    } else {
+      this.shadowMapSize = profile.shadowSize;
+    }
+    this.updateBudget();
+  }
+
+  markShadowDirty(): void {
+    this.shadowDirty = true;
+  }
+
+  consumeShadowDirty(): boolean {
+    const dirty = this.shadowDirty;
+    this.shadowDirty = false;
+    return dirty;
+  }
+
   private updateBudget(): void {
-    if (this.key) this.key.castShadow = !this.mobile && this.quality === 'high';
-    const scale = this.reduced || this.quality === 'low' ? .3 : this.quality === 'medium' ? .65 : 1;
+    const wantShadows = !this.mobile && this.quality !== 'low' && this.tierShadows;
+    if (this.key) {
+      if (wantShadows && !this.key.castShadow) this.shadowDirty = true;
+      this.key.castShadow = wantShadows;
+    }
+    this.floorBump.value = !this.mobile && this.quality === 'high' && this.tierFloorBump ? 1 : 0;
+    const baseScale = this.reduced || this.quality === 'low' ? .3 : this.quality === 'medium' ? .65 : 1;
+    const scale = Math.min(baseScale, this.tierVfxScale);
     for (const { mesh, capacity } of this.effects) {
       mesh.geometry.instanceCount = Math.max(1, Math.floor(capacity * scale));
     }
@@ -685,8 +820,21 @@ export class EnvironmentBuilder {
     if (heatWaves && !this.reduced) this.heat.value.set(heatWaves);
     else this.heat.value.fill(0);
     this.focus.value.set(player.x, player.z);
-    this.lighting.position.set(player.x, 0, player.z);
     this.time.value = this.reduced ? tick / 120 : tick / 60;
+    const t = this.time.value;
+    for (let i = 0; i < 8; i++) {
+      this.pillarUniforms[i].w = 0.86 + 0.14 * Math.sin(t * 4.3 + i * 1.7) * Math.sin(t * 7.1 + i * 2.3);
+    }
+    // Debounce static combat shadow baking to >3.5m movement, texel-snapped to prevent edge swimming.
+    const dx = player.x - this.shadowAnchorX;
+    const dz = player.z - this.shadowAnchorZ;
+    if (!Number.isFinite(this.shadowAnchorX) || dx * dx + dz * dz > 3.5 * 3.5) {
+      const texel = 40 / this.shadowMapSize;
+      this.shadowAnchorX = Math.round(player.x / texel) * texel;
+      this.shadowAnchorZ = Math.round(player.z / texel) * texel;
+      this.lighting.position.set(this.shadowAnchorX, 0, this.shadowAnchorZ);
+      this.shadowDirty = true;
+    }
     // Foundry warning geometry comes directly from world.telegraphs, alongside
     // all other hazards. The ambient event contains timing but no coordinates.
     if (world.arena !== 'marsh') return;
@@ -716,6 +864,8 @@ export class EnvironmentBuilder {
       }
       if (node instanceof THREE.Light) node.dispose();
     });
+    this.stoneNoise?.dispose();
+    this.stoneNoise = undefined;
     // Sprite textures are borrowed from the facade's leases.
     if (this.fog && this.scene.fog === this.fog) this.scene.fog = null;
     if (this.fog && this.scene.background === this.fog.color) this.scene.background = null;
@@ -726,6 +876,8 @@ export class EnvironmentBuilder {
     this.effects.length = 0;
     this.time.value = this.rain.value = this.ripple.value = 0;
     this.rainEnd = -Infinity;
+    this.shadowAnchorX = this.shadowAnchorZ = NaN;
+    this.shadowDirty = true;
   }
 }
 
@@ -797,7 +949,7 @@ function sanctuaryPedestalGeometry(): THREE.LatheGeometry {
     [1.82, 0.0], [1.78, 0.05], [1.62, 0.07], [1.60, 0.14], [1.50, 0.14],
     [1.24, 0.145], [1.20, 0.205], [1.14, 0.22], [0.0, 0.22],
   ];
-  const geom = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 48);
+  const geom = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 32);
   const pos = geom.getAttribute('position');
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
@@ -996,25 +1148,28 @@ const SANCTUARY_RUNE_FRAGMENT = /* glsl */ `
   }
 `;
 
-const SANCTUARY_SHAFT_VERTEX = /* glsl */ `
+const SANCTUARY_INSTANCED_UV_VERTEX = /* glsl */ `
+  attribute float aPhase;
   varying vec2 vUv;
+  flat varying float vPhase;
   void main() {
     vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vPhase = aPhase;
+    gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
   }
 `;
 
 const SANCTUARY_SHAFT_FRAGMENT = /* glsl */ `
   uniform float uTime;
   uniform vec3 uColor;
-  uniform float uPhase;
   varying vec2 vUv;
+  flat varying float vPhase;
   void main() {
     gl_FragColor = vec4(0.0);
     float x = abs(vUv.x - 0.5) * 2.0;
     float across = pow(max(0.0, 1.0 - x), 2.3);
     float vert = smoothstep(0.0, 0.22, vUv.y) * (1.0 - smoothstep(0.58, 1.0, vUv.y));
-    float shimmer = 0.76 + 0.24 * sin(vUv.x * 9.0 + vUv.y * 3.5 - uTime * 0.55 + uPhase);
+    float shimmer = 0.76 + 0.24 * sin(vUv.x * 9.0 + vUv.y * 3.5 - uTime * 0.55 + vPhase);
     float alpha = across * vert * shimmer * 0.105;
     if (alpha < 0.002) discard;
     gl_FragColor = vec4(uColor * 1.15, alpha);
@@ -1092,6 +1247,17 @@ const SANCTUARY_ORB_VERTEX = /* glsl */ `
   }
 `;
 
+const SANCTUARY_MOTE_VERTEX = /* glsl */ `
+  attribute float aSize;
+  varying vec2 vUv;
+  void main() {
+    vec4 view = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+    view.xy += position.xy * aSize;
+    gl_Position = projectionMatrix * view;
+    vUv = uv;
+  }
+`;
+
 const SANCTUARY_ORB_FRAGMENT = /* glsl */ `
   uniform sampler2D uGlow;
   uniform sampler2D uStar;
@@ -1124,17 +1290,17 @@ const SANCTUARY_ORB_FRAGMENT = /* glsl */ `
 const SANCTUARY_FLAME_FRAGMENT = /* glsl */ `
   uniform sampler2D uEmber;
   uniform float uTime;
-  uniform float uPhase;
   uniform vec3 uColor;
   varying vec2 vUv;
+  flat varying float vPhase;
   void main() {
     gl_FragColor = vec4(0.0);
     vec2 uv = vUv;
-    uv.x += 0.08 * sin(uv.y * 8.5 - uTime * 6.5 + uPhase) * uv.y;
+    uv.x += 0.08 * sin(uv.y * 8.5 - uTime * 6.5 + vPhase) * uv.y;
     vec4 tex = texture2D(uEmber, uv);
     float d = length((uv - vec2(0.5, 0.36)) * vec2(1.45, 1.12));
     float core = exp(-d * d * 7.5);
-    float lick = (0.72 + 0.28 * sin(uTime * 8.2 + uPhase + uv.y * 5.0));
+    float lick = (0.72 + 0.28 * sin(uTime * 8.2 + vPhase + uv.y * 5.0));
     vec3 col = mix(uColor * 1.25, vec3(1.0, 0.95, 0.76) * 1.75, clamp(core * 0.88 + tex.r * 0.32, 0.0, 1.0));
     float mask = max(tex.a * 0.82, core * 0.78) * (1.0 - smoothstep(0.42, 0.95, d)) * smoothstep(0.0, 0.16, uv.y);
     float alpha = clamp(mask * lick * 0.88, 0.0, 0.94);
@@ -1150,6 +1316,7 @@ export interface SanctuaryPreviewOptions {
   starterElement?: string | null;
   petAssetId?: string | null;
   dt: number;
+  visible?: boolean;
 }
 
 /** Isolated 3D Gothic Sanctum diorama rendered during Sanctuary without touching combat Scene/Camera/R. */
@@ -1169,12 +1336,13 @@ export class SanctuaryStage {
   private readonly runeUniforms: Record<string, THREE.IUniform>;
   private readonly emberUniforms: Record<string, THREE.IUniform>;
   private readonly orbUniforms: Record<string, THREE.IUniform>;
-  private readonly shaftUniforms: Record<string, THREE.IUniform>[] = [];
-  private readonly flameUniforms: Record<string, THREE.IUniform>[] = [];
+  private readonly shaftUniforms: Record<string, THREE.IUniform>;
+  private readonly flameUniforms: Record<string, THREE.IUniform>;
   private readonly coalMat: THREE.MeshBasicMaterial;
   private readonly staffOrbMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
-  private readonly orbMotes: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[] = [];
-  private readonly orbMoteUniforms: Record<string, THREE.IUniform>[] = [];
+  private readonly orbMoteMesh: THREE.InstancedMesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  private readonly orbMoteCount: number;
+  private readonly moteMatrix = new THREE.Matrix4();
   private readonly disposables: { dispose(): void }[] = [];
 
   private pillarMesh?: THREE.InstancedMesh;
@@ -1189,6 +1357,9 @@ export class SanctuaryStage {
   private initialized = false;
   private reduced = false;
   private disposed = false;
+  private shadowDirty = true;
+  private shadowFrameCounter = 0;
+  private needsRender = true;
 
   private readonly curBrazier = new THREE.Color(SANCTUARY_MOODS.crypt.brazierColor);
   private readonly curShaft = new THREE.Color(SANCTUARY_MOODS.crypt.shaftColor);
@@ -1208,8 +1379,9 @@ export class SanctuaryStage {
     this.scene.background = this.fog.color;
     this.key.position.set(-4.5, 9.5, 5.2);
     this.key.castShadow = !mobile;
-    this.key.shadow.mapSize.set(1024, 1024);
-    Object.assign(this.key.shadow.camera, { left: -6, right: 6, bottom: -6, top: 6, near: 0.5, far: 24 });
+    this.key.shadow.mapSize.set(512, 512);
+    Object.assign(this.key.shadow.camera, { left: -4.5, right: 4.5, bottom: -4.5, top: 4.5, near: 0.5, far: 20 });
+    this.key.shadow.camera.updateProjectionMatrix();
     this.key.shadow.bias = -0.0004;
     this.key.shadow.normalBias = 0.02;
     this.rim.position.set(5.2, 4.4, -6.2);
@@ -1352,6 +1524,21 @@ export class SanctuaryStage {
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: true,
     });
     const flameGeom = new THREE.PlaneGeometry(0.68, 0.95);
+    const flamePhases = new Float32Array(4);
+    flameGeom.setAttribute('aPhase', new THREE.InstancedBufferAttribute(flamePhases, 1));
+    this.flameUniforms = {
+      uEmber: { value: emberTex }, uTime: { value: 0 }, uColor: { value: this.curBrazier },
+    };
+    const flameMat = new THREE.ShaderMaterial({
+      uniforms: this.flameUniforms,
+      vertexShader: SANCTUARY_INSTANCED_UV_VERTEX, fragmentShader: SANCTUARY_FLAME_FRAGMENT,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending, toneMapped: true,
+    });
+    const flameMesh = new THREE.InstancedMesh(flameGeom, flameMat, 4);
+    flameMesh.renderOrder = 10;
+    flameMesh.frustumCulled = false;
+    let flameIdx = 0;
     for (const [idx, x] of ([-1.55, 1.55] as const).entries()) {
       const brazier = new THREE.Mesh(brazierGeom, brazierMat);
       brazier.position.set(x, 0, -0.95);
@@ -1366,50 +1553,41 @@ export class SanctuaryStage {
       this.scene.add(coal);
 
       for (let layer = 0; layer < 2; layer++) {
-        const u: Record<string, THREE.IUniform> = {
-          uEmber: { value: emberTex }, uTime: { value: 0 },
-          uPhase: { value: idx * 3.1 + layer * 1.7 }, uColor: { value: this.curBrazier },
-        };
-        const fMat = new THREE.ShaderMaterial({
-          uniforms: u, vertexShader: SANCTUARY_SHAFT_VERTEX, fragmentShader: SANCTUARY_FLAME_FRAGMENT,
-          transparent: true, depthWrite: false, side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending, toneMapped: true,
-        });
-        const fMesh = new THREE.Mesh(flameGeom, fMat);
-        fMesh.position.set(x, 1.44, -0.95);
-        fMesh.rotation.y = (layer === 0 ? 0.22 : -0.58) + idx * 0.12;
-        fMesh.renderOrder = 10;
-        this.scene.add(fMesh);
-        this.flameUniforms.push(u);
-        this.disposables.push(fMat);
+        flamePhases[flameIdx] = idx * 3.1 + layer * 1.7;
+        mat4.makeRotationY((layer === 0 ? 0.22 : -0.58) + idx * 0.12).setPosition(x, 1.44, -0.95);
+        flameMesh.setMatrixAt(flameIdx++, mat4);
       }
     }
-    this.disposables.push(brazierGeom, brazierMat, coalGeom, this.coalMat, flameGeom);
+    flameMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(flameMesh);
+    this.disposables.push(brazierGeom, brazierMat, coalGeom, this.coalMat, flameGeom, flameMat, flameMesh);
 
-    // 7. Subtle diagonal volumetric light shafts.
+    // 7. Subtle diagonal volumetric light shafts (single instanced draw).
     const shaftGeom = new THREE.PlaneGeometry(1.75, 6.8);
     const shaftSpecs: [number, number, number, number][] = [
       [-1.35, 3.2, -2.55, -0.26], [-0.25, 3.4, -3.25, -0.22],
       [0.95, 3.3, -2.85, -0.24], [2.10, 3.1, -2.45, -0.28],
     ];
+    const shaftPhases = new Float32Array(shaftSpecs.length);
+    shaftGeom.setAttribute('aPhase', new THREE.InstancedBufferAttribute(shaftPhases, 1));
+    this.shaftUniforms = { uTime: { value: 0 }, uColor: { value: this.curShaft } };
+    const shaftMat = new THREE.ShaderMaterial({
+      uniforms: this.shaftUniforms,
+      vertexShader: SANCTUARY_INSTANCED_UV_VERTEX, fragmentShader: SANCTUARY_SHAFT_FRAGMENT,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending, toneMapped: true,
+    });
+    const shaftMesh = new THREE.InstancedMesh(shaftGeom, shaftMat, shaftSpecs.length);
+    shaftMesh.renderOrder = 6;
+    shaftMesh.frustumCulled = false;
     for (const [i, [sx, sy, sz, rz]] of shaftSpecs.entries()) {
-      const u: Record<string, THREE.IUniform> = {
-        uTime: { value: 0 }, uColor: { value: this.curShaft }, uPhase: { value: i * 1.9 },
-      };
-      const sMat = new THREE.ShaderMaterial({
-        uniforms: u, vertexShader: SANCTUARY_SHAFT_VERTEX, fragmentShader: SANCTUARY_SHAFT_FRAGMENT,
-        transparent: true, depthWrite: false, side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending, toneMapped: true,
-      });
-      const shaft = new THREE.Mesh(shaftGeom, sMat);
-      shaft.position.set(sx, sy, sz);
-      shaft.rotation.z = rz;
-      shaft.renderOrder = 6;
-      this.scene.add(shaft);
-      this.shaftUniforms.push(u);
-      this.disposables.push(sMat);
+      shaftPhases[i] = i * 1.9;
+      mat4.makeRotationZ(rz).setPosition(sx, sy, sz);
+      shaftMesh.setMatrixAt(i, mat4);
     }
-    this.disposables.push(shaftGeom);
+    shaftMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(shaftMesh);
+    this.disposables.push(shaftGeom, shaftMat, shaftMesh);
 
     // 8. Drifting Sanctuary embers & rising brazier sparks (instanced billboards).
     const count = mobile ? 26 : 52;
@@ -1463,26 +1641,23 @@ export class SanctuaryStage {
     this.scene.add(this.staffOrbMesh);
     this.disposables.push(orbQuad, orbMat);
 
-    const moteCount = mobile ? 3 : 5;
-    for (let i = 0; i < moteCount; i++) {
-      const mu: Record<string, THREE.IUniform> = {
-        uGlow: { value: glowTex }, uStar: { value: starTex },
-        uTime: { value: 0 }, uSize: { value: 0.13 + (i % 2) * 0.04 },
-        uColor: { value: this.curElem }, uCore: { value: this.curCore },
-      };
-      const mMat = new THREE.ShaderMaterial({
-        uniforms: mu, vertexShader: SANCTUARY_ORB_VERTEX, fragmentShader: SANCTUARY_ORB_FRAGMENT,
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: true,
-      });
-      const mMesh = new THREE.Mesh(orbQuad, mMat);
-      mMesh.visible = false;
-      mMesh.frustumCulled = false;
-      mMesh.renderOrder = 23;
-      this.scene.add(mMesh);
-      this.orbMotes.push(mMesh);
-      this.orbMoteUniforms.push(mu);
-      this.disposables.push(mMat);
-    }
+    this.orbMoteCount = mobile ? 3 : 5;
+    const moteGeom = new THREE.PlaneGeometry(1, 1);
+    const moteSizes = new Float32Array(this.orbMoteCount);
+    for (let i = 0; i < this.orbMoteCount; i++) moteSizes[i] = 0.13 + (i % 2) * 0.04;
+    moteGeom.setAttribute('aSize', new THREE.InstancedBufferAttribute(moteSizes, 1));
+    const moteMat = new THREE.ShaderMaterial({
+      uniforms: this.orbUniforms,
+      vertexShader: SANCTUARY_MOTE_VERTEX, fragmentShader: SANCTUARY_ORB_FRAGMENT,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: true,
+    });
+    this.orbMoteMesh = new THREE.InstancedMesh(moteGeom, moteMat, this.orbMoteCount);
+    this.orbMoteMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.orbMoteMesh.visible = false;
+    this.orbMoteMesh.frustumCulled = false;
+    this.orbMoteMesh.renderOrder = 23;
+    this.scene.add(this.orbMoteMesh);
+    this.disposables.push(moteGeom, moteMat, this.orbMoteMesh);
   }
 
   private rebuildPillars(arena: ArenaId): void {
@@ -1509,6 +1684,8 @@ export class SanctuaryStage {
     this.pillarGroup.add(mesh);
     this.pillarMesh = mesh;
     this.pillarArena = arena;
+    this.shadowDirty = true;
+    this.needsRender = true;
   }
 
   private ensureHero(): void {
@@ -1522,6 +1699,8 @@ export class SanctuaryStage {
       ch.root.rotation.y = 0.16;
       this.scene.add(ch.root);
       this.hero = ch;
+      this.shadowDirty = true;
+      this.needsRender = true;
     }, () => {
       this.heroLoading = false;
     });
@@ -1537,6 +1716,8 @@ export class SanctuaryStage {
         disposeStageCharacter(this.pet);
         this.pet = undefined;
         this.loadedPetId = null;
+        this.shadowDirty = true;
+        this.needsRender = true;
       }
       return;
     }
@@ -1553,6 +1734,8 @@ export class SanctuaryStage {
       this.scene.add(ch.root);
       this.pet = ch;
       this.loadedPetId = next;
+      this.shadowDirty = true;
+      this.needsRender = true;
     }, () => {
       /* Ignore transient missing pet asset without blocking preview frame. */
     });
@@ -1561,6 +1744,32 @@ export class SanctuaryStage {
   setReducedMotion(reduced: boolean): void {
     this.reduced = reduced;
     this.emberUniforms.uReduced.value = reduced ? 1 : 0;
+  }
+
+  applyPerfTier(profile: TierProfile): void {
+    const wantShadow = !this.mobile && profile.shadows;
+    if (this.key.castShadow !== wantShadow) {
+      this.key.castShadow = wantShadow;
+      if (wantShadow) this.shadowDirty = true;
+      this.needsRender = true;
+    }
+  }
+
+  markDirty(): void {
+    this.shadowDirty = true;
+    this.needsRender = true;
+  }
+
+  consumeNeedsRender(): boolean {
+    const dirty = this.needsRender;
+    this.needsRender = false;
+    return dirty;
+  }
+
+  consumeShadowDirty(): boolean {
+    const dirty = this.shadowDirty;
+    this.shadowDirty = false;
+    return dirty;
   }
 
   update(opts: SanctuaryPreviewOptions, canvasWidth: number, canvasHeight: number): void {
@@ -1611,13 +1820,16 @@ export class SanctuaryStage {
       light.intensity = 5.4 * f;
     }
 
-    // Update shader clocks.
+    // Update shader clocks and throttle shadow map refreshes to every 12 rendered frames.
     this.runeUniforms.uTime.value = t;
     this.emberUniforms.uTime.value = t;
     this.orbUniforms.uTime.value = t;
-    for (const u of this.shaftUniforms) u.uTime.value = t;
-    for (const u of this.flameUniforms) u.uTime.value = t;
-    for (const u of this.orbMoteUniforms) u.uTime.value = t;
+    this.shaftUniforms.uTime.value = t;
+    this.flameUniforms.uTime.value = t;
+    if (++this.shadowFrameCounter >= 12) {
+      this.shadowFrameCounter = 0;
+      this.shadowDirty = true;
+    }
 
     // Warm, well-framed Gothic Sanctum altar camera (pitch 20 deg, generous full-body distance).
     const aspect = Math.max(0.35, canvasWidth / Math.max(1, canvasHeight));
@@ -1680,18 +1892,19 @@ export class SanctuaryStage {
       this.staffOrbMesh.position.copy(stageScratchB);
       this.staffLight.position.copy(stageScratchB);
       this.staffLight.intensity = 3.5 + 0.45 * Math.sin(t * 3.4);
-      for (let i = 0; i < this.orbMotes.length; i++) {
-        const m = this.orbMotes[i];
-        m.visible = !this.reduced;
-        if (m.visible) {
-          const a = t * (1.8 + 0.3 * i) + i * (Math.PI * 2 / this.orbMotes.length);
+      this.orbMoteMesh.visible = !this.reduced;
+      if (this.orbMoteMesh.visible) {
+        for (let i = 0; i < this.orbMoteCount; i++) {
+          const a = t * (1.8 + 0.3 * i) + i * (Math.PI * 2 / this.orbMoteCount);
           const rad = 0.20 + 0.05 * Math.sin(t * 2.3 + i);
-          m.position.set(
+          this.moteMatrix.makeTranslation(
             stageScratchB.x + Math.cos(a) * rad,
             stageScratchB.y + Math.sin(a * 1.4 + i) * 0.13,
             stageScratchB.z + Math.sin(a) * rad,
           );
+          this.orbMoteMesh.setMatrixAt(i, this.moteMatrix);
         }
+        this.orbMoteMesh.instanceMatrix.needsUpdate = true;
       }
     }
 
@@ -1747,6 +1960,8 @@ export class SanctuaryStage {
     }
     this.staffLight.removeFromParent();
     this.staffLight.dispose();
+    this.faceFill.removeFromParent();
+    this.faceFill.dispose();
     this.hemi.dispose();
     this.key.dispose();
     this.rim.dispose();

@@ -3,13 +3,13 @@ import type {
   DamageType, DeepReadonly, FloatingTextEvent, GameSettings, Rarity, RenderEntitySnapshot, RenderLootDropSnapshot,
   RenderProjectileSnapshot, RenderTelegraphSnapshot, RenderVfxEvent, WorldSnapshot,
 } from '../types/game';
-import { SpellLights } from './SceneManager';
+import { SpellLights, type TierProfile } from './SceneManager';
 import type { AssetLoader } from './AssetLoader';
 
 export const VFX_CAPS = Object.freeze({
   fullProjectiles: 180, streaks: 60, arcs: 64, rings: 48, bursts: 256, loot: 32, telegraphs: 96, masks: 64,
-  desktop: { points: 4096, smoke: 1536, billboards: 1024 },
-  mobile: { points: 1600, smoke: 640, billboards: 448 },
+  desktop: { points: 2048, smoke: 512, billboards: 640 },
+  mobile: { points: 768, smoke: 256, billboards: 320 },
 });
 export const VFX_TEXTURES = [
   'vfx_tex_fire_ember', 'vfx_tex_frost_crystal', 'vfx_tex_water_ripple', 'vfx_tex_lightning_arc',
@@ -297,7 +297,7 @@ const particleFragment = `
     bool mist=kind==5.;
     vec2 p=2.*vUv-1.;
     float n=fbm(p*1.7+vec2(seed*25.,seed*11.-uTime*(mist?.72:2.6)));
-    float f=fbm(p*3.2+n*1.65+vec2(seed*42.+uTime*.60,-uTime*2.0));
+    float f=noise2(p*3.2+n*1.65+vec2(seed*42.+uTime*.60,-uTime*2.0));
     vec2 warp=(vec2(n,f)-.5)*(mist?.26:kind==1.?.055:.24);
     vec2 sampleUv=vUv+warp;
     float spriteKind=kind;
@@ -309,21 +309,26 @@ const particleFragment = `
     float erosion=smoothstep(.10,.48,plasma+.42*f-.62*age*age);
     float heat=clamp(plasma+.16*(1.-age)-age*.66,0.,1.);
     vec3 core=tint(vC.x),mid=tint(vC.y),edge=tint(vC.z);
-    vec3 col=mix(edge,mid,smoothstep(.04,.50,heat));
-    col=mix(col,core,smoothstep(.48,.92,heat));
-    float texAlpha=kind>6.5 ? pow(max(0.,tex.a),1.25) : tex.a;
-    float body=max(texAlpha*.62,.82*pow(max(0.,1.-radius),1.85));
-    if(kind==1.){
-      float vein=exp(-abs(p.x+.054*p.y+.045*(f-.5))*21.);
-      float splinter=exp(-p.x*p.x*19.)*(1.-smoothstep(.52,.95,abs(p.y)));
-      body=max(.44*tex.a,splinter*(.54+.46*f)+vein*.58);
-      col=mix(col,core,.72*vein);
-    }
+    vec3 col=vec3(0.);
+    float body=0.;
     if(mist){
       col=mix(edge,mid,clamp(.24+.70*n+.24*f-age*.35,0.,1.));
       col=mix(col,core,.26*heat*heat);
       body=max(tex.a*.62,.48*plasma)*(.46+.56*f)*smoothstep(0.,.12,age+.03);
-    }else col*=.78+.68*pow(heat,2.2);
+    }else{
+      col=mix(edge,mid,smoothstep(.04,.50,heat));
+      col=mix(col,core,smoothstep(.48,.92,heat));
+      if(kind==1.){
+        float vein=exp(-abs(p.x+.054*p.y+.045*(f-.5))*21.);
+        float splinter=exp(-p.x*p.x*19.)*(1.-smoothstep(.52,.95,abs(p.y)));
+        body=max(.44*tex.a,splinter*(.54+.46*f)+vein*.58);
+        col=mix(col,core,.72*vein);
+      }else{
+        float texAlpha=kind>6.5 ? pow(max(0.,tex.a),1.25) : tex.a;
+        body=max(texAlpha*.62,.82*pow(max(0.,1.-radius),1.85));
+      }
+      col*=.78+.68*pow(heat,2.2);
+    }
     gl_FragColor=vec4(col,clamp(body*erosion*soft*vS.y*(1.-smoothstep(.30,1.,age)),0.,.95));
 `;
 
@@ -347,10 +352,13 @@ class ParticleField {
   private readonly draws: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>[] = [];
   private readonly cursor = [0, 0];
   private readonly capacities: number[];
+  private readonly slotExpiry: [Float32Array, Float32Array];
   private readonly until = [0, 0];
   private readonly spawnedLife = [0, 0];
   private readonly state: Record<string, THREE.IUniform>;
   private serial = 0;
+  private trimCounter = 0;
+  private smokeSizeScale = 1;
   private dirty = false;
   private first = true;
   private time = 0;
@@ -358,6 +366,7 @@ class ParticleField {
 
   constructor(scene: THREE.Scene, caps: typeof VFX_CAPS.desktop, uniforms: Record<string, THREE.IUniform>) {
     this.capacities = [caps.points, caps.smoke];
+    this.slotExpiry = [new Float32Array(caps.points), new Float32Array(caps.smoke)];
     this.rows = Math.ceil((caps.points + caps.smoke) / this.cols);
     this.stride = this.rows * this.cols * 4;
     this.spawn = floatMap(this.cols, this.rows * 5);
@@ -400,6 +409,10 @@ class ParticleField {
     }
   }
 
+  setSmokeSizeScale(scale: number) {
+    this.smokeSizeScale = scale;
+  }
+
   spawnAt(x: number, y: number, z: number, vx: number, vy: number, vz: number,
     drag: number, gravity: number, curlStrength: number, life: number, sizeStart: number, sizeEnd: number,
     colorCore: number, colorMid: number, colorEdge: number, texKind: number, spin: number, spinRate: number, alpha: number) {
@@ -407,13 +420,15 @@ class ParticleField {
     const index = this.cursor[k];
     this.cursor[k] = (index + 1) % this.capacities[k];
     this.spawnedLife[k] = Math.max(this.spawnedLife[k], life);
+    this.slotExpiry[k][index] = this.time + life;
     const i = 4 * (index + (k ? this.capacities[0] : 0)), row = this.stride;
     const a = this.spawn.floats;
+    const endSize = k === 1 ? sizeEnd * this.smokeSizeScale : sizeEnd;
     this.serial = 1 + this.serial % 8388607;
     a[i] = x; a[i+1] = y; a[i+2] = z; a[i+3] = this.serial;
     a[i+row] = vx; a[i+row+1] = vy; a[i+row+2] = vz; a[i+row+3] = spin;
     a[i+2*row] = drag; a[i+2*row+1] = gravity; a[i+2*row+2] = curlStrength; a[i+2*row+3] = life;
-    a[i+3*row] = sizeStart; a[i+3*row+1] = sizeEnd; a[i+3*row+2] = spinRate; a[i+3*row+3] = alpha;
+    a[i+3*row] = sizeStart; a[i+3*row+1] = endSize; a[i+3*row+2] = spinRate; a[i+3*row+3] = alpha;
     a[i+4*row] = colorCore; a[i+4*row+1] = colorMid; a[i+4*row+2] = colorEdge; a[i+4*row+3] = texKind;
     const g = this.draws[k].geometry;
     g.instanceCount = Math.max(g.instanceCount, index + 1);
@@ -424,6 +439,8 @@ class ParticleField {
     this.time += dt;
     const active = this.draws[0].visible || this.draws[1].visible;
     if (!this.dirty && (!dt || !active)) return;
+    const shouldTrim = ++this.trimCounter >= 15;
+    if (shouldTrim) this.trimCounter = 0;
     for (let i = 0; i < 2; i++) {
       if (this.spawnedLife[i]) this.until[i] = Math.max(this.until[i], this.time + this.spawnedLife[i]);
       this.spawnedLife[i] = 0;
@@ -432,6 +449,17 @@ class ParticleField {
       if (!draw.visible) {
         draw.geometry.instanceCount = 0;
         this.cursor[i] = 0;
+      } else if (shouldTrim && draw.geometry.instanceCount > 256) {
+        const expiry = this.slotExpiry[i];
+        let high = draw.geometry.instanceCount - 1;
+        while (high >= 0 && expiry[high] <= this.time) high--;
+        draw.geometry.instanceCount = high + 1;
+        if (high < 0) {
+          draw.visible = false;
+          this.cursor[i] = 0;
+        } else if (this.cursor[i] > high + 1 && expiry[0] <= this.time) {
+          this.cursor[i] = 0;
+        }
       }
     }
     // Advance the last live frame too. Otherwise the next emission could revive stale slots.
@@ -485,7 +513,10 @@ class ParticleField {
     this.first = true;
     this.dirty = false;
     this.time = 0;
+    this.trimCounter = 0;
     this.spawn.floats.fill(0);
+    this.slotExpiry[0].fill(0);
+    this.slotExpiry[1].fill(0);
     this.cursor.fill(0);
     this.until.fill(0);
     this.spawnedLife.fill(0);
@@ -856,6 +887,20 @@ const warningFragment = `
 `;
 
 const SIGIL = 4, RIPPLE = 5, HEX = 6, FRACTURE = 7, BLAST = 8, GRID = 9, PORTAL = 10, PETALS = 11, LOOT = 12, SCORCH = 17;
+// Lightweight depth-ignored perimeter ring exclusively for the extraction portal rim so
+// all 48 main ground decals stay Early-Z compatible without writing depth in fragment shaders.
+const portalRimFragment = `
+  void main(){
+    gl_FragColor=vec4(0.);
+    float r=vS.y;
+    vec2 p=vUv/r;
+    float d=length(p);
+    float aa=max(.003,fwidth(d));
+    if(d<.94 || d>1.) discard;
+    float rim=band(d-.975,.025,aa);
+    vec3 col=tint(vC.x);
+    gl_FragColor=vec4(col,rim*vC.y);
+`;
 const groundFragment = `
   float hex(vec2 p){p=abs(p);return max(p.x,dot(p,vec2(.5,.8660254)));}
   float honeycomb(vec2 p){
@@ -868,23 +913,25 @@ const groundFragment = `
     float k=vS.x,r=vS.y,t=vC.w;
     vec2 p=vUv/r;
     float d=length(p),a=atan(p.x,p.y),aa=max(.003,fwidth(d));
-    // Reveal only the exit perimeter through occluders. Never flatten the runes over the mage.
-    gl_FragDepth = k==10. && d>.955 ? 0. : gl_FragCoord.z;
     float stroke=max(.009,aa);
     float line=band(d-(1.-stroke),stroke,aa);
-    float sigil=texture2D(tRune,p*.5+.5).a;
-    float flow=fbm(p*3.6+vec2(.44,-.73)*uTime);
-    float light=.42*line+sigil*(.48+.36*flow);
+    float light=0.;
     vec3 col=tint(vC.x);
-    if(k==5.){
+    if(k<4.5){
+      float sigil=texture2D(tRune,p*.5+.5).a;
+      float flow=fbm(p*3.6+vec2(.44,-.73)*uTime);
+      light=.42*line+sigil*(.48+.36*flow);
+    }else if(k==5.){
       vec4 water=texture2D(tWater,p*.5+.5);
       light=water.a*.92+.36*line;
     }else if(k==6. || k==7.){
       // Delicate etched crystalline/thermal geometry with organic stone integration (zero coaster banding).
+      float sigil=texture2D(tRune,p*.5+.5).a;
       float outerHex=band(hex(p)-.84,.013,aa);
       float innerHex=band(hex(p)-.66,.008,aa)*.45;
       float radialFade=1.0-smoothstep(0.62,1.0,d);
       if(k==7.){
+        float flow=fbm(p*3.6+vec2(.44,-.73)*uTime);
         float crackGap=smoothstep(.04,.14,abs(sin(3.*a)));
         float fissures=exp(-abs(sin(3.0*a+0.35*flow))*18.0)*smoothstep(0.15,0.88,d);
         light=(crackGap*(outerHex+innerHex)+fissures*.68)*radialFade+.22*sigil*radialFade;
@@ -892,15 +939,19 @@ const groundFragment = `
         light=(outerHex+innerHex)*radialFade+.20*sigil*radialFade;
       }
     }else if(k==8.){
+      float flow=fbm(p*3.6+vec2(.44,-.73)*uTime);
       float wave=d+.055*(flow-.5)+.012*sin(a*16.+uTime*5.);
       float shock=exp(-abs(wave-.86)*32.);
       float centerFade=smoothstep(0.45,0.82,d);
       light=shock*(.78+.48*flow)*centerFade+.26*exp(-abs(wave-.72)*20.)*centerFade;
       col=mix(col,vec3(1.,.86,.56),.58*shock*flow);
     }else if(k==9.){
+      float sigil=texture2D(tRune,p*.5+.5).a;
+      float flow=fbm(p*3.6+vec2(.44,-.73)*uTime);
       float facet=abs(honeycomb(vUv*1.32)-.5);
       light=(.72*band(facet,.007,aa*r)+.18*exp(-18.*facet))*(.55+.55*flow)+.56*line+.10*sigil;
     }else if(k==10.){
+      float flow=fbm(p*3.6+vec2(.44,-.73)*uTime);
       float charge=1.-step(t,fract(.5-a/6.283185));
       float arc=band(d-.912,.019,aa)*charge;
       float spiral=fbm(turn(d*3.8-uTime*.61)*p*4.8+vec2(uTime*.24,-uTime*.48));
@@ -910,6 +961,7 @@ const groundFragment = `
       light=max(.86*line,arc)+(.56*runes+.28*corona+(.18+.10*t)*plasma)*smoothstep(.23,.72,d);
       col=mix(col,vec3(.22,.92,1.),clamp(arc+corona*.60+plasma*.30,0.,1.));
     }else if(k==11.){
+      float sigil=texture2D(tRune,p*.5+.5).a;
       float petal=.33+.58*pow(abs(cos(a*3.)),1.5);
       light=band(d-petal,.020,aa)+.50*band(d-petal*.74,.013,aa)+.36*sigil;
       col=mix(col,vec3(1.,.96,.86),d*.58);
@@ -934,7 +986,7 @@ const groundFragment = `
       if(k==13.)light+=band(length((p-vec2(0.,.62))*vec2(1.9,1.))-.28,.062,aa);
       if(k==14.)light+=band(abs(p.x)-.36-.25*p.y,.056,aa)*smoothstep(.3,.53,p.y);
       if(k==15.)light+=band(sin(a*6.),.075,aa*2.)*smoothstep(.22,.62,d);
-      if(k==16.)light+=band(abs(p.x)+abs(p.y)-.92,.042,aa)+.44*sigil;
+      if(k==16.)light+=band(abs(p.x)+abs(p.y)-.92,.042,aa)+.44*texture2D(tRune,p*.5+.5).a;
     }
     gl_FragColor=vec4(col,min(light,1.)*vC.y*(1.-smoothstep(1.-aa*.55,1.,d)));
 `;
@@ -1177,7 +1229,11 @@ class MaskLayers {
     for (const { mesh, params, edge } of this.layers.values()) {
       mesh.visible = mesh.count > 0;
       if (!mesh.visible) continue;
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16);
       mesh.instanceMatrix.needsUpdate = true;
+      mesh.instanceColor!.clearUpdateRanges();
+      mesh.instanceColor!.addUpdateRange(0, mesh.count * 3);
       mesh.instanceColor!.needsUpdate = true;
       params.clearUpdateRanges();
       params.addUpdateRange(0, mesh.count * 4);
@@ -1303,6 +1359,7 @@ export class VfxManager {
   private readonly velocity: Batch;
   private readonly arcs: Batch;
   private readonly rings: Batch;
+  private readonly portalRim: Batch;
   private readonly warnings: Batch;
   private readonly beams: Batch;
   private readonly batches: Batch[];
@@ -1315,17 +1372,21 @@ export class VfxManager {
   private readonly active = new Map<string, Burst>();
   private readonly current = new Map<string, RenderVfxEvent>();
   private readonly seen = new Set<RenderVfxEvent>();
+  private readonly arcSeen = new Set<string>();
+  private readonly shotPosScratch = { x: 0, y: 0, z: 0 };
   private readonly uniforms: Record<string, THREE.IUniform> = { uTime: { value: 0 }, uPixels: { value: 1 }, uWarningDpr: { value: 1 } };
   private t = 0;
   private lastTime = -1;
   private reduced = false;
+  private baseDensity = 1;
+  private tierDensityScale = 1;
   private density = 1;
   private completed = false;
 
   constructor(scene: THREE.Scene, textures: ReadonlyMap<string, THREE.Texture>,
     private readonly mobile: boolean, private readonly project: Project,
     private readonly shake: (amount: number, seconds: number) => void) {
-    this.density = mobile ? .4 : 1;
+    this.baseDensity = this.density = mobile ? .4 : 1;
     const caps = mobile ? VFX_CAPS.mobile : VFX_CAPS.desktop;
     const u = this.uniforms;
     ['tFire','tIce','tWater','tArc','tRune','tSmoke','tStar','tGlow'].forEach((name, i) => {
@@ -1346,9 +1407,10 @@ export class VfxManager {
     this.velocity = new Batch(scene, caps.billboards, 'vel_quad', u, velocityVertex, spriteFragment, 27);
     this.arcs = new Batch(scene, VFX_CAPS.arcs, 'arc_ribbon', u, ribbonVertex, ribbonFragment, 30, false, 16);
     this.rings = new Batch(scene, VFX_CAPS.rings, 'ground_rune', u, groundVertex, groundFragment, 16);
+    this.portalRim = new Batch(scene, 2, 'portal_rim', u, groundVertex, portalRimFragment, 95, false, 1, false, true);
     this.beams = new Batch(scene, 2 * VFX_CAPS.loot + 8, 'vert_beam', u, beamVertex, beamFragment, 20);
     this.warnings = new Batch(this.overlay, VFX_CAPS.telegraphs, 'warning', u, groundVertex, warningFragment, 100, true, 1, false, false);
-    this.batches = [this.points, this.smoke, this.velocity, this.arcs, this.rings, this.beams, this.threads, this.curtain];
+    this.batches = [this.points, this.smoke, this.velocity, this.arcs, this.rings, this.portalRim, this.beams, this.threads, this.curtain];
   }
 
   loadMasks(assets: AssetLoader) { return this.layers.load(assets); }
@@ -1359,8 +1421,15 @@ export class VfxManager {
   }
   applySettings(settings: DeepReadonly<GameSettings>) {
     this.reduced = settings.reducedMotion;
-    this.density = Math.min(this.mobile ? .4 : 1, settings.graphicsQuality === 'low' ? .35 :
+    this.baseDensity = Math.min(this.mobile ? .4 : 1, settings.graphicsQuality === 'low' ? .35 :
       settings.graphicsQuality === 'medium' ? .7 : 1) * (this.reduced ? .45 : 1);
+    this.density = this.baseDensity * this.tierDensityScale;
+  }
+
+  applyPerfTier(profile: TierProfile) {
+    this.tierDensityScale = profile.vfxDensityScale;
+    this.density = this.baseDensity * this.tierDensityScale;
+    this.particles.setSmokeSizeScale(profile.tier >= 1 ? 0.80 : 1.0);
   }
 
   private releaseBurst(slot: Burst) {
@@ -1469,8 +1538,9 @@ export class VfxManager {
       const kind = canonical(e.kind);
       if (kind === 'fusion_channel') continue;
       // Orbit positions and yaw are live collision samples, not persistent IDs.
-      const key = kind === 'core_orbitblades' ? 'orbit:' + orbit++ :
-        [kind, e.label, e.x, e.y, e.z, e.yaw, e.endX, e.endZ, e.element].join('|');
+      const key = kind === 'core_orbitblades' ? 'orbit:' + orbit++
+        : kind + '|' + (e.label ?? '') + '|' + e.x + '|' + e.y + '|' + e.z + '|' + e.yaw
+          + '|' + (e.endX ?? '') + '|' + (e.endZ ?? '') + '|' + (e.element ?? '');
       this.current.set(key, e);
     }
     for (const [key, slot] of this.active) {
@@ -1608,11 +1678,11 @@ export class VfxManager {
     if (!origin) return s;
     const t = clamp((this.lastTime - origin.born) / .09);
     const blend = t * t * (3 - 2 * t);
-    return {
-      x: origin.sx + (s.x - origin.sx) * blend,
-      y: origin.sy + (s.y - origin.sy) * blend,
-      z: origin.sz + (s.z - origin.sz) * blend,
-    };
+    const out = this.shotPosScratch;
+    out.x = origin.sx + (s.x - origin.sx) * blend;
+    out.y = origin.sy + (s.y - origin.sy) * blend;
+    out.z = origin.sz + (s.z - origin.sz) * blend;
+    return out;
   }
 
   private projectile(s: RenderProjectileSnapshot, full: boolean) {
@@ -1717,7 +1787,10 @@ export class VfxManager {
     this.lights.offer(x, 2.45 + .65 * p, z, p > .8 ? 0xffdf91 : 0x38c9e8, 20 + 6 * p + flare * 2, 8, 100);
     // Only the ground pass draws the exact interaction rim and progress sweep.
     const spinRate = .43 + 1.6 * p;
-    this.rings.push(x, .05, z, r, 0, 0, 0, 0, PORTAL, p, 0, 0, p ? GOLD : 0x38c9e8, .79);
+    const portalColor = p ? GOLD : 0x38c9e8;
+    this.rings.push(x, .05, z, r, 0, 0, 0, 0, PORTAL, p, 0, 0, portalColor, .79);
+    // Dedicated 1-instance overlay rim keeps the exit perimeter visible behind pillars while preserving Early-Z.
+    this.portalRim.push(x, .05, z, r, 0, 0, 0, 0, PORTAL, p, 0, 0, portalColor, .79);
     this.rings.push(x, .24, z, r * .79, this.t * spinRate, 0, 0, 0, SIGIL, 0, 0, 0, 0xffb344, .48);
     this.rings.push(x, .52, z, r * .55, -this.t * (spinRate * 1.45), 0, 0, 0, SIGIL, 0, 0, 0, 0x38c9e8, .42);
     const n = this.mobile ? 14 : 24;
@@ -2041,7 +2114,8 @@ export class VfxManager {
     if (!ids?.length) return;
     const limit = fork ? 3 : 5;
     let count = 0;
-    const seen = new Set<string>();
+    const seen = this.arcSeen;
+    seen.clear();
     for (const uid of ids) {
       if (seen.has(uid)) continue;
       seen.add(uid);

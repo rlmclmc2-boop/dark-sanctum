@@ -158,8 +158,14 @@ export class CombatEngine {
         this.endCharge(uid);
         continue;
       }
+      const a = state.auras;
       if ((state.frozen && state.frozen.expiry <= now)
-        || Object.values(state.auras).some(g => g.expiry <= now)) this.publish(unit, expireElements(state, now));
+        || (a.fire && a.fire.expiry <= now)
+        || (a.water && a.water.expiry <= now)
+        || (a.ice && a.ice.expiry <= now)
+        || (a.lightning && a.lightning.expiry <= now)) {
+        this.publish(unit, expireElements(state, now));
+      }
     }
   }
 
