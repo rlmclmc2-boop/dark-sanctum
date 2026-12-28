@@ -37,7 +37,7 @@ export const CORE_SPELLS: readonly CoreDef[] = [
 export const TRIGGERS: readonly TriggerDef[] = [
   { kind: 'trigger', id: 'trig_hit', name: '直接命中', chance: 0.35, icd: 0.25, multiplier: 1, origin: 'hit' },
   { kind: 'trigger', id: 'trig_crit', name: '暴击', chance: 1, icd: 0.18, multiplier: 1.2, origin: 'crit' },
-  { kind: 'trigger', id: 'trig_reaction', name: '创建反应', chance: 1, icd: 0.2, multiplier: 1.1, origin: 'reaction' },
+  { kind: 'trigger', id: 'trig_reaction', name: '元素反应', chance: 1, icd: 0.2, multiplier: 1.1, origin: 'reaction' },
   { kind: 'trigger', id: 'trig_kill', name: '击杀', chance: 1, icd: 0.15, multiplier: 1.25, origin: 'death' },
   { kind: 'trigger', id: 'trig_minion', name: '仆从攻击', chance: 1, icd: 0.25, multiplier: 1,
     origin: 'firstTarget', everyAttacks: 3, orCritical: true },

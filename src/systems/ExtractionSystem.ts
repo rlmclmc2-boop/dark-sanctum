@@ -49,10 +49,10 @@ export function startRaid(save: SaveDataV2, departure: Departure): RaidTransitio
   const { raidId, seed, arena, torment } = departure;
   ensure(!save.activeRaid && raidId.trim() && save.lastSettlement?.raidId !== raidId &&
     Number.isSafeInteger(seed) && seed >= 0 && Object.hasOwn(ARENAS,arena) && Number.isInteger(torment)
-    && torment >= 1 && torment <= save.permanent.highestTorment, '出征目标或局次无效');
+    && torment >= 1 && torment <= save.permanent.highestTorment, '当前无法出征，请核对战场和难度');
   const next = structuredClone(save);
   const p = next.permanent;
-  ensure(!p.pending.length && p.unlockedPets.includes(p.selectedPetId), '请先整理待领物品或选择已解锁宠物');
+  ensure(!p.pending.length && p.unlockedPets.includes(p.selectedPetId), '请先领完待领物品，选好已解锁的宠物');
   checkStarter(p);
   const raid: ActiveRaidState = {
     raidId, seed, startRevision: save.revision, arena, torment, petId: p.selectedPetId, seq: 0,
@@ -60,7 +60,7 @@ export function startRaid(save: SaveDataV2, departure: Departure): RaidTransitio
   };
   for (const [slot, uid] of Object.entries(p.loadout)) {
     const index = p.stash.findIndex(i => i.uid === uid);
-    ensure(index >= 0, '携入物不存在');
+    ensure(index >= 0, '找不到携入装备，请重新选择');
     raid.bringIn.push({ slot: slot as keyof typeof p.loadout, item: p.stash.splice(index,1)[0] });
   }
   next.activeRaid = raid;
@@ -81,11 +81,11 @@ export function bagCapacity(save: SaveDataV2) {
 export function validateRun(save: SaveDataV2, run: VolatileRaid) {
   const raid = save.activeRaid;
   ensure(raid && run.raidId === raid.raidId && run.seq === raid.seq && Number.isSafeInteger(run.tick) && run.tick >= raid.volatileCheckpoint.tick
-    && Number.isFinite(run.hp) && bagUsed(raid,run) <= bagCapacity(save), '局内状态已失效');
+    && Number.isFinite(run.hp) && bagUsed(raid,run) <= bagCapacity(save), '无法核实本次出征记录');
   const seen = new Set([...save.permanent.stash,...save.permanent.pending,...raid.bringIn.map(b=>b.item),
     ...raid.protected.map(b=>b.item)].map(i=>i.uid));
   for (const item of run.items) {
-    ensure(isValidItem(item) && !isSpecial(item.rarity) && !item.foundry && !seen.has(item.uid), '易失物品重复或不合法');
+    ensure(isValidItem(item) && !isSpecial(item.rarity) && !item.foundry && !seen.has(item.uid), '无法核实行囊中的战利品');
     seen.add(item.uid);
   }
   if (run.escort) {
@@ -94,7 +94,7 @@ export function validateRun(save: SaveDataV2, run: VolatileRaid) {
       && Number.isSafeInteger(dueTick) && dueTick >= PET_DEFS[raid.petId].escortTicks
       && dueTick - run.tick <= PET_DEFS[raid.petId].escortTicks
       && uids.length >= 1 && uids.length <= PET_DEFS[raid.petId].escortSlots && new Set(uids).size === uids.length
-      && uids.every(uid => run.items.some(i => i.uid === uid) && !Object.values(run.equipped).includes(uid)), '护送状态无效');
+      && uids.every(uid => run.items.some(i => i.uid === uid) && !Object.values(run.equipped).includes(uid)), '无法核实护送进度');
   }
   return { raid, seen };
 }
@@ -113,7 +113,7 @@ export function changeProtection(state: RaidTransition, action: ProtectionAction
   const free = () => bagUsed(raid,run) < bagCapacity(save);
   const available = (uid: string) => {
     const item = run.items.find(i => i.uid === uid);
-    ensure(item && !Object.values(run.equipped).includes(uid) && !run.escort?.uids.includes(uid), '物品已穿戴、护送中或不在行囊');
+    ensure(item && !Object.values(run.equipped).includes(uid) && !run.escort?.uids.includes(uid), '装备已穿戴、正在护送或不在行囊中');
     return item;
   };
   let persistent = true;
@@ -121,10 +121,10 @@ export function changeProtection(state: RaidTransition, action: ProtectionAction
   switch (action.kind) {
     case 'pickup': {
       const item = structuredClone(action.item);
-      ensure(isValidItem(item) && !seen.has(item.uid) && !item.foundry, '掉落已领取或无效');
+      ensure(isValidItem(item) && !seen.has(item.uid) && !item.foundry, '这件装备已无法拾取');
       if (action.replaceUid !== undefined) {
         displaced = available(action.replaceUid);
-        ensure(!free() && !displaced.locked, '换出物已锁定或行囊尚有空位');
+        ensure(!free() && !displaced.locked, '要换出的装备已锁定，或行囊仍有空位');
         run.items.splice(run.items.indexOf(displaced),1);
       }
       ensure(free(), '行囊已满');
@@ -138,7 +138,7 @@ export function changeProtection(state: RaidTransition, action: ProtectionAction
       break;
     }
     case 'bagStore': {
-      ensure(raid.petId === 'pet-2' && !raid.protected.some(b => b.reason === 'bag'), '安全袋不可用');
+      ensure(raid.petId === 'pet-2' && !raid.protected.some(b => b.reason === 'bag'), '当前无法使用安全袋');
       const item = available(action.uid);
       run.items.splice(run.items.indexOf(item),1);
       raid.protected.push({ reason: 'bag', item });
@@ -154,14 +154,14 @@ export function changeProtection(state: RaidTransition, action: ProtectionAction
       const { uids } = action;
       const pet = PET_DEFS[raid.petId];
       ensure(!run.escort && !raid.protected.some(b => b.reason === 'escort') && Array.isArray(uids)
-        && uids.length > 0 && uids.length <= pet.escortSlots && new Set(uids).size === uids.length, '护送不可用');
+        && uids.length > 0 && uids.length <= pet.escortSlots && new Set(uids).size === uids.length, '当前无法安排护送');
       uids.forEach(available);
       run.escort = { uids: [...uids], dueTick: run.tick + pet.escortTicks };
       persistent = false;
       break;
     }
     case 'completeEscort': {
-      ensure(!action.playerDead && run.escort && run.tick === run.escort.dueTick, '护送未完成或已失效');
+      ensure(!action.playerDead && run.escort && run.tick === run.escort.dueTick, '未能确认护送完成');
       const removed = new Set(run.escort.uids);
       for (const item of run.items) if (removed.has(item.uid))
         raid.protected.push({ reason: 'escort', item, completedTick: run.tick });
@@ -255,7 +255,7 @@ export function settleRaid(save: SaveDataV2, raidId: string, input: SettlementIn
       && progress.firstCycleBosses.every(n => progress.allBossesDefeated.includes(n)), '战果无效');
     gained.push(...structuredClone(run.items));
     ensure(run.currency.embers === 0 && Object.keys(run.currency).length === 4
-      && Object.keys(currency).every(key=>Object.hasOwn(run.currency,key)), '易失货币无效');
+      && Object.keys(currency).every(key=>Object.hasOwn(run.currency,key)), '无法核实本局拾取的货币');
     adjust(currency,run.currency);
     adjust(p.currency,currency);
     a.kills += progress.kills;

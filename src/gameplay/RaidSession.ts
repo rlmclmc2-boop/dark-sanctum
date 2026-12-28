@@ -137,11 +137,11 @@ export class RaidSession {
         const map: Record<string, [string, DamageType]> = {
           vaporize: ['蒸发 ×' + amp, attackType === 'fire' || attackType === 'water' ? attackType : 'water'],
           melt: ['融化 ×' + amp, 'fire'],
-          melt_shatter: ['融化碎冰 ×' + amp, 'fire'],
+          melt_shatter: ['碎冰 融化 ×' + amp, 'fire'],
           freeze: [unit.kind === 'boss' || unit.kind === 'part' ? '冻结转易伤' : '冻结', 'ice'],
           shatter: ['碎冰', 'ice'],
           electro_charged: ['感电连锁', 'lightning'],
-          overload: ['超载爆退', 'fire'],
+          overload: ['超载爆炸', 'fire'],
           superconduct: ['超导破甲', 'ice'],
         };
         const entry = map[reaction];
@@ -210,7 +210,7 @@ export class RaidSession {
     const owned = [...this.run.links.flatMap(link => link.slots), ...this.run.pool];
     const compiled = compileLinks(links, this.stats.rules, { capacities: this.run.links.map(l => l.capacity),
       owned, previous: this.vm.compiled, stats: this.stats.combat });
-    ensure(compiled.ok, '法阵编排无效');
+    ensure(compiled.ok, '法阵未更改，请检查各格搭配');
     const used = new Set(links.flatMap(l => l.slots.map(m => m.uid)));
     this.run.links = links;
     this.run.pool = owned.filter(m => !used.has(m.uid));
@@ -357,7 +357,7 @@ export class RaidSession {
     if (hit.killed && unit.faction === 'enemy') {
       this.horde.killed(unit, owner.faction === 'ally', this.run.tick);
       if (unit.kind === 'boss') {
-        this.text(unit, 'break', 0, 0, null, false, 0, { recipeLabel: owner.faction === 'ally' ? '首领击败' : '首领倒下' });
+        this.text(unit, 'break', 0, 0, null, false, 0, { recipeLabel: owner.faction === 'ally' ? '击败首领' : '首领倒下' });
         this.engine?.audio?.playCue?.('boss_defeat', { pan: this.panFor(unit.positionXZ) });
       }
       this.killWindow.push(this.run.tick);
@@ -419,11 +419,11 @@ export class RaidSession {
   queueBlink() {
     if (!this.run.blinkCharges) {
       this.rejectBlink('no_charge');
-      throw new RangeError('闪现层数不足');
+      throw new RangeError('闪现正在充能');
     }
     const to = blinkDestination(this.layout, this.player.positionXZ, this.player.radius, this.direction, this.lastMoveDir);
     if (!to) this.rejectBlink('blocked');
-    ensure(!this.pendingBlink && to, '前方有障碍或闪现尚未完成');
+    ensure(!this.pendingBlink && to, '前方受阻或上次闪现尚未结束');
     this.pendingBlink = to;
   }
 

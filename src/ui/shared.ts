@@ -64,9 +64,9 @@ const rarity = { white: '普通', green: '精良', blue: '稀有', gold: '传奇
 const stats: Record<StatKey, string> = {
   maxHp: '生命上限', spellPower: '法强', armor: '护甲', moveSpeed: '移动速度', castSpeed: '施法速度',
   critChance: '暴击率', critDamage: '暴击伤害', cooldownReduction: '冷却缩减', lifesteal: '生命汲取',
-  areaBonus: '范围加成', projectileCount: '弹体数', chainCount: '连锁次数', pierceCount: '穿透次数',
+  areaBonus: '面积加成', projectileCount: '主弹数', chainCount: '连锁次数', pierceCount: '穿透次数',
   splitCount: '分裂数', maxMinions: '军团上限', minionDamage: '仆从伤害', minionHp: '仆从生命',
-  elementalMastery: '元素精通', triggerChance: '触发概率', triggerCdr: '触发冷却缩减',
+  elementalMastery: '元素精通', triggerChance: '命中触发率', triggerCdr: '触发冷却缩减',
 };
 export const slotName = (slot: EquipSlot | EquipVisualSlot) => slots[slot];
 export const rarityName = (r: Rarity) => rarity[r];
@@ -103,7 +103,7 @@ export function itemFlags(item: DeepReadonly<EquipmentItem>) {
   const flags = el('span', 'ds-flags');
   if (item.locked) flags.append(el('span', '', icon('lock'), '已锁定'));
   if (item.rarity === 'gold' || item.rarity === 'rainbow') flags.append(el('span', '', icon('soul'), '已魂绑'));
-  if (item.unextracted) flags.append(el('span', 'ds-warning', icon('door'), '未撤出 回收一成'));
+  if (item.unextracted) flags.append(el('span', 'ds-warning', icon('door'), '未撤出　回收收益仅一成'));
   return flags;
 }
 
@@ -216,7 +216,7 @@ export function assetImage(id: string, alt: string) {
     if (!img.isConnected) return;
     const panel = img.closest('.ds-column, [role="dialog"]') ?? img.parentElement;
     if (!panel || panel.querySelector('.ds-image-retry')) return;
-    panel.prepend(button('图像加载失败，重试', () => {
+    panel.prepend(button('重新加载图片', () => {
       images = undefined;
       panel.querySelector('.ds-image-retry')?.remove();
       panel.querySelectorAll<HTMLImageElement>('img.ds-asset').forEach(node => {

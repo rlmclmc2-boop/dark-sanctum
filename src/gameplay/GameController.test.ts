@@ -485,7 +485,7 @@ it('distinguishes a destroyed seal, stagger and a real boss kill on the floating
   raid.run.tick += 240;
   raid.horde.poise(boss, 100, raid.run.tick);
   raid['hit'](owner, boss, 100000, 'fire', false);
-  expect(text.filter(t => t.kind === 'break').map(t => t.recipeLabel)).toEqual(['封印石卫已破坏', '首领破韧', '首领击败']);
+  expect(text.filter(t => t.kind === 'break').map(t => t.recipeLabel)).toEqual(['封印石卫已破坏', '首领破韧', '击败首领']);
   await game.dispose();
 });
 

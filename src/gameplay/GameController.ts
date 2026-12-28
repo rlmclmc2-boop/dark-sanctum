@@ -142,17 +142,17 @@ export class GameController implements GameCommandDispatch {
       requestId: command?.requestId ?? '', revision: this.save?.revision ?? 0, ok, reason, value,
     });
     if (this.disposed || this.away || this.graphicsPause || !command)
-      return reply(false, '请求已过期或当前状态不允许');
+      return reply(false, '此时无法操作，请核对后重试');
     const authorization = this.authorization(command.kind);
     const noCharge = command.kind === 'blink' && authorization.run?.blinkCharges === 0;
     if (!authorizeCommand(authorization, command) &&
         !(noCharge && authorizeCommand({ ...authorization, run: { ...authorization.run!, blinkCharges: 1 } }, command)))
-      return reply(false, '请求已过期或当前状态不允许');
+      return reply(false, '此时无法操作，请核对后重试');
     // Locally generated pointer events are ordered. Remember one cursor instead of retaining every motion.
     if (command.kind !== 'retry' && command.kind !== 'inspect' && command.kind !== 'previewVolume') {
       if (command.requestId.startsWith(this.sessionId + '/')) {
         if (command.requestId !== this.sessionId + '/' + (this.inputSequence + 1))
-          return reply(false, '输入已过期');
+          return reply(false, '操作已失效，请重试');
         this.inputSequence++;
       } else this.processed.add(command.requestId);
     }
@@ -282,7 +282,7 @@ export class GameController implements GameCommandDispatch {
           });
       case 'swap': case 'retryPickup': {
         const drop = raid.loot.getItem(p.uid as string);
-        ensure(drop, '掉落已失效');
+        ensure(drop, '这件装备已不在地上');
         if (kind === 'retryPickup' && this.full()) {
           raid.loot.candidate = drop;
           this.transition('fullBag');
@@ -346,7 +346,7 @@ export class GameController implements GameCommandDispatch {
   private protect(id: string, submit: () => unknown, after: () => void) {
     return this.write(!!submit(), () => {
       const receipt = this.store.confirmedProtection;
-      ensure(receipt && receipt.requestId === id, '保护回执不匹配');
+      ensure(receipt && receipt.requestId === id, '未能确认装备的保护状态');
       this.raid!.run = receipt.run;
       after();
     });
@@ -403,7 +403,7 @@ export class GameController implements GameCommandDispatch {
 
   private automatic(ok: boolean) {
     if (!ok && !this.store.pendingRequestId && !this.store.readOnly) {
-      this.notice(this.store.reason || '未能核对战场记录', true);
+      this.notice(this.store.reason || '无法核实本次出征记录', true);
       this.transition('fault');
     }
   }
@@ -424,7 +424,7 @@ export class GameController implements GameCommandDispatch {
     else if (pet) raid.collectLoose(pet);
     if (raid.run.escort?.dueTick === raid.run.tick) {
       const id = this.id();
-      if (!this.protect(id, () => this.store.recordEscortComplete(raid.run.raidId, id), () => this.notice('护送完成'))) {
+      if (!this.protect(id, () => this.store.recordEscortComplete(raid.run.raidId, id), () => this.notice('护送完成，装备已受保护'))) {
         this.continueTick(() => this.finishTick());
         return;
       }

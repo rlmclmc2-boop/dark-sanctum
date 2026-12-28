@@ -23,7 +23,7 @@ export function adjust(wallet: Currency, delta: Partial<Currency>, sign: 1 | -1 
   for (const key of Object.keys(wallet) as (keyof Currency)[]) {
     const amount = delta[key] ?? 0;
     const next = wallet[key] + amount * sign;
-    ensure(Number.isSafeInteger(amount) && amount >= 0 && Number.isSafeInteger(next) && next >= 0, '余额不足或超出范围');
+    ensure(Number.isSafeInteger(amount) && amount >= 0 && Number.isSafeInteger(next) && next >= 0, '余额不足或已超上限');
     wallet[key] = next;
   }
 }
@@ -35,17 +35,17 @@ export function checkEquipment(loadout: Equipment, items: readonly EquipmentItem
   for (const [key, uid] of Object.entries(loadout)) {
     const slot = key as EquipSlot;
     const item = items.find(i => i.uid === uid);
-    ensure(EQUIP_SLOTS.includes(slot) && item && item.slot === slotFor(slot) && !selected.includes(item), '装备位置或归属错误');
+    ensure(EQUIP_SLOTS.includes(slot) && item && item.slot === slotFor(slot) && !selected.includes(item), '请重新选择装备和对应部位');
     if (soul !== undefined) ensure(isSpecial(item.rarity), '仅传奇与神话可以携入');
     if (item.legendaryId) {
-      ensure(!rules[item.legendaryId], '不能重复装备同名规则');
+      ensure(!rules[item.legendaryId], '同名传奇或神话只能装备一件');
       rules[item.legendaryId] = true;
     }
     selected.push(item);
     cost += item.rarity === 'rainbow' ? 3 : 2;
   }
   if (soul !== undefined) ensure(Number.isInteger(soul) && soul >= 0 && soul <= 2 &&
-    selected.length <= (soul ? 2 : 1) && cost <= 3 + soul, '携行件数或魂点超限');
+    selected.length <= (soul ? 2 : 1) && cost <= 3 + soul, '携入件数或魂点超出上限');
   return { selected, rules, cost };
 }
 
@@ -79,17 +79,17 @@ export function checkStarter(p: PermanentState, savedItems: readonly EquipmentIt
   const size = p.meta.links ?? 0;
   ensure(Array.isArray(p.starter) && p.starter.length === (size === 2 ? 5 : 4)
     && p.starter.every(c => c.capacity === (size ? 4 : 3) && Array.isArray(c.slots))
-    && Array.isArray(p.starterPool), '法阵容量不符');
+    && Array.isArray(p.starterPool), '法阵格数不符，请重新编排');
   const modules = [...p.starter.flatMap(c => c.slots), ...p.starterPool];
   ensure(modules.length >= 1 && modules.length <= 1 + (p.meta.starter ?? 0)
     && modules.every(m => isModuleInstance(m) && MODULE_BY_ID[m.id].kind !== 'modifier')
-    && new Set(modules.map(m => m.uid)).size === modules.length, '起手模块或自选数量无效');
+    && new Set(modules.map(m => m.uid)).size === modules.length, '请检查起手模块和自选名额');
   const first = p.starter[0].slots[0];
   if (first?.uid !== FIXED_STARTER.uid || first.id !== FIXED_STARTER.id) {
     ensure(allowLegacyRepair === true, STARTER_LOCK_REASON);
     restoreFixedStarter(p, modules, rules);
   } else {
-    ensure(compileLinks(p.starter, rules, { lockedRootUid: FIXED_STARTER.uid }).ok, '起手法阵无效');
+    ensure(compileLinks(p.starter, rules, { lockedRootUid: FIXED_STARTER.uid }).ok, '请重新编排起手法阵');
   }
   return rules;
 }
@@ -130,14 +130,14 @@ export function sanctuaryCommand(request: SanctuaryRequest): SanctuaryAction {
   if (request.kind !== 'claim') return request;
   const { id } = request;
   if (typeof id === 'number') {
-    ensure(Number.isSafeInteger(id), '成就编号无效');
+    ensure(Number.isSafeInteger(id), '请重新选择要领取的奖励');
     return { kind:'claim',id:String(id) };
   }
   return { kind:'claim',id };
 }
 
 export function sanctuaryAction(save: SaveDataV2, action: SanctuaryAction, rng?: () => number): SaveDataV2 {
-  ensure(!save.activeRaid, '出征期间圣所业务冻结');
+  ensure(!save.activeRaid, '返回圣所后才能操作');
   const next = structuredClone(save);
   const p = next.permanent;
   const a = p.achievements;
@@ -151,13 +151,13 @@ export function sanctuaryAction(save: SaveDataV2, action: SanctuaryAction, rng?:
   switch (action.kind) {
     case 'buyNode': {
       const id = action.id;
-      ensure(isScalarId(id) && Object.hasOwn(META_NODES, id), '星图节点无效或已满级');
+      ensure(isScalarId(id) && Object.hasOwn(META_NODES, id), '此节点已满级或暂不可升级');
       const level = p.meta[id] ?? 0;
       const price = nodeCost(id, level);
-      ensure(price, '星图节点无效或已满级');
+      ensure(price, '此节点已满级或暂不可升级');
       const tier = META_NODES[id].tier;
-      ensure(tier !== 'forbidden' || p.highestTorment >= 3, '尚未解锁折磨三');
-      ensure(tier !== 'paragon' || a.extracted.some(e => e.torment === 6), '尚未在折磨六撤离');
+      ensure(tier !== 'forbidden' || p.highestTorment >= 3, '请先解锁折磨 III');
+      ensure(tier !== 'paragon' || a.extracted.some(e => e.torment === 6), '请先在折磨 VI 成功撤离');
       pay(price);
       p.meta[id] = level + 1;
       if (id === 'links') {
@@ -167,7 +167,7 @@ export function sanctuaryAction(save: SaveDataV2, action: SanctuaryAction, rng?:
       break;
     }
     case 'unlockPet':
-      ensure(isScalarId(action.id) && Object.hasOwn(PET_DEFS,action.id) && !p.unlockedPets.includes(action.id), '宠物无效或已解锁');
+      ensure(isScalarId(action.id) && Object.hasOwn(PET_DEFS,action.id) && !p.unlockedPets.includes(action.id), '这只宠物已解锁或暂不可选');
       pay(PET_DEFS[action.id].cost);
       p.unlockedPets.push(action.id);
       break;
@@ -176,27 +176,27 @@ export function sanctuaryAction(save: SaveDataV2, action: SanctuaryAction, rng?:
       p.selectedPetId = action.id;
       break;
     case 'claim': {
-      ensure(isScalarId(action.id), '成就编号无效');
+      ensure(isScalarId(action.id), '请重新选择要领取的奖励');
       const d = ACHIEVEMENTS.find(c => String(c.id) === action.id);
-      ensure(d && a.earned.includes(d.id) && !a.claimed.includes(d.id), '成就未达成或已领取');
+      ensure(d && a.earned.includes(d.id) && !a.claimed.includes(d.id), '纪事尚未达成或奖励已领取');
       adjust(p.currency,d.reward);
       a.claimed.push(d.id);
       break;
     }
     case 'claimPending': {
-      ensure(isScalarId(action.uid), '待领物品无效或仓库已满');
+      ensure(isScalarId(action.uid), '物品已不在待领列表或仓库已满');
       const index = p.pending.findIndex(i => i.uid === action.uid);
-      ensure(index >= 0 && p.stash.length < STASH_CAPACITY, '待领物品无效或仓库已满');
+      ensure(index >= 0 && p.stash.length < STASH_CAPACITY, '物品已不在待领列表或仓库已满');
       p.stash.push(...p.pending.splice(index,1));
       break;
     }
     case 'equip':
-      ensure(isScalarId(action.slot) && EQUIP_SLOTS.includes(action.slot), '装备位置或归属错误');
+      ensure(isScalarId(action.slot) && EQUIP_SLOTS.includes(action.slot), '请重新选择装备和对应部位');
       owned(action.uid);
       p.loadout[action.slot] = action.uid;
       break;
     case 'unequip':
-      ensure(isScalarId(action.slot) && EQUIP_SLOTS.includes(action.slot) && Object.hasOwn(p.loadout,action.slot), '该位置没有装备');
+      ensure(isScalarId(action.slot) && EQUIP_SLOTS.includes(action.slot) && Object.hasOwn(p.loadout,action.slot), '此处尚未穿戴装备');
       delete p.loadout[action.slot];
       break;
     case 'editLinks':
@@ -204,12 +204,12 @@ export function sanctuaryAction(save: SaveDataV2, action: SanctuaryAction, rng?:
       p.starterPool = structuredClone(action.pool);
       break;
     case 'lock':
-      ensure(typeof action.locked === 'boolean', '锁定设置无效');
+      ensure(typeof action.locked === 'boolean', '无法更改装备锁定状态');
       owned(action.uid).locked = action.locked;
       break;
     case 'enhance': {
       const item = owned(action.uid);
-      ensure(!item.locked && item.rank < 12, '物品已锁定或强化已满');
+      ensure(!item.locked && item.rank < 12, '装备已锁定或强化已满级');
       pay(ENHANCE_COSTS[item.rank + 1]);
       item.rank++;
       break;
@@ -218,14 +218,14 @@ export function sanctuaryAction(save: SaveDataV2, action: SanctuaryAction, rng?:
       const item = owned(action.uid);
       ensure(p.meta.reforge && !item.locked && item.rarity !== 'white' && item.rarity !== 'green'
         && item.affixes.length >= 2 && Number.isInteger(action.index) && action.index >= 0
-        && action.index < item.affixes.length && rng, '无法锁定该词条重铸');
+        && action.index < item.affixes.length && rng, '重铸时无法保留此词条');
       pay(REFORGE_COSTS[item.rarity]);
       p.stash[p.stash.indexOf(item)] = reforgeItem(item,action.index,rng);
       break;
     }
     case 'gamble': {
       ensure(p.stash.length < STASH_CAPACITY && isScalarId(action.slot) && VISUAL_SLOTS.includes(action.slot) && isScalarId(action.uid)
-        && ![...p.stash,...p.pending].some(i => i.uid === action.uid) && rng, '赌博部位或仓库位置无效');
+        && ![...p.stash,...p.pending].some(i => i.uid === action.uid) && rng, '请检查所选部位和仓库空位');
       pay(GAMBLE_COST);
       const item = gambleItem(action.slot,p.highestTorment,action.uid,rng);
       p.stash.push(item);
@@ -234,11 +234,11 @@ export function sanctuaryAction(save: SaveDataV2, action: SanctuaryAction, rng?:
     }
     case 'salvage': {
       const { uids } = action;
-      ensure(Array.isArray(uids) && uids.length > 0 && uids.every(isScalarId) && new Set(uids).size === uids.length, '回收列表无效');
+      ensure(Array.isArray(uids) && uids.length > 0 && uids.every(isScalarId) && new Set(uids).size === uids.length, '请重新选择要回收的装备');
       for (const uid of uids) {
         const item = owned(uid);
-        ensure(!item.locked && !Object.values(p.loadout).includes(uid), '已穿戴或锁定物品不能回收');
-        ensure(!isSpecial(item.rarity) || (uids.length === 1 && action.confirmed === true), '传奇和神话须逐件确认');
+        ensure(!item.locked && !Object.values(p.loadout).includes(uid), '已穿戴或锁定的装备无法回收');
+        ensure(!isSpecial(item.rarity) || (uids.length === 1 && action.confirmed === true), '传奇和神话须逐件确认回收');
         const { shardFifths, ...reward } = getSalvageYield(item);
         p.shardFifths += shardFifths;
         adjust(p.currency,{ ...reward, shards: reward.shards + Math.floor(p.shardFifths / 5) });

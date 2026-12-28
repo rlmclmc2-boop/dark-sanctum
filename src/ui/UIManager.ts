@@ -41,10 +41,10 @@ interface Pending {
 interface Frame { hud: HudSnapshot; view?: UIProjection; world?: WorldSnapshot | null }
 const accepted: Partial<Record<CommandKind, string>> = {
   settings: '设置已保存', equip: '装备已穿戴', unequip: '装备已卸下', unlockPet: '宠物已解锁', pet: '出征宠物已更新',
-  editLinks: '法阵编排已生效', lock: '装备锁定状态已更新', claimPending: '装备已入仓', buyNode: '星图节点已升级',
-  enhance: '强化成功', salvage: '回收完成', reforge: '重铸完成，已保留锁定词条', gamble: '定向赌博完成',
-  claim: '已领取纪事奖励', bagStore: '已移入安全袋，阵亡后仍保留', bagTake: '已取回装备，安全袋保护已解除',
-  escort: '护送已开始，继续战斗满 10 秒后送达', swap: '已交换，换出的装备留在脚下', recover: '备份已恢复', newSave: '已新建存档',
+  editLinks: '法阵已生效', lock: '已更改装备锁定状态', claimPending: '装备已入仓', buyNode: '星图节点已升级',
+  enhance: '强化成功', salvage: '回收完成', reforge: '重铸完成，锁定词条不变', gamble: '定向赌博完成',
+  claim: '已领取纪事奖励', bagStore: '已移入安全袋，阵亡后仍保留', bagTake: '已取回装备，阵亡时会失去',
+  escort: '护送已开始，继续战斗满 10 秒后送达', swap: '已换入，原装备留在地上', recover: '备份已恢复', newSave: '已新建存档',
 };
 const controls = 'button:not(:disabled),select:not(:disabled),input:not(:disabled),[tabindex="0"]';
 const scrollables = '[data-scroll],.ds-work,.ds-pair,.ds-scroll,.ds-summary';
@@ -60,7 +60,7 @@ export function salvageWarning(uids: unknown, stash: readonly DeepReadonly<Equip
   if (!Array.isArray(uids)) return '';
   const requested = new Set(uids);
   const enhanced = stash.filter(item => requested.has(item.uid) && item.rank > 0);
-  return enhanced.length ? `将永久销毁 ${enhanced.length} 件已强化装备，最高 +${Math.max(...enhanced.map(i => i.rank))}。强化金币不返还。` : '';
+  return enhanced.length ? `将永久销毁 ${enhanced.length} 件已强化装备，最高 +${Math.max(...enhanced.map(i => i.rank))}。强化所花的金币不返还。` : '';
 }
 
 const hasBadNoticeChar = (text: string) => {
@@ -153,7 +153,7 @@ export class UIManager {
     this.reading.setAttribute('role', 'status');
     // During boot the recovery dialog is the only loading surface. refresh() reveals this when needed.
     this.reading.hidden = true;
-    this.reading.append('正在校验本地存档');
+    this.reading.append('正在读取存档…');
     this.toast.hidden = true;
     this.toast.setAttribute('aria-atomic', 'true');
     const opts = { signal: this.abort.signal, capture: true };
@@ -300,7 +300,7 @@ export class UIManager {
       this.stageOpen = false;
       this.content.inert = true;
       if (this.overlay) this.overlay.root.inert = true;
-      this.reading.replaceChildren('正在读取最新状态', button('重试', () => this.send('inspect')));
+      this.reading.replaceChildren('正在更新…', button('重试', () => this.send('inspect')));
       return;
     }
     const dialog = this.modals.render(ctx);
@@ -391,7 +391,7 @@ export class UIManager {
     if (hud.phase === 'committing' && kind !== 'retry') return;
     const request = kind === 'retry' ? this.pendingWrite : requestId();
     if (!request) {
-      this.report('尚未取得待核对的请求，请稍后重试', true);
+      this.report('暂时无法确认上次操作，请稍后重试', true);
       return;
     }
     // Movement and blink carry flat numeric payloads at input rate. A shallow copy is an exact clone there.
@@ -458,7 +458,7 @@ export class UIManager {
       receipt = this.options.commands.dispatch(command);
     } catch {
       this.deferred = undefined;
-      this.report('操作未确认，请核对最新状态', true);
+      this.report('操作结果尚未确认，请稍后核对', true);
       return;
     } finally { this.inFlight = undefined; }
     const frame = this.deferred;
@@ -478,7 +478,7 @@ export class UIManager {
     if (frame?.hud.phase === 'committing') this.pendingWrite = id;
     if (matchingFrame) this.publish(frame);
     if (!receipt.ok) {
-      if (kind !== 'move') this.report(notice(receipt.reason, '当前状态不可执行该操作'), true);
+      if (kind !== 'move') this.report(notice(receipt.reason, '现在无法进行此操作'), true);
       return;
     }
     if (receipt.revision > this.snapshot.revision) {
@@ -486,7 +486,7 @@ export class UIManager {
       this.content.inert = true;
       this.content.setAttribute('aria-busy', 'true');
       this.reading.hidden = false;
-      this.reading.replaceChildren('正在读取最新状态');
+      this.reading.replaceChildren('正在更新…');
     } else this.content.removeAttribute('aria-busy');
     if (kind === 'inspect') {
       const result = receipt.value;
@@ -494,7 +494,7 @@ export class UIManager {
         if ('save' in result) this.update(this.snapshot, result as UIProjection);
         else if ('version' in result && result.version === 2) this.update(this.snapshot, result as DeepReadonly<SaveDataV2>);
       }
-      if (!this.reading.hidden) this.report('尚未取得最新状态，请重试', true);
+      if (!this.reading.hidden) this.report('更新未完成，请重试', true);
       return;
     }
     accept?.();
@@ -556,8 +556,8 @@ export class UIManager {
       this.send('decline', { uid: c.uid }, {
         title: '放弃拾取', confirm: '确认放弃',
         lines: [itemName(c), isSpecial(c.rarity)
-          ? '传奇与神话装备放弃后留在原地，离开范围将无法找回。'
-          : '装备留在原地，靠近后可在行囊页重新拾取。'],
+          ? '装备留在原地，尚未魂绑。离开再靠近，或在附近打开行囊即可重拾。'
+          : '装备留在原地。离开再靠近，或在附近打开行囊重拾。'],
       });
     }
     else if (h.phase === 'combat') {

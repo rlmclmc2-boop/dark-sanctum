@@ -9,7 +9,7 @@ import type {
 export type { UpgradeChoice } from '../types/game';
 
 export const FIXED_STARTER = Object.freeze({ uid: 'starter', id: 'core_ember' } as const);
-export const STARTER_LOCK_REASON = '第一链第一格固定为余烬火球，可点「取消修改」恢复原法阵';
+export const STARTER_LOCK_REASON = '第一链首格须保留原有的余烬火球。点「取消修改」还原法阵';
 
 export interface BoundSegment {
   uid: string;
@@ -92,7 +92,7 @@ function bindModifiers(seg: BoundSegment, root: boolean, report: (uid: string, r
     const effect = modifierEffect(spell.id, def.id);
     const params = def.params;
     if (seg.overwritten.includes(uid)) {
-      report(uid, '已被右侧转化覆盖', true);
+      report(uid, '同一法术只保留最右侧的转化效果', true);
       continue;
     }
     if (def.convert) {
@@ -101,10 +101,10 @@ function bindModifiers(seg: BoundSegment, root: boolean, report: (uid: string, r
     }
     function capped(added: number, requested: number) {
       if (added === requested) return;
-      report(uid, added ? '达到上限，部分效果被截断' : '已达上限，修饰无增量', added > 0 || retained.has(modifier));
+      report(uid, added ? '已达上限，只能获得部分加成' : '已达上限，此修饰不会生效', added > 0 || retained.has(modifier));
     }
     switch (effect) {
-      case '禁配': report(uid, '该法术不能绑定穿链'); break;
+      case '禁配': report(uid, '此法术不能搭配穿链'); break;
       case '火': seg.damageBonus += params.damageBonus; break;
       case '水': seg.radiusBonus += params.radiusBonus; break;
       case '冰': seg.critBonus += params.critBonus; break;
@@ -180,7 +180,7 @@ function compileLayout(links: readonly SpellLink[], rules: RuleOverrides, option
   const previous = options.previous?.chains.flatMap(c => c.segments);
   if (!Array.isArray(links) || links.length < 4 || links.length > 5 ||
       (options.capacities && links.length !== options.capacities.length)) {
-    return { ok: false, chains: [], errors: [{ chain: 0, slot: 0, reason: '法阵链数不合法' }], warnings };
+    return { ok: false, chains: [], errors: [{ chain: 0, slot: 0, reason: '法术链数量与当前法阵不符' }], warnings };
   }
   for (let chain = 0; chain < links.length; chain++) {
     const link: SpellLink = links[chain];
@@ -188,7 +188,7 @@ function compileLayout(links: readonly SpellLink[], rules: RuleOverrides, option
     if (!Array.isArray(link?.slots) || !Number.isInteger(link.capacity) || link.capacity < (links.length === 5 ? 4 : 3)
         || link.capacity > 5 || link.slots.length > link.capacity ||
         (options.capacities && link.capacity !== options.capacities[chain])) {
-      fail(0, '超出法阵格数');
+      fail(0, '请检查这条法术链的格数');
       continue;
     }
     const { slots } = link;
@@ -200,20 +200,20 @@ function compileLayout(links: readonly SpellLink[], rules: RuleOverrides, option
     for (let i = 0; i < slots.length; i++) {
       const entry = slots[i];
       if (!isModuleInstance(entry)) {
-        fail(i, '模块无效或格子未左对齐');
+        fail(i, '请从左到右依次放入可用组件');
         continue;
       }
       const { uid, id } = entry;
-      if (seen.has(uid)) fail(i, '同一模块实例不能重复占格');
+      if (seen.has(uid)) fail(i, '同一枚组件只能放在一格');
       seen.add(uid);
-      if (options.owned && !options.owned.some(m => m.uid === uid && m.id === id)) fail(i, '未拥有该模块实例');
+      if (options.owned && !options.owned.some(m => m.uid === uid && m.id === id)) fail(i, '尚未获得这枚组件');
       const def = MODULE_BY_ID[id];
       if (def.kind === 'modifier') {
         if (!left || pending) fail(i, '需要左侧法术');
         else left.modifiers.push({ uid, id });
       } else if (def.kind === 'trigger') {
-        if (pending) fail(i, '触发器不能相邻');
-        else if (id === 'trig_cwdt' && i !== 0) fail(i, '受伤施法只能位于首格');
+        if (pending) fail(i, '两个触发器之间需接法术');
+        else if (id === 'trig_cwdt' && i !== 0) fail(i, '受伤施法只能放在首格');
         else if (id !== 'trig_cwdt' && !left) fail(i, '需要左侧法术');
         else if (id === 'trig_minion' && left?.spell.kind !== 'summon') fail(i, '只能跟在召唤之后');
         else pending = { uid, def, left: left?.uid ?? null };
@@ -228,7 +228,7 @@ function compileLayout(links: readonly SpellLink[], rules: RuleOverrides, option
     if (pending) {
       if (rules.leg_mobius && !passive && segments.length) {
         bindings.push({ ...pending, right: segments[0].uid, loop: true });
-      } else fail(slots.length - 1, '触发器右侧需要法术，只有莫比乌斯主动链可回指');
+      } else fail(slots.length - 1, '请在触发器右侧接上核心或召唤');
     }
     segments.forEach((seg, index) => bindModifiers(seg, !passive && index === 0, (uid, reason, warning) => {
       (warning ? warnings : errors).push({ chain, slot: slots.findIndex(m => m?.uid === uid), reason });
@@ -314,11 +314,11 @@ function ordinaryPool(pool: UpgradePool): UpgradeChoice[] {
 }
 function draw<T>(pool: T[], rng: () => number): T {
   const n = rng();
-  if (!(n >= 0 && n < 1) || !pool.length) throw new RangeError('抽取参数无效');
+  if (!(n >= 0 && n < 1) || !pool.length) throw new RangeError('未能抽取升级选项');
   return pool.splice(Math.floor(n * pool.length), 1)[0];
 }
 export function rollUpgrades(pool: UpgradePool, rng: () => number, reroll?: readonly UpgradeChoice[]) {
-  if (reroll && pool.rerolls <= 0) throw new RangeError('重随次数不足');
+  if (reroll && pool.rerolls <= 0) throw new RangeError('本局重随次数已用尽');
   const ordinary = ordinaryPool(pool);
   let duo = reroll?.find(c => c.kind === 'duo');
   if (!reroll && rng() < 0.2) {
@@ -359,7 +359,7 @@ export function rollLevelUpOffer(run: VolatileRaid, meta: MetaLevels, committed:
       || (refresh ? !current || refresh.offer !== current || current.level !== level
           || current.remainingLevelUps !== run.pendingChoices.length || !['reroll','ban'].includes(refresh.kind)
         : level !== (current?.level ?? 1) + 1)) {
-    throw new RangeError('升级选项已失效');
+    throw new RangeError('升级选项已变化，请重新选择');
   }
   const pool: UpgradePool = { links: run.links, committed, researched: !!meta.duo, fourthPage: !!meta.fourth,
     owned: run.duos, banned: run.banned, rerolls: run.rerolls, bans: run.bans };

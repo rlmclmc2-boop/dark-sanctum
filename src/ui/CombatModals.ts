@@ -66,8 +66,8 @@ function smallDialog(title: string, message: string, ...actions: (HTMLElement | 
 function recovery(ctx: UIContext) {
   const { phase, recoveryState: state } = ctx.hud;
   const reload = (name: string) => button(name, () => window.location.reload(), 'ds-primary');
-  if (state?.mode === 'future') return smallDialog('存档版本高于当前客户端',
-    '已进入只读保护。请更新游戏后重新检测，原始存档不会被覆盖。', reload('重新检测'));
+  if (state?.mode === 'future') return smallDialog('需要更新游戏',
+    '此存档来自新版游戏。请更新后重试，原存档会保留。', reload('重试读取'));
   if (state?.mode === 'inaccessible') {
     const preview = el('input');
     preview.type = 'range';
@@ -75,31 +75,31 @@ function recovery(ctx: UIContext) {
     preview.max = '100';
     preview.value = String(Math.round((ctx.save?.settings.masterVolume ?? 0.8) * 100));
     preview.onchange = () => ctx.send('previewVolume', { volume: preview.valueAsNumber / 100 });
-    return smallDialog('无法访问本地存储',
-      '尚未确认写入。请释放设备空间或开启站点存储权限后重试。',
-      el('label', 'ds-volume-preview', '仅预览总音量', preview), reload('重试读取'));
+    return smallDialog('无法读写存档',
+      '保存结果尚未确认。请腾出设备空间，或允许浏览器保存本站数据后重试。',
+      el('label', 'ds-volume-preview', '试听音量', preview), reload('重试读取'));
   }
   if (phase === 'readonly') {
-    const banner = el('h2', 'ds-readonly', icon('lock'), '存档处于只读模式');
+    const banner = el('h2', 'ds-readonly', icon('lock'), '存档仅可查看');
     banner.setAttribute('role', 'status');
-    return dialog('存档处于只读模式', 'notice',
+    return dialog('存档仅可查看', 'notice',
       el('div', 'ds-dialog-column', banner,
-        note('未取得存档写入权限。请关闭占用存档的其他标签页后重试。'),
-        note('本页不会自动结算、恢复或覆盖进度。')),
-      el('footer', 'ds-dialog-actions', reload('重新检测写入锁')));
+        note('暂时无法保存。若已在其他页面打开游戏，请关闭那些页面后重试。'),
+        note('本页不会结算战局或更改存档。')),
+      el('footer', 'ds-dialog-actions', reload('重试读取')));
   }
   if (!state) return phase === 'boot'
-    ? smallDialog('正在校验本地存档', '正在读取已保存的进度。')
-    : smallDialog('未能读取存档', '尚未确认写入，原始数据没有被覆盖。', reload('重试读取'));
+    ? smallDialog('正在读取存档…', '请稍候。')
+    : smallDialog('未能读取存档', '暂时无法确认存档状态，请重新读取。', reload('重试读取'));
   const missing = state.mode === 'missing';
   // A first run has no progress to lose, so it needs no confirmation. Overwriting keeps the full warning.
   const create = button('新建存档', () => missing ? ctx.send('newSave', { confirmed: true }) : ctx.send('newSave', { confirmed: true }, {
-    title: '新建存档', confirm: '确认新建', lines: ['将放弃原有进度，从初始圣所重新开始。此操作无法撤销。'],
+    title: '新建存档', confirm: '确认新建', lines: ['将清除原有进度，从圣所重新开始。此操作无法撤销。'],
   }), !missing && state.canRecover ? 'ds-secondary' : 'ds-primary', state.canCreate ? undefined : '当前无法新建存档');
-  if (missing) return smallDialog('尚无存档', '新建存档后即可进入圣所。', autofocus(create));
-  const title = state.mode === 'recovery' ? '主存档缺失' : '存档校验失败';
-  const message = '已保留原始数据，尚未覆盖。' + (state.canRecover ? '可恢复最近一次校验通过的备份。' : '未找到可用备份。');
-  const summary = button('导出故障摘要', () => {
+  if (missing) return smallDialog('尚无存档', '新建存档，进入圣所。', autofocus(create));
+  const title = state.mode === 'recovery' ? '未找到主存档' : '无法读取存档';
+  const message = '原存档未被覆盖。' + (state.canRecover ? '可从最近的可用备份恢复进度。' : '未找到可用备份。');
+  const summary = button('下载问题说明', () => {
     const link = el('a');
     link.href = URL.createObjectURL(new Blob([title + '\n' + message], { type: 'text/plain;charset=utf-8' }));
     link.download = '暗黑圣所存档故障.txt';
@@ -107,24 +107,24 @@ function recovery(ctx: UIContext) {
     requestAnimationFrame(() => URL.revokeObjectURL(link.href));
   }, 'ds-quiet');
   const restore = button('恢复备份', () => ctx.send('recover', { confirmed: true }, {
-    title: '恢复备份', lines: ['将用最近一次校验通过的备份恢复进度。之后未保存的变更无法找回。'], confirm: '确认恢复',
-  }), state.canRecover ? 'ds-primary' : 'ds-secondary', state.canRecover ? undefined : '没有校验通过的备份');
+    title: '恢复备份', lines: ['将恢复到最近一次可用的备份。备份之后的进度会丢失。'], confirm: '确认恢复',
+  }), state.canRecover ? 'ds-primary' : 'ds-secondary', state.canRecover ? undefined : '没有可用的备份');
   // The destructive new save never takes default focus.
   autofocus(state.canRecover ? restore : summary);
   return smallDialog(title, message, summary, create, restore);
 }
 
 const duoEffects: Record<DuoId, string> = {
-  duo_thermal: '融化时发射三向冰弹',
-  duo_stormlegion: '感电跳跃使全军攻速提高 15%，最多 5 层',
-  duo_resonance: '法师暴击使仆从剩余攻击时间缩短 35%',
-  duo_shrapnel: '自爆灵引爆后射出六向弹幕',
-  duo_aftershock: '超载 0.4 秒后追加 60% 伤害的余震',
-  duo_permafrost: '击杀冻结目标后留下减速水潭',
+  duo_thermal: '融化时向三个方向射出冰弹',
+  duo_stormlegion: '感电每传至另一名敌人，仆从攻速提高 15%，最多 5 层',
+  duo_resonance: '法师核心法术暴击后，仆从剩余攻击时间缩短 35%',
+  duo_shrapnel: '自爆灵引爆时向六个方向射出弹幕',
+  duo_aftershock: '超载 0.4 秒后引发余震，基础伤害为原来的 60%',
+  duo_permafrost: '击杀冻结的敌人后留下减速水潭',
 };
 const requirements = {
-  fire: '火元素段', water: '水元素段', ice: '冰元素段', lightning: '雷元素段', summon: '召唤段',
-  trigger: '已绑定触发器', sum_imp: '影蚀自爆灵', projectileOrMultishot: '实体弹核心或已绑定多重',
+  fire: '火系法术', water: '水系法术', ice: '冰系法术', lightning: '雷系法术', summon: '召唤法术',
+  trigger: '触发器', sum_imp: '影蚀自爆灵', projectileOrMultishot: '发射飞弹的核心法术或多重',
 };
 
 function equippedRules(ctx: UIContext) {
@@ -154,12 +154,12 @@ function duoDetails(ctx: UIContext, id: DuoId) {
         (s.spell.kind === 'core' && !!s.spell.projectileSpeed) || s.modifiers.some(m => m.id === 'mod_multishot')); break;
       default: present = segments.some(s => s.element === requirement);
     }
-    return (i ? '前置 B ' : '前置 A ') + requirements[requirement] + (present ? ' 已绑定' : ' 缺失');
+    return (i ? '条件二　' : '条件一　') + requirements[requirement] + (present ? ' 已满足' : ' 未满足');
   });
   return el('div', 'ds-duo-detail',
-    el('strong', active ? 'ds-boon-ready' : 'ds-danger', def.name, active ? '　前置生效中' : '　已休眠'),
-    el('p', '', conditions.join('　')), !studied && note('尚未解锁双重机制研习。'),
-    note('前置失效时取消后续触发与增益，重新绑定后恢复，不会重置冷却。'));
+    el('strong', active ? 'ds-boon-ready' : 'ds-danger', def.name, active ? '　条件齐备' : '　已休眠'),
+    el('p', '', conditions.join('　')), !studied && note('请先在星图解锁「双重机制研习」。'),
+    note('缺少任一条件时，效果休眠，增益消失。补齐后恢复，冷却不重置。'));
 }
 
 const elemNames: Record<Element, string> = { fire: '火', water: '水', ice: '冰', lightning: '雷' };
@@ -193,17 +193,17 @@ function reachableElements(compiled: Compilation) {
 function modifierGain(before: BoundSegment, after: BoundSegment) {
   const gains: string[] = [];
   const count = after.spell.kind === 'summon' ? '召唤数' : after.spell.projectileSpeed ? '弹数'
-    : after.spell.shape === 'orbit' ? '光刃' : after.spell.shape === 'arc' ? '起弧' : '落点';
+    : after.spell.shape === 'orbit' ? '光刃' : after.spell.shape === 'arc' ? '雷弧数' : '落点';
   for (const [field, name, ratio] of [
     ['count', count], ['pierces', '穿透'], ['chains', '连锁'], ['extraPulses', '追加脉冲'],
     ['damageBonus', '伤害加成', true], ['radiusBonus', '半径加成', true], ['mastery', '精通'],
-    ['critBonus', '暴击率', true], ['castSpeed', '施速', true], ['minionSpeed', '仆从攻速', true],
+    ['critBonus', '暴击率', true], ['castSpeed', '施法速度', true], ['minionSpeed', '仆从攻速', true],
     ['chargeSpeed', '冲锋速度', true], ['minionHp', '仆从生命', true],
   ] as const) {
     const delta = after[field] - before[field];
     if (delta) gains.push(name + (delta > 0 ? ' +' : '') + (ratio ? compactNumber(delta * 100) + '%' : delta));
   }
-  if (after.damageFactor !== before.damageFactor) gains.push('单击伤害 ×' + compactNumber(after.damageFactor / before.damageFactor));
+  if (after.damageFactor !== before.damageFactor) gains.push('每击伤害 ×' + compactNumber(after.damageFactor / before.damageFactor));
   if (after.durationTicks !== before.durationTicks) gains.push('持续 ' + compactNumber(after.durationTicks / 60) + ' 秒');
   return gains.join('，');
 }
@@ -235,25 +235,25 @@ export function previewUpgradeModule(id: ModuleId, hud: UpgradeHud, rules: RuleO
     const whole = Math.floor(chance);
     const probability = chance <= 1 ? '触发率 ' + compactNumber(chance * 100) + '%'
       : '必发 ' + whole + ' 次' + (chance > whole ? '，另有 ' + compactNumber((chance - whole) * 100) + '% 再发一次' : '');
-    const effect = probability + '　右段 ×' + def.multiplier;
-    const condition = id === 'trig_cwdt' ? '实损累计达生命上限 15%' : id === 'trig_minion' ? '仆从每第 3 击或暴击'
-      : id === 'trig_reaction' ? '创建反应' : def.name;
+    const effect = probability + '　触发倍率 ×' + def.multiplier;
+    const condition = id === 'trig_cwdt' ? '累计损失生命上限的 15%' : id === 'trig_minion' ? '仆从每攻击 3 次，末击命中或任一击暴击'
+      : id === 'trig_reaction' ? '引发元素反应' : def.name;
     const bound = compiled.chains.flatMap(c => c.segments);
     let placement = id === 'trig_minion' && !bound.some(s => s.spell.kind === 'summon')
-      ? '需左侧召唤与右侧法术' : !inPool.length && bound.length < 2 ? '暂不能直接接上，还缺 1 门可用法术'
-        : '需腾出相邻格或重新编排已有法术';
+      ? '左侧需放召唤，右侧需接法术' : !inPool.length && bound.length < 2 ? '还缺 1 门法术与之搭配'
+        : '请腾出相邻空格，或调整法术顺序';
     for (const [i, link] of links.entries()) {
       if (link.slots.length >= link.capacity) continue;
       const slot = id === 'trig_cwdt' ? 0 : link.slots.length;
       if (insert(i, slot, trial).ok) {
-        placement = '可放第 ' + (i + 1) + ' 链' + (id === 'trig_cwdt' ? '首格' : '末尾，回指首段');
+        placement = '可放第 ' + (i + 1) + ' 链' + (id === 'trig_cwdt' ? '首格' : '末尾，重施本链首个法术');
         break;
       }
       const right = inPool[0];
       const pair = right && insert(i, slot, trial, right);
       if (pair?.ok) {
-        placement = '第 ' + (i + 1) + ' 链可接池中的' + MODULE_BY_ID[right.id].name
-          + (id === 'trig_reaction' && !reachableElements(pair).has(right.uid) ? '，还需另一段不同元素先触发反应' : '');
+        placement = '第 ' + (i + 1) + ' 链可接上' + MODULE_BY_ID[right.id].name
+          + (id === 'trig_reaction' && !reachableElements(pair).has(right.uid) ? '。需先附上另一种元素，再由左侧法术引发反应' : '');
         break;
       }
     }
@@ -273,17 +273,17 @@ export function previewUpgradeModule(id: ModuleId, hud: UpgradeHud, rules: RuleO
         const reactions = def.convert ? hints(projected, after.uid) : [];
         const gains = modifierGain(before, after);
         const conversion = def.convert ? '转为' + elemNames[def.convert] + '元素' : '';
-        const missing = def.convert && !reactions.length ? '还需另一段不同元素的法术才能反应。' : '';
+        const missing = def.convert && !reactions.length ? '还需搭配其他元素的法术才能引发反应。' : '';
         const target = '第 ' + (i + 1) + ' 链的' + before.spell.name;
         return { effect: conversion || gains.split('，').slice(0, 2).join('，'),
-          detail: '装入' + target + '后，' + [conversion, gains].filter(Boolean).join('，') + '。' + missing, reactions };
+          detail: '用于' + target + '，' + [conversion, gains].filter(Boolean).join('，') + '。' + missing, reactions };
       }
     }
     const effect = def.convert ? '转为' + elemNames[def.convert] + '元素' : ({
       mod_multishot: '增加弹数、落点或召唤数', mod_pierce_chain: '追加穿透、脉冲或连锁',
       mod_expand: '扩大作用范围', mod_focus: '提高伤害与精通',
     } as Partial<Record<ModuleId, string>>)[id]!;
-    return { effect, detail: '暂无合适位置，需在兼容且未达上限的法术后腾出一格。', reactions: [] };
+    return { effect, detail: '暂无合适位置。请在能受益的法术后留一格。', reactions: [] };
   }
   const damage = Math.round((def.flatDamage + stats.spellPower * def.spellRatio)
     * (def.kind === 'summon' ? 1 + stats.minionDamage : 1));
@@ -293,20 +293,20 @@ export function previewUpgradeModule(id: ModuleId, hud: UpgradeHud, rules: RuleO
     ? (def.radius ?? def.range) * Math.sqrt(1 + stats.areaBonus) : def.range;
   const effect = (def.id === 'core_rain' ? '每跳' : '每击') + '约 ' + damage + '　' + measure + ' ' + compactNumber(distance) + ' 米';
   const description = ({
-    core_ember: '接触时爆炸', core_meteor: '延迟 0.5 秒重击密集敌群', core_tidebolt: '天生穿透 1 次',
-    core_rain: '每 0.5 秒降雨一次，共 7 次并减速', core_icelance: '暴击率提高 15 个百分点',
-    core_frostnova: '减速 50%，持续 3 秒', core_chainlightning: '天生再跳 3 次，优先潮湿目标',
-    core_thunderpillar: '延迟 0.3 秒范围重击', core_orbitblades: '双刃环绕 4 秒', core_gravity: '牵引 1.8 秒后重击并扩散元素',
-    sum_skelmage: '远程雷击', sum_golem: '嘲讽并砸地', sum_turret: '固定炮台持续 22 秒', sum_imp: '贴身自爆',
+    core_ember: '命中时爆炸', core_meteor: '0.5 秒后重击敌群密集处', core_tidebolt: '天生穿透 1 次',
+    core_rain: '每 0.5 秒打击一次，共 7 次，每击减速', core_icelance: '暴击率提高 15 个百分点',
+    core_frostnova: '减速 50%，持续 3 秒', core_chainlightning: '额外跳跃 3 次，优先攻击潮湿敌人',
+    core_thunderpillar: '0.3 秒后重击范围内的敌人', core_orbitblades: '双刃环绕 4 秒', core_gravity: '牵引 1.8 秒后重击并扩散元素',
+    sum_skelmage: '远程雷击', sum_golem: '嘲讽并砸地', sum_turret: '炮台原地射击，持续 22 秒', sum_imp: '贴身自爆',
   })[def.id];
   const cd = compactNumber(rootCooldownTicks(def.cooldown, stats.cooldownReduction, stats.castSpeed) / 60);
-  const cost = def.kind === 'summon' ? '每只占 ' + def.cost + ' 编制，当前还能召 '
+  const cost = def.kind === 'summon' ? '每只需 ' + def.cost + ' 个军团名额，还能召 '
     + Math.max(0, Math.floor((hud.minionCap - hud.minionCount) / def.cost)) + ' 只。' : '';
   const empty = links.findIndex(link => !link.slots.length);
   const projected = empty >= 0 ? insert(empty, 0, trial) : undefined;
-  const placement = projected?.ok ? '可放第 ' + (empty + 1) + ' 链首格。' : '需腾出一条链或接在触发器后。';
+  const placement = projected?.ok ? '可放第 ' + (empty + 1) + ' 链首格。' : '可放在空链首格，或接在触发器后。';
   const reactions = projected?.ok ? hints(projected, trial.uid) : [];
-  return { effect, detail: description + '，主动冷却 ' + cd + ' 秒。' + cost + placement + '按当前属性估算，未计暴击和敌人减伤。', reactions };
+  return { effect, detail: description + '。自动施放时冷却 ' + cd + ' 秒。' + cost + placement + '伤害未计暴击和敌人减伤。', reactions };
 }
 
 function choiceContent(choice: Choice, moduleEffect?: string) {
@@ -328,7 +328,7 @@ function tutorialSkip(ctx: UIContext) {
 function levelUp(ctx: UIContext, index: number, select: (index: number) => void, acquired: () => void) {
   const offer = ctx.hud.levelUpOffer;
   const skip = tutorialSkip(ctx);
-  if (!offer?.choices.length) return smallDialog('正在读取升级选择', '本局已暂停。',
+  if (!offer?.choices.length) return smallDialog('正在准备升级选项…', '本局已暂停。',
     skip, button('重新读取', () => ctx.send('inspect'), 'ds-secondary'));
   const { offerId, generation, choices, rerollsLeft, bansLeft } = offer;
   const current = choices[index];
@@ -340,7 +340,7 @@ function levelUp(ctx: UIContext, index: number, select: (index: number) => void,
   cards.dataset.count = String(choices.length);
   cards.dataset.scroll = 'upgrade-list';
   cards.setAttribute('role', 'group');
-  cards.setAttribute('aria-label', '选择本局强化');
+  cards.setAttribute('aria-label', '选择本次升级');
   const rules = equippedRules(ctx);
   const descriptions = choices.map(choice => {
     const preview = choice.kind === 'module' ? previewUpgradeModule(choice.id, ctx.hud, rules, ctx.run?.pool) : undefined;
@@ -364,37 +364,37 @@ function levelUp(ctx: UIContext, index: number, select: (index: number) => void,
   detail.dataset.scroll = 'upgrade-detail-' + offerId + '-' + generation + '-' + index;
   detail.setAttribute('aria-live', 'polite');
   detail.tabIndex = 0;
-  if (!current) detail.append(note('点选卡片或按数字键 1 至 ' + choices.length + ' 查看详情，再用下方按钮确认。'));
+  if (!current) detail.append(note('点选卡片或按数字键 1 至 ' + choices.length + ' 查看详情，再确认选择。'));
   else if (current.kind === 'duo') detail.append(duoDetails(ctx, current.id));
   else if (current.kind === 'expand') {
     const capacity = ctx.hud.links[current.chain]?.capacity;
     detail.append(note('第 ' + (current.chain + 1) + ' 链容量 ' + capacity + ' → ' + (capacity + 1) + ' 格，仅本局有效。'));
   } else if (current.kind === 'stat') {
     const value = ctx.hud.stats[current.stat];
-    const purpose = { maxHp: '提高可承受的伤害', armor: '降低受到的直接伤害',
+    const purpose = { maxHp: '可承受更多伤害', armor: '降低受到的直接伤害',
       spellPower: '增强法术与仆从攻击', elementalMastery: '提高增幅与剧变反应伤害' };
     detail.append(note(statName(current.stat) + '　' + compactNumber(value) + ' → ' + compactNumber(value + current.value)
       + '。' + purpose[current.stat] + '。'));
   } else {
     const { preview, name } = descriptions[index];
-    detail.append(el('p', '', preview!.detail), note(name + '先进入本局组件池，暂停编入后才生效。'));
+    detail.append(el('p', '', preview!.detail), note(name + '需在暂停时编入法阵才会生效。'));
   }
   const meta = ctx.save?.permanent.meta;
   const canReroll = (meta?.reroll ?? 0) > 0 || ctx.hud.utility.rerolls > 0 || rerollsLeft > 0;
   const canBan = (meta?.ban ?? 0) > 0 || ctx.hud.utility.bans > 0 || bansLeft > 0;
   const starter = current?.kind === 'module' && current.id === 'core_ember';
-  const banReason = starter ? '余烬火球不可禁用' : !bansLeft ? '本局禁用次数已用尽' : current?.kind !== 'module'
-    ? '只能禁用普通模块' : '';
+  const banReason = starter ? '余烬火球固定在首格，不可禁用' : !bansLeft ? '本局禁用次数已用尽' : current?.kind !== 'module'
+    ? '只能禁用普通组件' : '';
   const rerollReason = rerollsLeft ? '' : '本局重随次数已用尽';
   const confirm = !current ? '请先选择' : current.kind === 'expand' ? '扩展第 ' + (current.chain + 1) + ' 链'
     : (current.kind === 'module' ? '获得' : '选择 ') + descriptions[index].name;
   const reroll = canReroll ? button('重随 ' + rerollsLeft, () => ctx.send('reroll', payload), 'ds-secondary', rerollReason) : null;
-  if (reroll && !rerollReason) reroll.setAttribute('aria-description', '重随保留双重机制。');
+  if (reroll && !rerollReason) reroll.setAttribute('aria-description', '重随只更换普通选项，保留双重机制。');
   const ban = canBan ? button('禁用 ' + bansLeft, () => ctx.send('ban', { ...payload, index }), 'ds-secondary', banReason) : null;
-  if (ban && !banReason) ban.setAttribute('aria-description', '禁用后立即替换，本局不再抽到此模块。');
+  if (ban && !banReason) ban.setAttribute('aria-description', '立即换掉此组件，本局不再抽到它。');
   if (starter || (canBan && current && banReason)) detail.prepend(el('p', 'ds-warning', banReason));
   const locked = [!canReroll && '重随', !canBan && '禁用'].filter(Boolean);
-  const submit = key(button(confirm, choose, 'ds-primary', current ? '' : '先选中一张卡片'), 'choose');
+  const submit = key(button(confirm, choose, 'ds-primary', current ? '' : '请先选择一张卡片'), 'choose');
   submit.disabled = !current;
   return dialog('升级选择', 'upgrade',
     el('header', 'ds-dialog-head', el('h2', '', '升级选择'), el('span', 'ds-muted', '等级 ', offer.level,
@@ -424,7 +424,7 @@ function amounts(item: Item, level: number, carried: boolean, equipped?: Item, e
   const projected = stats(item, level, carried);
   const current = equipped ? stats(equipped, level, equippedCarried) : undefined;
   const list = el('div', 'ds-gear-stats');
-  list.append(el('div', '', '属性', el('span', '', '原值'), el('span', '', '本局'), current && el('span', '', '换装差')));
+  list.append(el('div', '', '属性', el('span', '', '原值'), el('span', '', '本局'), current && el('span', '', '穿戴变化')));
   const fields = new Set([...Object.keys(full), ...Object.keys(current ?? {})] as StatKey[]);
   for (const field of fields) {
     const format = (n: number) => gearValue(field, n);
@@ -441,22 +441,22 @@ function changeGear(ctx: UIContext, target: EquipSlot, item: Item, current?: Ite
   const action = equip ? '穿戴' : '卸下';
   const payload = equip ? { uid: item.uid, slot: target } : { slot: target };
   const removal = current?.legendaryId;
-  const consequence = removal === 'leg_foundry' ? '会立即取消融合引导并解散在场星界巨像，召唤材料不会返还。'
-    : removal === 'leg_mobius' ? '未执行的回放将取消，末端回指触发器会退回组件池。'
-    : removal === 'leg_triune' ? '将清除三相天灾的元素记录。'
-    : removal === 'leg_froststep' ? '在场冰影会立即消散。' : '';
+  const consequence = removal === 'leg_foundry' ? '熔炉失效后，融合中止，巨像立即解散，已融合的仆从不会返还。'
+    : removal === 'leg_mobius' ? '卸下后，未执行的延迟重施会取消，主动链末尾如有触发器将退回组件池。'
+    : removal === 'leg_triune' ? '三相天灾失效时，清空已记录的元素。'
+    : removal === 'leg_froststep' ? '霜影步履失效时，冰影立即消散。' : '';
   const confirm = consequence && current ? { title: '卸下' + itemName(current), confirm: '确认' + action,
     lines: [slotName(target) + '　' + action + label(item), consequence] } : undefined;
   ctx.send(equip ? 'equip' : 'unequip', confirm ? { ...payload, confirmed: true } : payload, confirm);
 }
 
 const petBonus: Record<PetId, string> = {
-  'pet-4': '拾取半径增加 1.5 米，经验加成提高 10%。',
-  'pet-0': '搜索半径 16 米，移速每秒 10.5 米，另可拾取白绿蓝装备。满包时不替换。',
-  'pet-1': '装备寻获率提高 15%。',
+  'pet-4': '拾取半径增加 1.5 米，经验加成提高 10 个百分点。',
+  'pet-0': '搜寻范围 16 米，移速每秒 10.5 米。还会拾取稀有及以下装备，行囊满时不替换。',
+  'pet-1': '装备寻获率提高 15 个百分点。',
   'pet-3': '行囊增加 8 格，上限 38 格。',
-  'pet-2': '可存入一件未穿戴的白绿蓝装备。存入后腾出一格，阵亡仍然保留。',
-  'pet-5': '每局可护送一次，选择 1 至 3 件未穿戴的白绿蓝装备。护送途中阵亡会失去这些装备。',
+  'pet-2': '可存一件未穿戴的稀有及以下装备。存入后腾出一格，阵亡仍保留。',
+  'pet-5': '每局可护送一次，可选 1 至 3 件未穿戴的稀有及以下装备。护送途中阵亡会失去这些装备。',
 };
 
 function petView(ctx: UIContext, picked: Set<string>) {
@@ -465,7 +465,7 @@ function petView(ctx: UIContext, picked: Set<string>) {
   const raid = ctx.save?.activeRaid;
   const run = ctx.run;
   if (!raid || !run) {
-    left.append(note('正在读取本局宠物。'));
+    left.append(note('正在读取宠物信息…'));
     return { left, right };
   }
   const pet = PET_DEFS[raid.petId];
@@ -473,27 +473,27 @@ function petView(ctx: UIContext, picked: Set<string>) {
   const pouch = raid.protected.find(e => e.reason === 'bag');
   const escorted = raid.protected.filter(e => e.reason === 'escort');
   if (pet.secureSlots && pouch) {
-    const reason = ctx.hud.bagCount >= ctx.hud.bagCapacity ? '行囊已满，取回还需 1 格。' : '';
+    const reason = ctx.hud.bagCount >= ctx.hud.bagCapacity ? '行囊已满，请先腾出 1 格。' : '';
     right.append(heading('安全袋'), el('p', '', label(pouch.item)), itemFlags(pouch.item),
-      reason ? note(reason) : note('取回行囊后将失去保护。'),
+      reason ? note(reason) : note('取回后不再受保护。'),
       button('取回装备', () => ctx.send('bagTake', { uid: pouch.item.uid }, {
-        title: '取回安全袋装备', confirm: '确认取回', lines: [label(pouch.item), '移回行囊将撤销保护，若本局阵亡会失去这件装备。'],
+        title: '取回袋中装备', confirm: '确认取回', lines: [label(pouch.item), '放回行囊后，阵亡会失去这件装备。'],
       }), 'ds-secondary', reason));
   } else if (pet.escortSlots && (run.escort || escorted.length)) {
     right.append(heading(run.escort ? '护送中' : '护送已完成'));
     if (run.escort) {
       for (const item of run.items.filter(i => run.escort!.uids.includes(i.uid))) right.append(el('p', '', label(item)));
-      right.append(note('还需继续战斗 ' + (Math.max(0, run.escort.dueTick - run.tick) / 60).toFixed(1) + ' 秒，暂停期间不计时。'));
+      right.append(note('还需战斗 ' + (Math.max(0, run.escort.dueTick - run.tick) / 60).toFixed(1) + ' 秒，暂停时不计时。'));
     } else {
       for (const entry of escorted) right.append(el('p', '', label(entry.item)));
-      right.append(note('装备已经受到保护，本局护送次数已用完。'));
+      right.append(note('装备已送达，阵亡仍保留。本局无法再次护送。'));
     }
   } else if (pet.escortSlots || pet.secureSlots) {
     const choices = run.items.filter(i => !isSpecial(i.rarity) && !equipSlot(ctx.hud, i) && !run.escort?.uids.includes(i.uid));
     const selected = choices.filter(i => picked.has(i.uid));
     const limit = pet.escortSlots || pet.secureSlots;
     left.append(heading('可选装备'));
-    if (!choices.length) left.append(note('暂无未穿戴的白绿蓝装备。'));
+    if (!choices.length) left.append(note('没有未穿戴的稀有及以下装备。'));
     for (const item of choices) {
       const active = picked.has(item.uid);
       const row = key(button(label(item), () => {
@@ -512,11 +512,11 @@ function petView(ctx: UIContext, picked: Set<string>) {
       right.append(button('存入安全袋', () => ctx.send('bagStore', { uid: selected[0].uid }, undefined, () => picked.clear()),
         'ds-secondary', selected.length ? '' : '请选择一件装备'));
     } else {
-      right.append(note('原格将锁定，继续战斗满 10 秒后才腾格并获得保护。'),
+      right.append(note('护送期间占用原格。再战斗 10 秒，送达后腾出格子并获得保护。'),
         button('开始护送', () => ctx.send('escort', { uids: selected.map(i => i.uid) }, {
           title: '灵森小鹿护送', confirm: '确认护送',
           lines: ['共 ' + selected.length + ' 件', ...selected.map(label),
-            '每局仅限一次。原格将锁定，继续战斗满 10 秒后才能获得保护并腾格。途中阵亡会失去这些装备。'],
+            '每局限一次。再战斗 10 秒，装备送达后才腾出原格。途中阵亡会失去这批装备。'],
         }, () => picked.clear()), 'ds-secondary', selected.length ? '' : '请选择 1 至 3 件装备'));
     }
   } else {
@@ -567,19 +567,19 @@ function bagView(ctx: UIContext, state: BagSelection) {
   const wallet = run?.currency ?? hud.currency;
   const available = items.filter(replaceable);
   if (offer) {
-    left.append(heading('待拾取　' + label(offer.candidate)), note('交换只改变行囊内容，不会穿戴新装备。'),
-      heading('放下哪件'), note('放下的装备会回到地面。'));
-    if (!available.length) left.append(note('当前无可替换白绿蓝装备，请先脱下装备或解除锁定，或放弃本次拾取。'));
+    left.append(heading('待拾取　' + label(offer.candidate)), note('换入后需另行穿戴。'),
+      heading('选一件放下'), note('换出的装备留在地上。'));
+    if (!available.length) left.append(note('暂无可换出的装备。请先卸下或解锁稀有及以下装备，也可放弃拾取。'));
     available.forEach(item => left.append(itemRow(item)));
   }
   const used = hud.bagUsed ?? hud.bagCount;
   const pouch = raid?.protected.filter(entry => entry.reason === 'bag').length ?? 0;
   const delivered = raid?.protected.filter(entry => entry.reason === 'escort').length ?? 0;
   left.append(heading('行囊 ' + used + '/' + hud.bagCapacity + (used >= hud.bagCapacity
-    ? '　已满，拾取需交换' : '　剩 ' + (hud.bagCapacity - used) + ' 格')),
-    note(`占格　易失装备 ${hud.volatileCount} 件，魂绑 ${soul.length} 件。穿戴不腾格。`),
-    note(`不占格　携入 ${carried.length} 件，安全袋 ${pouch} 件，已护送 ${delivered} 件。`),
-    heading('阵亡失去的货币'), note(
+    ? '　已满，需换出一件' : '　剩 ' + (hud.bagCapacity - used) + ' 格')),
+    note(`占用行囊　阵亡失去 ${hud.volatileCount} 件，魂绑 ${soul.length} 件。穿戴后仍占格。`),
+    note(`不占行囊　携入 ${carried.length} 件，安全袋 ${pouch} 件，已护送 ${delivered} 件。`),
+    heading('阵亡时失去'), note(
       `金币 ${wallet.gold}　碎片 ${wallet.shards}　余烬 ${wallet.embers}　结晶 ${wallet.crystals}`),
     pickupHistory(hud));
   left.append(heading('已穿戴'));
@@ -588,18 +588,18 @@ function bagView(ctx: UIContext, state: BagSelection) {
     const item = items.find(i => i.uid === hud.equipped[slot]);
     slots.append(item ? itemRow(item, slot) : el('span', 'ds-muted', icon(slot), slotName(slot), ' 空'));
   }
-  left.append(slots, heading('携入保留位'));
+  left.append(slots, heading('出征携入'));
   if (!carried.length) left.append(note('本局未携入装备。'));
   carried.forEach(item => left.append(itemRow(item)));
-  left.append(heading('战利品装备'));
-  if (!used) left.append(note('行囊空置，击败敌人或开启宝箱可自动拾取战利品。'));
-  else if (!run) left.append(note('正在读取行囊物品。'));
+  left.append(heading('战利品'));
+  if (!used) left.append(note('行囊里还没有装备。靠近战利品即可拾取。'));
+  else if (!run) left.append(note('正在查看行囊…'));
   [...soul, ...(run?.items ?? [])].filter(i => !replaceable(i)).forEach(item => left.append(itemRow(item)));
   const world = ctx.world;
   if (!full && world && world.arena === hud.arena) {
     const nearby = world.lootDrops.filter(drop => drop.kind === 'equipment'
       && Math.hypot(drop.x - world.player.x, drop.z - world.player.z) <= hud.utility.pickupRadius);
-    if (nearby.length) left.append(heading('附近未拾取的装备'));
+    if (nearby.length) left.append(heading('附近的装备'));
     for (const drop of nearby) {
       const quality = drop.rarity ? rarityName(drop.rarity) : '';
       const distance = Math.hypot(drop.x - world.player.x, drop.z - world.player.z).toFixed(1);
@@ -610,8 +610,8 @@ function bagView(ctx: UIContext, state: BagSelection) {
   if (offer) {
     const candidate = offer.candidate;
     right.append(heading('待拾取　' + itemName(candidate)), note(isSpecial(candidate.rarity)
-      ? '拾取后永久魂绑，成功撤离前回收仅得一成。' : '拾取后占用一格，阵亡时失去。'));
-    if (selected && replaceable(selected)) right.append(el('p', 'ds-warning', '放下' + label(selected) + '，原件回到地面。'));
+      ? '拾取后永久魂绑。未撤出时，回收收益仅一成。' : '占一格，阵亡时失去。'));
+    if (selected && replaceable(selected)) right.append(el('p', 'ds-warning', '放下' + label(selected) + '，留在地上。'));
     const replacing = !!selected && replaceable(selected);
     const decline = button('放弃拾取', () => ctx.send('decline', { uid: candidate.uid }), 'ds-quiet');
     const swap = button('交换装备', () => {
@@ -621,15 +621,15 @@ function bagView(ctx: UIContext, state: BagSelection) {
       if (!isSpecial(candidate.rarity)) { ctx.send('swap', payload); return; }
       ctx.send('swap', payload, {
         title: '交换装备', confirm: '确认交换',
-        lines: ['拾取 ' + label(candidate), '换出 ' + label(selected), '换出的装备会回到地面，阵亡后不会带回。',
-          '拾取后永久魂绑，未撤出时回收仅得一成。'],
+        lines: ['拾取 ' + label(candidate), '换出 ' + label(selected), '换出的装备留在地上，未拾取就无法带回。',
+          '新装备永久魂绑。未撤出时，回收的余烬、碎片和金币仅得一成。'],
       });
     }, 'ds-primary', replacing ? '' : '请选择一件可换出的装备');
     footer.append(decline, swap);
     const target = candidate.slot === 'ring' ? state.candidateRing ?? (hud.equipped.ring1 ? 'ring2' : 'ring1') : candidate.slot;
     const worn = items.find(i => hud.equipped[target] === i.uid);
     right.append(heading('穿戴预览　' + slotName(target)),
-      note(worn ? '与已穿戴的' + label(worn) + '比较，仅在穿戴后生效。' : '此槽空置，拾取后需另行穿戴。'));
+      note(worn ? '与已穿戴的' + label(worn) + '对比，穿戴后生效。' : '此处未装备，拾取后需另行穿戴。'));
     if (candidate.slot === 'ring') right.append(segments(['戒一', '戒二'], target === 'ring1' ? 0 : 1, i => {
       state.candidateRing = i ? 'ring2' : 'ring1';
       ctx.refresh();
@@ -641,24 +641,24 @@ function bagView(ctx: UIContext, state: BagSelection) {
     const target = slot ?? (selected.slot === 'ring' ? state.ring ?? (hud.equipped.ring1 ? 'ring2' : 'ring1') : selected.slot);
     const current = items.find(i => hud.equipped[target] === i.uid);
     const special = LEGENDARIES.find(l => l.id === selected.legendaryId);
-    right.append(heading((offer && replaceable(selected) ? '准备放下　' : '') + label(selected)), itemFlags(selected), note('物品等级 ' + selected.iLvl +
-      (isCarried(selected) ? '　携入保留' : isSpecial(selected.rarity) ? '　阵亡保留' : '　阵亡失去')));
+    right.append(heading((offer && replaceable(selected) ? '将放下　' : '') + label(selected)), itemFlags(selected), note('物品等级 ' + selected.iLvl +
+      (isCarried(selected) ? '　携入，阵亡保留' : isSpecial(selected.rarity) ? '　阵亡保留' : '　阵亡失去')));
     if (special) right.append(el('p', '', special.id === 'leg_triune'
-      ? '3 秒内用三种不同元素依次附着同一目标，如水、冰、火。第三种引发三元天灾，清除旧附着和记录，不再触发二元反应。环境酸雨不计。'
-      : special.id === 'leg_froststep' ? '闪现起点和终点各留一道冰影，4 秒内各复刻 3 次第一链的余烬火球，伤害为 65%。最多保留 4 道。'
+      ? '3 秒内对同一敌人附着三种不同元素，如水、冰、火。第三种只引发三相天灾，清除原有附着、冻结和元素记录。酸雨不计。'
+      : special.id === 'leg_froststep' ? '闪现起点和终点各留一道冰影。每道冰影在 4 秒内施放 3 次闪现时的余烬火球，伤害为 65%。最多保留 4 道。'
         : special.description));
-    if (!isCarried(selected) && !isSpecial(selected.rarity)) right.append(note('锁定可防回收和换出，阵亡仍会失去。'));
+    if (!isCarried(selected) && !isSpecial(selected.rarity)) right.append(note('锁定可防误换和误回收，阵亡仍会失去。'));
     if (!slot && slotFor(target) === 'ring') right.append(segments(['戒一', '戒二'], target === 'ring1' ? 0 : 1,
       i => { state.ring = i ? 'ring2' : 'ring1'; ctx.refresh(); }));
     if (current && !slot && !offer) right.append(note('与已穿戴的' + itemName(current) + '比较'));
     right.append(amounts(selected, hud.level, isCarried(selected), !slot && !offer ? current : undefined, !!current && isCarried(current)));
-    if (escorted(selected)) right.append(note('护送期间原格已锁定。'));
+    if (escorted(selected)) right.append(note('护送中，暂时无法穿戴。'));
     else {
       const controls = el('div', 'ds-gear-actions');
       if (run?.items.some(item => item.uid === selected.uid)) {
         controls.append(key(button(selected.locked ? '解除锁定' : '锁定装备', () =>
           ctx.send('lock', { uid: selected.uid, locked: !selected.locked }, selected.locked ? {
-            title: '解除装备锁定', confirm: '确认解锁', lines: [label(selected), '解除锁定后，未穿戴的装备可在行囊满时换出。'],
+            title: '解除装备锁定', confirm: '确认解锁', lines: [label(selected), '解锁后，未穿戴的稀有及以下装备可在行囊满时换出。'],
           } : undefined), 'ds-quiet'), 'toggle-lock'));
       }
       controls.append(key(button(slot ? '卸下装备' : '穿戴装备', () =>
@@ -668,7 +668,7 @@ function bagView(ctx: UIContext, state: BagSelection) {
   } else if (!full) {
     right.append(heading('装备详情'), note('选择一件装备，查看属性与保护状态。'));
   }
-  if (full && !offer) right.append(note('正在读取待拾取装备。'));
+  if (full && !offer) right.append(note('正在查看地上的装备…'));
   return { left, right, footer };
 }
 
@@ -704,7 +704,7 @@ function settlement(ctx: UIContext, recent?: RecentRaid) {
   const receipt = save?.lastSettlement;
   if (!save || save.revision !== hud.revision || !receipt || save.activeRaid
     || (hud.raidId && receipt.raidId !== hud.raidId) || (recent && recent.id !== receipt.raidId)) {
-    return smallDialog('正在核对结算回执', '尚未确认本局结果。', button('重新读取', () => ctx.send('inspect'), 'ds-secondary'));
+    return smallDialog('正在确认战果…', '本局结算尚未完成。', button('重新读取', () => ctx.send('inspect'), 'ds-secondary'));
   }
   const success = receipt.outcome === 'extracted';
   const title = { extracted: '撤离成功', interrupted: '上局中断', death: '阵亡', abandoned: '已放弃本局' }[receipt.outcome];
@@ -730,14 +730,14 @@ function settlement(ctx: UIContext, recent?: RecentRaid) {
   const restored = (item: Item) => success && (original.get(item.uid)?.unextracted || protectedBy.get(item.uid) === 'soul');
   returnedItems.sort((a, b) => Number(!!restored(b)) - Number(!!restored(a)));
   const wallet = success ? receipt.currency : run && run.tick === previous?.tick ? run.currency : null;
-  left.append(heading(success ? '带回货币' : '易失损失'));
+  left.append(heading(success ? '带回货币' : '失去的货币'));
   if (wallet) {
     const currency = el('dl', 'ds-result-wallet');
     for (const [key, name] of [['gold', '金币'], ['shards', '碎片'], ['embers', '余烬'], ['crystals', '结晶']] as const) {
       currency.append(el('dt', '', icon(key === 'gold' ? 'coin' : key), name), el('dd', '', wallet[key]));
     }
     left.append(currency);
-  } else left.append(note('本局易失货币与未兑现战果已失去。'));
+  } else left.append(note('本局拾取的货币未能带回。'));
   if (success) {
     left.append(heading('折磨进度'), note('已开放至' + tierName(receipt.unlocked)));
     if (!recap && previous?.save) {
@@ -750,7 +750,7 @@ function settlement(ctx: UIContext, recent?: RecentRaid) {
       left.append(el('p', '', label(item), run?.escort?.uids.includes(item.uid) && '　护送未完成',
         el('span', 'ds-result-affix ds-muted', resultItemSummary(item))));
     }
-    left.append(note('未完成的护送与战果不保留，圣所原有资产不受影响。'));
+    left.append(note('本局战果不计入进度。若护送尚未完成，途中装备也会失去。圣所原有财物不受影响。'));
   }
   if (live?.reactions !== undefined && live.allBossesDefeated) {
     const names = live.allBossesDefeated.map(n => BOSS_DEFS[BOSS_ORDER[n - 1]]?.name).filter(Boolean);
@@ -761,35 +761,35 @@ function settlement(ctx: UIContext, recent?: RecentRaid) {
   if (receipt.outcome === 'death' && recap) {
     const toWindow = Math.max(0, Math.ceil(recap.secondsToFirstWindow));
     left.append(heading('阵亡回顾'));
-    if (toWindow > 0) left.append(note('距首次撤离窗 ' + toWindow + ' 秒'));
-    left.append(note('致死来源　' + (recap.causeOfDeath ?? '未知')));
+    if (toWindow > 0) left.append(note('距首次开启撤离光圈还有 ' + toWindow + ' 秒'));
+    left.append(note('致命一击　' + (recap.causeOfDeath ?? '未知')));
     if (live?.recentDamage?.length && live.damageWindowSeconds) {
-      left.append(heading('阵亡前 ' + live.damageWindowSeconds + ' 秒主要伤害来源'));
+      left.append(heading('阵亡前 ' + live.damageWindowSeconds + ' 秒的主要伤害来源'));
       for (const hit of live.recentDamage) left.append(el('p', 'ds-recap-damage', hit.source,
-        el('strong', '', '损失 ', Math.round(hit.amount), ' 生命')));
+        el('strong', '', '损失 ', Math.round(hit.amount), ' 点生命')));
     }
     if (recap.unslottedModules > 0) {
-      left.append(note('未编入组件 ' + recap.unslottedModules + ' 个。升级获得的组件可在暂停后编入法阵'));
+      left.append(note('未编入法阵的组件共 ' + recap.unslottedModules + ' 枚。战斗中可暂停编排法阵。'));
     }
   }
   if (earned.length) left.append(el('section', 'ds-recap-earned', heading('新达成纪事'),
     ...earned.map(line => el('p', '', line))));
-  if (journalReady) left.append(note('圣所纪事有可领取奖励'));
-  right.append(heading((success ? '带回装备' : '永久保留') + '　' + returned.size + ' 件'));
+  if (journalReady) left.append(note('可在圣所的纪事页领取奖励。'));
+  right.append(heading((success ? '带回装备' : '保留装备') + '　' + returned.size + ' 件'));
   if (!returned.size) right.append(note('本局没有带回装备。'));
   for (const item of returnedItems) {
     const reason = protectedBy.get(item.uid);
-    const source = original.has(item.uid) ? '携入返还' : reason === 'bag' ? '安全袋保留'
+    const source = original.has(item.uid) ? '携入归还' : reason === 'bag' ? '安全袋保留'
       : reason === 'escort' ? '护送完成' : reason === 'soul' ? '魂绑保留' : '';
     right.append(el('div', 'ds-returned-gear',
       el('strong', '', label(item)), el('span', isSpecial(item.rarity) ? 'ds-boon-ready' : 'ds-muted',
-        isSpecial(item.rarity) ? '可携入' : '仅留仓'), source && el('span', 'ds-muted', source),
+        isSpecial(item.rarity) ? '可携入' : '不可携入'), source && el('span', 'ds-muted', source),
       el('span', 'ds-result-affix ds-muted', resultItemSummary(item)),
-      itemFlags(item), restored(item) && el('span', 'ds-boon-ready', '已恢复全额价值'),
+      itemFlags(item), restored(item) && el('span', 'ds-boon-ready', '可全额回收'),
       pending.has(item.uid) && el('span', 'ds-warning', '待领')));
   }
-  if (returnedItems.some(item => item.unextracted)) right.append(note('携带本件成功撤离后可全额回收'));
-  if (pending.size) right.append(el('p', 'ds-warning', '仓库已满，待领 ', pending.size, ' 件。请先在熔炉整理。'));
+  if (returnedItems.some(item => item.unextracted)) right.append(note('带上未撤出的装备成功撤离，即可全额回收。'));
+  if (pending.size) right.append(el('p', 'ds-warning', '仓库已满，待领 ', pending.size, ' 件。请先到熔炉腾出空位。'));
   const footer = el('footer', 'ds-dialog-actions', key(button('返回圣所', () => ctx.send('return'), 'ds-primary'), 'return'));
   const body = el('div', 'ds-dialog-body' + (success ? '' : ' ds-retained-first'), left, right, footer);
   body.dataset.scroll = 'settlement';
@@ -831,7 +831,7 @@ function settingsView(ctx: UIContext, draft: GameSettings, close: () => void, tr
     audio.append(el('label', 'ds-setting-volume', volumes[id], slider, value));
   }
   const switches = {
-    muted: '静音', cameraShake: '屏幕震动', damageNumbers: '伤害数字', showFps: '显示帧率', reducedMotion: '减弱动效',
+    muted: '静音', cameraShake: '屏幕震动', damageNumbers: '伤害数字', showFps: '显示画面速率', reducedMotion: '减弱动效',
   } as const;
   for (const id of Object.keys(switches) as (keyof typeof switches)[]) {
     const input = key(el('input'), id);
@@ -856,8 +856,8 @@ function settingsView(ctx: UIContext, draft: GameSettings, close: () => void, tr
   const inRaid = ctx.hud.phase === 'paused' || ctx.hud.phase === 'fullBag';
   const abandon = inRaid && key(button('放弃本局', () => ctx.send('abandon', { confirmed: true }, {
     title: '放弃本局', confirm: '确认放弃',
-    lines: ['立即按阵亡结算。携入装备、已魂绑装备、安全袋与已完成护送会保留。',
-      '易失货币、白绿蓝装备、未完成护送与未兑现的战果都会失去。'],
+    lines: ['按阵亡结算。保留携入、魂绑、存入安全袋和已送达的装备。',
+      '本局拾取的货币和其余装备都会失去，包括护送途中的装备。战果不计入进度。'],
   }), 'ds-quiet ds-danger'), 'abandon');
   return dialog('设置', 'preferences', el('header', 'ds-dialog-head', el('h2', '', '设置')), body,
     el('footer', 'ds-dialog-actions', abandon, button('取消', close, 'ds-quiet'),
@@ -941,15 +941,15 @@ export class CombatModals {
     if (!skip) return null;
     let prompt: string;
     if (phase === 'sanctuary') {
-      prompt = tutorial.step === 1 ? sanctuaryTab === 0 ? '首局可空装出征，余烬火球自动攻击' : '切换到出征页，点击出征'
-        : tutorial.step === 5 ? '打开熔炉与星图，了解带回资源的用途' : '再次出征，继续完成引导';
+      prompt = tutorial.step === 1 ? sanctuaryTab === 0 ? '点「出征」，余烬火球会自动攻击' : '回到出征页，点「出征」'
+        : tutorial.step === 5 ? '到熔炉查看回收，再到星图查看升级' : '再次出征，继续引导';
     } else if (tutorial.step <= 2) {
-      prompt = matchMedia('(pointer: coarse)').matches ? '左半屏拖动移动，点闪现，自动施法击敌'
-        : 'WASD 移动，空格闪现，自动施法击敌';
+      prompt = matchMedia('(pointer: coarse)').matches ? '拖动左半屏走位，点闪现，自动施法'
+        : 'WASD 或方向键移动，空格闪现，自动施法';
     } else if (tutorial.step >= 4) {
-      prompt = portal?.active ? portal.canFinish === false ? '本窗时间不足，准备下一窗'
-        : '进入光圈并留在圈内完成撤离' : '撤离窗开启前，先清理敌人';
-    } else if ((ctx.run?.progress.reactions ?? 0) > 0) prompt = '暂停并打开法阵页，查看本局连携';
+      prompt = portal?.active ? portal.canFinish === false ? '来不及撤离，等下次光圈开启'
+        : '守在光圈内，直到撤离' : '先清理敌人，等待撤离光圈';
+    } else if ((ctx.run?.progress.reactions ?? 0) > 0) prompt = '暂停后打开法阵，查看连携';
     else {
       const links = ctx.hud.links.map(link => ({ ...link, slots: [...link.slots] }));
       const present = new Set(reachableElements(compileLinks(links, equippedRules(ctx))).values());
@@ -959,8 +959,8 @@ export class CombatModals {
         const element = elementOfModule(module.id);
         return (def.kind === 'core' || def.kind === 'summon') && element && !present.has(element);
       });
-      prompt = present.size > 1 ? '让不同元素命中同一敌人'
-        : inPool ? '暂停战斗，将新法术编入空链' : '用不同元素的法术搭配反应，可升级或拾取';
+      prompt = present.size > 1 ? '用不同元素命中同一敌人'
+        : inPool ? '暂停，将不同元素的法术放入空链' : '升级或拾取时，留意其他元素的法术';
     }
     const bar = el('aside', 'ds-tutorial ds-tutorial-' + phase,
       el('span', '', prompt), skip);
@@ -1010,8 +1010,8 @@ export class CombatModals {
     const paused = phase === 'paused' || phase === 'fullBag';
     if (paused && this.continueDraft) {
       const blocked = ctx.spells.resumeBlock(ctx);
-      return smallDialog('法阵尚未生效', blocked ?? '保存法阵后继续，或放弃本次修改。',
-        key(button('返回法阵确认', () => { this.continueDraft = false; this.setTab('links'); ctx.refresh(); }, 'ds-quiet'), 'keep-draft'),
+      return smallDialog('法阵修改未生效', blocked ?? '保存后启用新法阵，放弃修改则沿用原法阵。',
+        key(button('返回法阵', () => { this.continueDraft = false; this.setTab('links'); ctx.refresh(); }, 'ds-quiet'), 'keep-draft'),
         button('放弃修改并继续', () => {
           ctx.send('resume', {}, undefined, () => { ctx.spells.discard(ctx); this.continueDraft = false; });
         }, 'ds-secondary'),
@@ -1028,12 +1028,12 @@ export class CombatModals {
     }
     if (this.settingsOpen) {
       const close = () => { this.back(); ctx.refresh(); };
-      if (!save) return smallDialog('正在读取设置', '等待存档校验。', button('取消', close, 'ds-secondary'));
+      if (!save) return smallDialog('正在读取设置…', '请稍候。', button('取消', close, 'ds-secondary'));
       return settingsView(ctx, this.draft ??= { ...save.settings }, close, restore => { this.restorePreview = restore; });
     }
     if (phase === 'readonly' || phase === 'fault' || phase === 'boot') return recovery(ctx);
-    if (phase === 'committing') return smallDialog('正在核对存档写入',
-      '本局已暂停。核对完成前请勿关闭页面。', button('重试保存', () => ctx.send('retry'), 'ds-primary'));
+    if (phase === 'committing') return smallDialog('保存尚未确认',
+      '本局已暂停。请点「重试保存」，确认成功后再关闭页面。', button('重试保存', () => ctx.send('retry'), 'ds-primary'));
     if (phase === 'result') return settlement(ctx, this.recent);
     if (phase === 'levelUp') {
       const offer = hud.levelUpOffer;
@@ -1076,12 +1076,12 @@ export class CombatModals {
     const footer = 'footer' in view && view.footer instanceof HTMLElement ? view.footer : el('footer', 'ds-dialog-actions');
     if (!footer.childElementCount) {
       const summary = el('span', 'ds-muted', tierName(hud.torment), '　击杀 ', hud.kills, '　生存 ', clock(hud.elapsedSeconds));
-      if (full) footer.append(summary, button('查看待拾取', () => {
+      if (full) footer.append(summary, button('查看地上装备', () => {
         this.tab = 'bag'; this.gear.open = true; ctx.refresh();
       }, 'ds-secondary'));
       else if (ctx.spells.hasDraft(ctx)) footer.append(
         button('放弃修改', () => { ctx.spells.discard(ctx); ctx.refresh(); }, 'ds-quiet'),
-        key(button('返回法阵确认', () => { this.setTab('links'); ctx.refresh(); }, 'ds-primary'), 'review-links'));
+        key(button('返回法阵', () => { this.setTab('links'); ctx.refresh(); }, 'ds-primary'), 'review-links'));
       else footer.append(summary, autofocus(key(button('继续', ctx.resume, 'ds-primary'), 'resume')));
     }
     const body = el('div', 'ds-dialog-body ds-paused-' + this.tab, left, right, footer);

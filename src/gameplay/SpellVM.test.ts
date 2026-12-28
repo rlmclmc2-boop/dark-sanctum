@@ -68,10 +68,10 @@ it('projects each real boss threshold and distinguishes its broken parts from a 
       raid['hit'](hero, raid.index.get(part.uid)!, 1e9, 'physical', false);
       expect(texts.at(-1)).toMatchObject({ targetUid: part.uid, kind: 'break', recipeLabel: part.name + '已破坏' });
       expect(raid.world().bossHud?.hpRatio).toBeCloseTo(.63);
-      expect(texts.some(e => e.recipeLabel === '首领击败')).toBe(false);
+      expect(texts.some(e => e.recipeLabel === '击败首领')).toBe(false);
     }
     raid['hit'](hero, boss, 1e9, 'physical', false);
-    expect(texts.at(-1)).toMatchObject({ targetUid: boss.uid, kind: 'break', recipeLabel: '首领击败' });
+    expect(texts.at(-1)).toMatchObject({ targetUid: boss.uid, kind: 'break', recipeLabel: '击败首领' });
     expect(raid.world().bossHud).toBeNull();
     raid.horde.finish(tick);
   }

@@ -136,7 +136,7 @@ it('reserves capped gains for retained bindings regardless of a new modifier’s
       candidate[1].slots.splice(slot,0,{ id, uid:'extra' });
       const result = compileLinks(candidate, {}, { previous, stats });
       expect(result.ok).toBe(false);
-      expect(result.errors).toEqual([{ chain:1,slot,reason:'已达上限，修饰无增量' }]);
+      expect(result.errors).toEqual([{ chain:1,slot,reason:'已达上限，此修饰不会生效' }]);
     }
   }
   const links = build('core_ember','mod_pierce_chain');

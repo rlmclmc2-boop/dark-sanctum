@@ -106,7 +106,7 @@ function checkOrigins(raid: ActiveRaidState, frame: RaidSimulationFrame, magicFi
   const ledger = raidLedger(run);
   const accepted = dropLedgers.get(ledger) ?? newDropLedger();
   ensure(Array.isArray(drops) && drops.length >= accepted.entries.length && (uid === undefined || !accepted.pickups.has(uid)),
-    '掉落记录缺失或重复拾取');
+    '战利品记录不全或物品已拾取');
   // Stage the delta. A rejected action or unconfirmed write must not consume a slot.
   const { entries,sources,items,pickups } = accepted;
   const additions = new Map<string,{ item: EquipmentItem; tick: number }>();
@@ -121,29 +121,29 @@ function checkOrigins(raid: ActiveRaidState, frame: RaidSimulationFrame, magicFi
     const { bundle,collected } = drops[index];
     const prior = entries[index];
     const drop = issued.get(bundle);
-    ensure(drop && drop.tick <= run.tick && (!prior || prior.bundle === bundle), '掉落记录被替换');
+    ensure(drop && drop.tick <= run.tick && (!prior || prior.bundle === bundle), '无法核实战利品记录');
     if (!prior) {
       ensure(drop.ledger === ledger && drop.magicFind === magicFind
-        && drop.tick >= lastTick && !sources.has(drop.uid) && !newSources.has(drop.uid), '掉落来源重复或已失效');
+        && drop.tick >= lastTick && !sources.has(drop.uid) && !newSources.has(drop.uid), '无法核实战利品来源');
       lastTick = drop.tick;
       newSources.add(drop.uid);
       switch (drop.source) {
         case 'normal': case 'enhanced':
-          ensure(drop.tick >= nextNormal, '普通波掉落超限');
+          ensure(drop.tick >= nextNormal, '怪物掉落与出征记录不符');
           nextNormal += normalWaveTicks(nextNormal);
           break;
         case 'chest':
-          ensure(++chests * WAVE_RULES.chestIntervalTicks <= drop.tick, '宝箱掉落超限');
+          ensure(++chests * WAVE_RULES.chestIntervalTicks <= drop.tick, '宝箱掉落与出征记录不符');
           break;
         case 'elite': {
           const waves = Math.floor(drop.tick / eliteIntervalTicks);
           const limit = Math.min(waves,smallWaves) * WAVE_RULES.eliteWaveSize
             + Math.max(0,waves-smallWaves) * WAVE_RULES.largerEliteWaveSize;
-          ensure(++elites <= limit, '精英掉落超限');
+          ensure(++elites <= limit, '精英掉落与出征记录不符');
           break;
         }
         case 'boss':
-          ensure(drop.bossSerial === ++bosses && drop.tick > lastBossTick, '首领序号重复或不连续');
+          ensure(drop.bossSerial === ++bosses && drop.tick > lastBossTick, '首领出场顺序与记录不符');
           lastBossTick = drop.tick;
           break;
       }
@@ -155,9 +155,9 @@ function checkOrigins(raid: ActiveRaidState, frame: RaidSimulationFrame, magicFi
       }
     }
     ensure(Array.isArray(collected) && new Set(collected).size === collected.length
-      && (!prior || prior.collected.every(key => collected.includes(key))), '货币拾取重复或丢失');
+      && (!prior || prior.collected.every(key => collected.includes(key))), '无法核实货币拾取记录');
     for (const key of collected as readonly PickupCurrency[]) {
-      ensure(key === 'gold' || key === 'shards' || key === 'crystals', '货币来源无效');
+      ensure(key === 'gold' || key === 'shards' || key === 'crystals', '无法核实货币来源');
       if (!prior?.collected.includes(key)) wallet[key] += drop.original[key];
     }
     if (!prior || prior.collected.length !== collected.length) changes.set(index,{bundle,collected:[...collected]});
@@ -174,7 +174,7 @@ function checkOrigins(raid: ActiveRaidState, frame: RaidSimulationFrame, magicFi
     const origin = additions.get(item.uid) ?? items.get(item.uid);
     ensure(origin && JSON.stringify({ ...origin.item,locked:item.locked }) === JSON.stringify(item), '物品与掉落记录不符');
     if (run.escort?.uids.includes(item.uid))
-      ensure(origin.tick <= run.escort.dueTick - PET_DEFS[raid.petId].escortTicks, '护送开始时物品尚未掉落');
+      ensure(origin.tick <= run.escort.dueTick - PET_DEFS[raid.petId].escortTicks, '护送时间与装备掉落记录不符');
   };
   run.items.forEach(verify);
   const accept = () => {
@@ -191,9 +191,9 @@ function checkOrigins(raid: ActiveRaidState, frame: RaidSimulationFrame, magicFi
 export function readRaidFrame(save: SaveDataV2, raidId: string, read?: RaidSimulationReader, bound?: RaidLedger) {
   const frame = read?.();
   ensure(frame && save.activeRaid?.raidId === raidId && typeof frame.playerDead === 'boolean'
-    && ['combat','paused','fullBag'].includes(frame.phase), '缺少当前模拟记录');
+    && ['combat','paused','fullBag'].includes(frame.phase), '无法核实本次出征记录');
   const { run } = frame;
-  ensure(bound && raidLedger(run) === bound, '局内记录与出征不符');
+  ensure(bound && raidLedger(run) === bound, '战斗记录与本次出征不符');
   const { raid } = validateRun(save,run);
   checkEquipment(run.equipped,[...raid.bringIn.map(e=>e.item),...run.items,
     ...raid.protected.filter(e=>e.reason === 'soul').map(e=>e.item)]);
@@ -206,11 +206,11 @@ export function validatePickup(save: SaveDataV2, frame: RaidSimulationFrame, uid
   const {verify,accept} = checkOrigins(raid,frame,utility.magicFind,false,uid);
   if (uid === undefined) return accept;
   const { pickup, player } = frame;
-  ensure(pickup && pickup.item.uid === uid && isSpecial(pickup.item.rarity) && !pickup.item.locked, '没有待魂绑的掉落');
+  ensure(pickup && pickup.item.uid === uid && isSpecial(pickup.item.rarity) && !pickup.item.locked, '没有可魂绑的装备');
   verify(pickup.item);
   const { minLevel, maxLevel } = TORMENTS[raid.torment];
   ensure(pickup.item.iLvl >= minLevel && pickup.item.iLvl <= maxLevel
-    && withinPickupRadius(player.x-pickup.position.x,player.z-pickup.position.z,utility), '掉落不在拾取范围内');
+    && withinPickupRadius(player.x-pickup.position.x,player.z-pickup.position.z,utility), '装备等级与折磨难度不符，或距离太远');
   return accept;
 }
 
@@ -222,6 +222,6 @@ export function validateExtraction(save: SaveDataV2, frame: RaidSimulationFrame)
   ensure(frame.phase === 'combat' && run.tick > 0 && portal && portal.tick === run.tick && origin
     && origin.raidId === raid.raidId && origin.startRevision === raid.startRevision
     && origin.seed === raid.seed && origin.arena === raid.arena && portal.heldTicks >= utility.extractionTicks
-    && distanceSquaredXZ(player,portal.position) <= 3.2 ** 2, '尚未完成连续撤离读条');
+    && distanceSquaredXZ(player,portal.position) <= 3.2 ** 2, '未能确认光圈内的撤离进度');
   checkOrigins(raid,frame,utility.magicFind,true);
 }

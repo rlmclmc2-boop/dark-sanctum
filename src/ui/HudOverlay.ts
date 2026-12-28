@@ -98,13 +98,13 @@ function pickupName(item: PickupNotice): string {
   return name + ' ' + clean(item.note, '');
 }
 function pickupDetail(item: PickupNotice): string {
-  if (item.protection === 'soul') return '已魂绑 本件尚未撤出 阵亡保留';
-  if (item.kind === 'module') return '已入本局组件池';
+  if (item.protection === 'soul') return '已魂绑　尚未撤出　阵亡保留';
+  if (item.kind === 'module') return '暂停后可编入法阵';
   if (item.protection === 'volatile') {
     const slots = item.bagUsed === undefined || !item.bagCapacity ? '' : '行囊 ' + item.bagUsed + '/' + item.bagCapacity + ' ';
     return slots + '阵亡失去';
   }
-  return item.kind === 'duo' ? '双重机制已获得' : '本局生效';
+  return item.kind === 'duo' ? '已获得双重机制' : '本局生效';
 }
 
 /** Read the confirmed projection, including every soul-bound item even after ordinary entries roll off. */
@@ -114,7 +114,7 @@ export function pickupHistory(hud: HudSnapshot): HTMLDetailsElement {
   const records = hud.pickupFeed?.filter(item => item.sessionId === hud.sessionId && item.raidId === hud.raidId) ?? [];
   history.hidden = !records.length;
   const title = document.createElement('summary');
-  title.textContent = '近期获取记录 ' + records.length;
+  title.textContent = '近期收获 ' + records.length;
   history.append(title);
   for (const item of records.reverse()) {
     const row = element(history, 'ds-pickup-entry');
@@ -123,7 +123,7 @@ export function pickupHistory(hud: HudSnapshot): HTMLDetailsElement {
     row.dataset.uid = item.uid;
     element(row, 'ds-pickup-name', 'span').textContent = time(item.tick / 60) + '　' + pickupSource[item.source] + ' ' + pickupName(item);
     element(row, 'ds-pickup-detail', 'span').textContent = pickupDetail(item) +
-      (item.protection === 'soul' ? '，未撤出时回收一成' : '');
+      (item.protection === 'soul' ? '，撤离前回收收益仅一成' : '');
   }
   return history;
 }
@@ -304,9 +304,9 @@ export class HudOverlay {
     this.pickup.setAttribute('role', 'status');
     this.pickup.setAttribute('aria-atomic', 'true');
     this.bag.replaceChildren('行囊 ', this.slotsUsed);
-    this.moneyHint.textContent = '货币阵亡失去';
+    this.moneyHint.textContent = '阵亡会失去所拾货币';
     this.fans.setAttribute('role', 'group');
-    this.fans.setAttribute('aria-label', '自动法阵冷却');
+    this.fans.setAttribute('aria-label', '法阵冷却时间');
     this.compass.className = 'ds-compass';
     this.compass.setAttribute('aria-hidden', 'true');
     this.compass.append(this.portalArrow);
@@ -612,7 +612,7 @@ export class HudOverlay {
         if (this.pickup.dataset.rarity !== (first.rarity ?? '')) this.pickup.dataset.rarity = first.rarity ?? '';
         setText(this.pickupLabel, source + pickupName(first) + more);
         const summary = !protectedItems.length && total > 1 ? [
-          equipment ? '装备 ' + equipment : '', modules ? '组件入池 ' + modules : '',
+          equipment ? '装备 ' + equipment : '', modules ? '组件 ' + modules : '',
           total > equipment + modules ? '升级 ' + (total - equipment - modules) : '',
         ].filter(Boolean).join('　') : pickupDetail(first);
         setText(this.pickupInfo, summary);
@@ -674,9 +674,9 @@ export class HudOverlay {
       if (unslotted > 0) {
         const count = document.createElement('span');
         count.className = 'ds-pending-modules';
-        count.textContent = '池 ' + unslotted;
+        count.textContent = '待编' + unslotted;
         this.pause.replaceChildren(action, count);
-        this.pause.setAttribute('aria-label', action + ' 组件池未编入 ' + unslotted + ' 件');
+        this.pause.setAttribute('aria-label', action + ' 还有 ' + unslotted + ' 枚组件未编入法阵');
       } else {
         this.pause.replaceChildren(icon(paused ? 'resume' : 'pause'), action);
         this.pause.setAttribute('aria-label', action);
@@ -687,7 +687,7 @@ export class HudOverlay {
       && snapshot.tick >= rejected && snapshot.tick - rejected < 75;
     if (this.blinkFeedback.hidden === !!showReject) this.obstaclesDirty = true;
     hide(this.blinkFeedback, !showReject);
-    if (showReject) setText(this.blinkFeedback, snapshot.blinkRejectReason === 'blocked' ? '前方受阻' : '充能不足');
+    if (showReject) setText(this.blinkFeedback, snapshot.blinkRejectReason === 'blocked' ? '前方受阻' : '闪现未就绪');
     const health = snapshot.hp + '/' + snapshot.stats.maxHp + '/' + snapshot.shield;
     if (health !== this.lastHealth) {
       this.lastHealth = health;
@@ -722,7 +722,7 @@ export class HudOverlay {
       const full = used >= snapshot.bagCapacity;
       setText(this.slotsUsed, capacity);
       this.bag.classList.toggle('ds-bag-full', full);
-      const risks = '易失装备 ' + snapshot.volatileCount + '　永存 ' + snapshot.protectedCount;
+      const risks = '阵亡失去 ' + snapshot.volatileCount + '　保留 ' + snapshot.protectedCount;
       setText(this.items, risks);
       this.bag.setAttribute('aria-label', '行囊 ' + capacity + (full ? ' 已满，拾取需交换 ' : ' ') + risks);
     }
@@ -731,10 +731,10 @@ export class HudOverlay {
       setText(this.stats, time(snapshot.elapsedSeconds) + '　折磨 ' + tiers[snapshot.torment] + '　击杀 ' + snapshot.kills);
       setText(this.legion, '军团 ' + snapshot.minionCount + '/' + snapshot.minionCap);
       const { gold, shards, crystals } = snapshot.currency;
-      const money = '易失货币　金币 ' + gold + '　碎片 ' + shards + '　结晶 ' + crystals;
+      const money = '阵亡失去　金币 ' + gold + '　碎片 ' + shards + '　结晶 ' + crystals;
       setText(this.money, money);
       const compactMoney = '金' + gold + ' 碎' + shards + ' 晶' + crystals;
-      setText(this.moneyHint, '易失货币\n' + (compactMoney.length <= 13 ? compactMoney : '详见行囊'));
+      setText(this.moneyHint, '阵亡失去\n' + (compactMoney.length <= 13 ? compactMoney : '详见行囊'));
       if (this.currency.getAttribute('aria-label') !== money) this.currency.setAttribute('aria-label', money);
       this.xp.update('等级 ' + snapshot.level + ' 经验 ' + Math.round(snapshot.xp) + '/' + Math.round(snapshot.xpNext),
         snapshot.xp / Math.max(1, snapshot.xpNext), '等级 ' + snapshot.level);
@@ -769,7 +769,7 @@ export class HudOverlay {
     this.sampleFrames++;
     const elapsed = now - this.sampleStart;
     if (elapsed < 500) return;
-    setText(this.fps, Math.round(this.sampleFrames * 1000 / elapsed) + ' 帧');
+    setText(this.fps, '画面 ' + Math.round(this.sampleFrames * 1000 / elapsed) + '/秒');
     this.showFps(true);
     this.sampleStart = now;
     this.sampleFrames = 0;
@@ -842,14 +842,14 @@ export class HudOverlay {
       const next = portal.nextOpenTick === undefined ? portal.nextWindowSeconds : Math.max(0, portal.nextOpenTick - tick) / 60;
       const remaining = portal.windowEndExclusive === undefined ? portal.remainingSeconds
         : Math.max(0, portal.windowEndExclusive - tick) / 60;
-      setText(this.portalTime, late ? '本窗时间不足\n下窗 ' + time(Math.ceil(next))
-        : portal.active ? '关窗 ' + Math.ceil(remaining) + ' 秒' : '下一撤离窗 ' + time(Math.ceil(next)));
+      setText(this.portalTime, late ? '来不及撤离\n下次开启 ' + time(Math.ceil(next))
+        : portal.active ? '光圈还剩 ' + Math.ceil(remaining) + ' 秒' : '距光圈开启 ' + time(Math.ceil(next)));
       if (metering) {
         const required = portal.requiredTicks ?? hud.utility.extractionTicks;
         const progress = portal.heldTicks === undefined ? portal.progress : portal.heldTicks / required;
         const label = '撤离 ' + formatExtraction(progress, required / 60, portal.heldTicks) + ' 秒';
-        this.extraction.update('撤离读条', progress, label + (late ? '\n本窗时间不足，关窗 ' + Math.ceil(remaining) + ' 秒'
-          : '\n圈内可移动，受伤不中断，离圈重置'));
+        this.extraction.update('撤离进度', progress, label + (late ? '\n已来不及撤离，剩余 ' + Math.ceil(remaining) + ' 秒'
+          : '\n圈内可移动，受伤不中断，离圈重计'));
       }
     }
     for (let i = 0; i < this.slots.length; i++) {
@@ -862,7 +862,7 @@ export class HudOverlay {
         slot.dataset.spell = id;
         slot.replaceChildren(...(root ? [moduleIcon(root.id)] : []));
         slot.setAttribute('role', 'img');
-        slot.setAttribute('aria-label', '法阵 ' + (i + 1) + ' ' + (root ? MODULE_BY_ID[root.id].name : '空位'));
+        slot.setAttribute('aria-label', '第 ' + (i + 1) + ' 链 ' + (root ? MODULE_BY_ID[root.id].name : '空位'));
       }
       let timer: (typeof hud.cooldowns)[number] | undefined;
       if (root) for (const cd of hud.cooldowns) if (cd.uid === root.uid) { timer = cd; break; }
@@ -928,7 +928,7 @@ export class HudOverlay {
       if (portal?.active) {
         const distance = Math.hypot(portal.x - x, portal.z - z);
         if (distance > portal.radius) hints.push({ kind: 'door', angle: bearing(portal),
-          priority: 2, eta: 0, label: Math.round(distance) + ' 米 ' + (late ? '时间不足' : Math.ceil(portal.remainingSeconds) + ' 秒') });
+          priority: 2, eta: 0, label: Math.round(distance) + ' 米 ' + (late ? '等下次' : Math.ceil(portal.remainingSeconds) + ' 秒') });
       }
       let count = 0, left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
       const corner = (cx: number, cz: number) => {

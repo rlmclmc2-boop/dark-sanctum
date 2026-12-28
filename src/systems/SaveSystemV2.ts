@@ -157,7 +157,7 @@ export class SaveSystemV2 {
   private invalidate() {
     this.#invalidated = true;
     this.#raidOwner = null;
-    this.reason = '存档已变化或写锁已丢失，请重新核对';
+    this.reason = '无法继续保存，本页仅可查看';
     this.onInvalidate?.();
   }
   private readonly storageChanged = (event: StorageEvent) => {
@@ -173,7 +173,7 @@ export class SaveSystemV2 {
     return this.#acquireLock();
   }
   async #acquireLock(): Promise<boolean> {
-    if (this.#unlock || this.acquiring || !this.storage || !this.locks) return this.fail('无法取得独占写锁，当前只读');
+    if (this.#unlock || this.acquiring || !this.storage || !this.locks) return this.fail('无法获取保存权限，本页仅可查看');
     this.acquiring = true;
     const token = ++this.epoch;
     return new Promise<boolean>(resolve => {
@@ -181,7 +181,7 @@ export class SaveSystemV2 {
         if (token === this.epoch) {
           this.acquiring = false;
           if (this.#unlock) { this.invalidate(); this.release(); }
-          else this.reason = '另一页面持有写锁或此环境不支持写锁，当前只读';
+          else this.reason = '其他页面正在使用存档，或当前浏览器不支持保存，本页仅可查看';
         }
         resolve(false);
       };
@@ -273,58 +273,58 @@ export class SaveSystemV2 {
     return this.#current ? { status: 'valid', raw: this.#disk, save: this.snapshot! } : structuredClone(initial);
   }
   createNew(confirmed = false): boolean {
-    if (confirmed !== true || this.recoveryMode !== 'missing' || this.#pending) return this.fail('无法新建或尚未确认');
+    if (confirmed !== true || this.recoveryMode !== 'missing' || this.#pending) return this.fail('暂时无法新建存档，请重新确认');
     return this.#persist(createFreshSave(),0,'new','new');
   }
   restoreBackup(confirmed: boolean): boolean {
     const initial = this.#initial;
     if (confirmed !== true || !this.hasLock || this.#current || this.#pending || !initial?.backup ||
-      (initial.status !== 'recovery' && initial.status !== 'corrupt')) return this.fail('无法恢复或尚未确认');
+      (initial.status !== 'recovery' && initial.status !== 'corrupt')) return this.fail('暂时无法恢复存档，请重新确认');
     const save = decodeSaveV2(initial.backup);
-    if (!save) return this.fail('恢复副本损坏');
+    if (!save) return this.fail('存档备份已损坏');
     try {
       if (this.storage!.getItem(SAVE_KEY) !== initial.raw || this.storage!.getItem(BACKUP_KEY) !== initial.backup)
-        return this.fail('恢复来源已变化');
+        return this.fail('存档或备份已更改，请重新确认');
       this.#pending = { purpose: 'restore', previous: initial.raw, bytes: initial.backup, requestId: 'restore', backup: false };
       return this.#writePending();
-    } catch { return this.fail('无法读取恢复副本'); }
+    } catch { return this.fail('无法读取存档备份'); }
   }
 
   /** Candidate is based on expectedRevision. Only this adapter advances it. */
   commit(candidate: SaveDataV2, expectedRevision: number, requestId = 'commit-' + (expectedRevision + 1)): boolean {
-    if (this.frozen) return this.fail('尚未取得可写存档');
+    if (this.frozen) return this.fail('当前无法保存进度');
     return this.#persist(candidate,expectedRevision,requestId,'state');
   }
 
   commitSanctuary(action: SanctuaryRequest, expectedRevision: number, requestId: string, rng?: () => number): boolean {
     if (this.frozen || !this.#current || this.#current.revision !== expectedRevision ||
-        typeof requestId !== 'string' || !requestId.trim() || this.#appliedRequests.has(requestId)) return this.fail('圣所请求重复或已失效');
+        typeof requestId !== 'string' || !requestId.trim() || this.#appliedRequests.has(requestId)) return this.fail('操作已处理或已失效，请先核对结果');
     try {
       const candidate = sanctuaryAction(this.#current,sanctuaryCommand(action),rng);
       return this.#persist(candidate,expectedRevision,requestId,'sanctuary');
-    } catch (error) { return this.fail(error instanceof RangeError ? error.message : '圣所操作无效'); }
+    } catch (error) { return this.fail(error instanceof RangeError ? error.message : '未能完成操作，请重试'); }
   }
 
   #persist(candidate: SaveDataV2, expectedRevision: number, requestId: string, purpose: WritePurpose,
     protection?: ProtectionReceipt, acceptDrops?: () => void): boolean {
-    if (this.readOnly || this.#pending || !this.#initial || !requestId.trim()) return this.fail('当前只读或有未确认写入');
+    if (this.readOnly || this.#pending || !this.#initial || !requestId.trim()) return this.fail('本页仅可查看，或上次保存尚未确认');
     try {
       if (candidate.revision !== expectedRevision || expectedRevision !== (this.#current?.revision ?? 0))
-        return this.fail('存档版本不符');
+        return this.fail('存档进度不符，请重新核对');
       const next = { ...candidate, revision: expectedRevision + 1 };
-      if (!validateSaveDataV2(next)) return this.fail('存档校验失败');
+      if (!validateSaveDataV2(next)) return this.fail('无法核实进度，未覆盖原存档');
       const bytes = JSON.stringify(next);
       const decoded = decodeSaveV2(bytes);
-      if (!decoded) return this.fail('存档序列化复验失败');
+      if (!decoded) return this.fail('无法读取新进度，未覆盖原存档');
       if (this.#current) {
-        if (!validTransition(this.#current,decoded,purpose)) return this.fail('存档局次或账目变更无效');
+        if (!validTransition(this.#current,decoded,purpose)) return this.fail('进度与存档不符，未保存本次更改');
       } else {
         const fresh = inspectSave(this.storage!);
         if (fresh.status !== this.#initial.status || fresh.raw !== this.#initial.raw || fresh.backup !== this.#initial.backup ||
           !((purpose === 'new' && fresh.status === 'missing' && unchanged(candidate,createFreshSave())) ||
             (fresh.status === 'legacy' && fresh.raw && candidate.migrationSourceHash && purpose === 'migration'
               && unchanged(candidate,migrateLegacySaveV1ToV2(fresh.raw,candidate.migrationSourceHash)))))
-          return this.fail('不能覆盖现有存档');
+          return this.fail('已保留现有存档，无法覆盖');
       }
       // Preserve the candidate before the final disk check, even if that read throws.
       const previous = this.#disk;
@@ -334,14 +334,14 @@ export class SaveSystemV2 {
       // Exact prior bytes bind revision, raid ID and seq to the last validated snapshot.
       if (raw !== previous) { this.#pending = null; this.invalidate(); return false; }
       return this.#writePending();
-    } catch { return this.fail('无法读取或序列化存档'); }
+    } catch { return this.fail('无法读取或保存进度，请重试'); }
   }
 
   #publish(raw: string | null): boolean {
     const pending = this.#pending;
-    if (!pending || raw !== pending.bytes) return this.fail('写入结果未知，请核对后重试');
+    if (!pending || raw !== pending.bytes) return this.fail('保存结果尚未确认，请重试');
     const save = decodeSaveV2(raw);
-    if (!save) return this.fail('写后校验失败');
+    if (!save) return this.fail('保存后无法读取进度，请重试');
     if (pending.purpose === 'state' && !this.#current?.activeRaid && save.activeRaid) {
       this.#raidOwner = this.#sessionOwnerToken;
       this.#ledger = pending.departure;
@@ -368,22 +368,22 @@ export class SaveSystemV2 {
     try {
       if (write.backup && write.previous !== null) {
         storage.setItem(BACKUP_KEY,write.previous);
-        if (storage.getItem(BACKUP_KEY) !== write.previous) return this.fail('备份回读不一致');
+        if (storage.getItem(BACKUP_KEY) !== write.previous) return this.fail('未能确认备份，原存档未更改');
       }
       storage.setItem(SAVE_KEY,write.bytes);
       return this.#publish(storage.getItem(SAVE_KEY));
-    } catch { return this.fail('存储访问或容量不足，写入尚未确认'); }
+    } catch { return this.fail('保存结果尚未确认，请检查可用空间和保存权限'); }
   }
   reconcile(requestId: string): boolean {
-    if (!this.hasLock || !this.#pending || requestId !== this.#pending.requestId) return this.fail('没有匹配的待核对请求');
+    if (!this.hasLock || !this.#pending || requestId !== this.#pending.requestId) return this.fail('无法核对本次保存，请检查当前进度');
     try {
       const raw = this.storage!.getItem(SAVE_KEY);
       if (raw === this.#pending.bytes) return this.#publish(raw);
-      if (raw !== this.#pending.previous) return this.fail('主档与请求不符，请保留原文恢复');
+      if (raw !== this.#pending.previous) return this.fail('存档已更改，无法确认本次保存');
       if (this.#pending.purpose === 'new' && inspectSave(this.storage!).status !== 'missing')
-        return this.fail('不能覆盖现有存档');
+        return this.fail('已保留现有存档，无法覆盖');
       return this.#writePending();
-    } catch { return this.fail('无法核对写入结果'); }
+    } catch { return this.fail('无法确认保存结果，请重试'); }
   }
   recordProtectedPickup(raidId: string, uid: string, requestId: string, replaceUid?: string) {
     return this.#transfer(raidId,requestId,{kind:'pickup',uid,replaceUid});
@@ -398,7 +398,7 @@ export class SaveSystemV2 {
   beginEscort(raidId: string, uids: readonly string[], requestId: string): VolatileRaid | null {
     try {
       ensure(!this.frozen && this.#current && !this.#escort && typeof requestId === 'string' && requestId.trim()
-        && !this.#appliedRequests.has(requestId) && Array.isArray(uids), '护送请求重复或已失效');
+        && !this.#appliedRequests.has(requestId) && Array.isArray(uids), '无法安排护送，请先查看护送进度');
       const { frame,run,dead } = readRaidFrame(this.#current,raidId,this.#readSimulation,this.#ledger);
       ensure(!dead && frame.phase !== 'combat', '请在暂停时安排护送');
       const acceptDrops = validatePickup(this.#current,frame);
@@ -408,7 +408,7 @@ export class SaveSystemV2 {
       this.#appliedRequests.add(requestId);
       return next;
     } catch (error) {
-      this.fail(error instanceof RangeError ? error.message : '护送请求无效');
+      this.fail(error instanceof RangeError ? error.message : '未能安排护送，请重新选择装备');
       return null;
     }
   }
@@ -420,23 +420,23 @@ export class SaveSystemV2 {
     | Extract<ProtectionAction,{kind:'bagStore'|'bagTake'|'completeEscort'}>): ProtectionReceipt | null {
     try {
       ensure(!this.frozen && this.#current && typeof requestId === 'string' && requestId.trim()
-        && !this.#appliedRequests.has(requestId), '保护请求重复或已失效');
+        && !this.#appliedRequests.has(requestId), '操作已处理或已失效，请核对装备');
       const { frame,run,dead } = readRaidFrame(this.#current,raidId,this.#readSimulation,this.#ledger);
-      ensure(!dead && unchanged(run.escort,this.#escort), '阵亡或护送记录已失效');
+      ensure(!dead && unchanged(run.escort,this.#escort), '角色已阵亡或护送记录有变');
       if (action.kind === 'pickup') {
         ensure(typeof action.uid === 'string' && action.uid.trim() &&
-          (action.replaceUid === undefined ? frame.phase !== 'fullBag' : frame.phase === 'fullBag'), '拾取目标或状态无效');
+          (action.replaceUid === undefined ? frame.phase !== 'fullBag' : frame.phase === 'fullBag'), '当前无法拾取这件装备');
       } else {
         ensure(action.kind === 'completeEscort' ? frame.phase === 'combat' : frame.phase !== 'combat', '当前不能操作宠物');
       }
       const acceptDrops = validatePickup(this.#current,frame,action.kind === 'pickup' ? action.uid : undefined);
       const change = changeProtection({ save:this.#current,run }, action.kind === 'pickup'
         ? {kind:'pickup',item:frame.pickup!.item,replaceUid:action.replaceUid} : action);
-      ensure(change.persistent, '保护账没有变化');
+      ensure(change.persistent, '装备的保护状态未变');
       const receipt = { requestId,run:change.run,displaced:change.displaced };
       return this.#persist(change.save,this.#current.revision,requestId,'protection',receipt,acceptDrops) ? this.confirmedProtection : null;
     } catch (error) {
-      this.fail(error instanceof RangeError ? error.message : '保护请求无效');
+      this.fail(error instanceof RangeError ? error.message : '未能更改装备的保护状态');
       return null;
     }
   }
@@ -446,20 +446,20 @@ export class SaveSystemV2 {
       ensure(!this.frozen && this.#current && ['death','abandoned','extracted'].includes(outcome), '当前不能结算');
       const { frame,run,dead } = readRaidFrame(this.#current,raidId,this.#readSimulation,this.#ledger);
       if (!dead) {
-        ensure(unchanged(run.escort,this.#escort), '护送记录已失效');
+        ensure(unchanged(run.escort,this.#escort), '无法核实护送记录');
         if (outcome === 'extracted') validateExtraction(this.#current,frame);
         else ensure(outcome === 'abandoned' && confirmed === true && frame.phase !== 'combat', '尚未确认放弃本局');
       }
       return this.#finish(raidId,{ outcome:dead ? 'death' : outcome,run,playerDead:dead });
     } catch (error) {
-      this.fail(error instanceof RangeError ? error.message : '结算请求无效');
+      this.fail(error instanceof RangeError ? error.message : '未能结算本次出征');
       return null;
     }
   }
   /** Existing callers may retrieve receipts, but never supply a replacement simulation or force recovery. */
   settle(raidId: string, input: SettlementInput | RaidOutcome): Settlement | null {
     if (this.#current?.lastSettlement?.raidId === raidId) return structuredClone(this.#current.lastSettlement);
-    if (typeof input !== 'string' || input === 'interrupted') { this.fail('结算需要当前模拟记录'); return null; }
+    if (typeof input !== 'string' || input === 'interrupted') { this.fail('无法核实本次出征记录，暂时无法结算'); return null; }
     return this.commitRaidSettlement(raidId,input);
   }
   #finish(raidId: string, input: SettlementInput, requestId = 'settle-' + raidId): Settlement | null {
@@ -467,6 +467,6 @@ export class SaveSystemV2 {
     try {
       const next = settleRaid(this.#current,raidId,input);
       return this.#persist(next,this.#current.revision,requestId,'settlement') ? this.snapshot!.lastSettlement : null;
-    } catch { this.fail('结算局次或战果无效'); return null; }
+    } catch { this.fail('未能核实本次出征的战果'); return null; }
   }
 }

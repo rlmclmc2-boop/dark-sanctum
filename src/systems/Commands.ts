@@ -67,7 +67,7 @@ function raidLoadout(state: AuthorizationState) {
     owned: state.modules ?? [...links.flatMap(l => l.slots), ...run.pool] };
   // Existing bindings may have become saturated since the last gear change.
   const previous = state.previousCompilation ?? compileLinks(links,rules,options);
-  ensure(previous.ok, '当前法阵无效');
+  ensure(previous.ok, '请先检查当前法阵');
   return { items, rules, run, statsFor, links, options: { ...options, previous },
     stats: { ...statsFor(selected), ...state.stats } };
 }
@@ -79,25 +79,25 @@ export type RaidEquipmentAction = { slot: EquipSlot; confirmed?: boolean }
 export function planRaidEquipmentChange(state: AuthorizationState, action: RaidEquipmentAction) {
   const { items, rules: before, run, statsFor, links, options } = raidLoadout(state);
   const { slot } = action;
-  ensure(EQUIP_SLOTS.includes(slot), '装备位置无效');
+  ensure(EQUIP_SLOTS.includes(slot), '请重新选择装备部位');
   const equipped = { ...run.equipped };
   if (action.kind === 'unequip') {
-    ensure(equipped[slot], '该位置没有装备');
+    ensure(equipped[slot], '此处尚未穿戴装备');
     delete equipped[slot];
   } else {
-    ensure(textId(action.uid) && !run.escort?.uids.includes(action.uid), '装备无效或正在护送');
+    ensure(textId(action.uid) && !run.escort?.uids.includes(action.uid), '装备正在护送或无法穿戴');
     equipped[slot] = action.uid;
   }
   const { selected, rules } = checkEquipment(equipped,items);
   const removeFoundry = !!before.leg_foundry && !rules.leg_foundry;
   if (removeFoundry && (state.fusionActive !== false || (state.colossusCount ?? 0) > 0)) {
-    ensure(action.confirmed === true, '卸下万灵熔炉将取消融合并解散现有巨像，请确认');
+    ensure(action.confirmed === true, '请确认卸下万灵熔炉。融合会中止，现有巨像将解散');
   }
   const removeMobius = !!before.leg_mobius && !rules.leg_mobius;
   const detached = removeMobius ? detachMobius(links) : { links: links.slice(), returned: [] };
   const stats = statsFor(selected);
   const compilation = compileLinks(detached.links,rules,{ ...options, stats });
-  ensure(compilation.ok, '换装后的法阵无效');
+  ensure(compilation.ok, '换装后法阵无法生效，请先调整法阵');
   const clearTriuneHistory = !!before.leg_triune && !rules.leg_triune;
   const elementalStates = clearTriuneHistory && state.elementalStates
     ? new Map(Array.from(state.elementalStates, ([uid, value]) => [uid, clearTriune(value)] as const))

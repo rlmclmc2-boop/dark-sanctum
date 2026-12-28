@@ -40,18 +40,18 @@ const currencyNames: Record<keyof Currency, string> = { embers: '余烬', crysta
 const maps = Object.values(ARENAS);
 const stockFilters = ['全部状态', '已锁定', '未锁定', '未撤出'] as const;
 const arenaNotes: Record<ArenaId, string> = {
-  crypt: '石柱可挡住直射攻击。靠近宝箱即可打开。',
-  marsh: '酸雨会减速并使敌人潮湿。元素反应伤害加成提高 15%。',
-  foundry: '敌人护甲 +20，注意躲避喷发。撤出本图新装备，回收时基础碎片 +20%。',
-  citadel: '精英和首领更早到来，传奇和神话掉落权重提高 10%。',
+  crypt: '石柱能挡住直射攻击。走近即可开启宝箱。',
+  marsh: '酸雨使敌我减速，并让敌人沾水。我方反应伤害 +15%，增幅只提升额外伤害。',
+  foundry: '敌人护甲 +20，小心熔岩喷发。携此地新装备撤离，回收时基础碎片 +20%。',
+  citadel: '精英和首领更早现身。传奇和神话的掉落权重 +10%。',
 };
 const petNotes: Record<PetId, string> = {
-  'pet-0': '搜索范围 16 米，可代捡普通、精良和稀有装备。',
-  'pet-1': '装备寻获率提高 15%。',
-  'pet-2': '安全袋可保护一件未穿戴的白绿蓝装备。',
-  'pet-3': '战利品行囊增加 8 格。',
-  'pet-4': '拾取半径增加 1.5 米，经验获得提高 10%。',
-  'pet-5': '每局可护送 1 至 3 件白绿蓝装备，继续战斗 10 秒后送达。',
+  'pet-0': '可代捡 16 米内的普通、精良和稀有装备。',
+  'pet-1': '装备寻获率提高 15 个百分点。',
+  'pet-2': '安全袋可存一件未穿戴的稀有及以下装备，阵亡不丢失。',
+  'pet-3': '战利品行囊 +8 格。',
+  'pet-4': '拾取半径 +1.5 米，经验加成提高 10 个百分点。',
+  'pet-5': '每局可护送 1 至 3 件未穿戴的稀有及以下装备，再战 10 秒送达。',
 };
 
 function keyed<T extends HTMLElement>(node: T, key: string): T {
@@ -93,7 +93,7 @@ function amount(wallet: Wallet) {
   return coins.filter(k => wallet[k]).map(k => `${wallet[k]} ${currencyNames[k]}`).join('、');
 }
 function balances(wallet: Currency, price: Wallet, credit = false): string[] {
-  return [`永久账户${credit ? '获得' : '支付'} ${amount(price)}`,
+  return [`${credit ? '存入圣所' : '从圣所扣除'} ${amount(price)}`,
     ...coins.filter(k => price[k]).map(k => `${currencyNames[k]}　${wallet[k]} → ${wallet[k] + (credit ? 1 : -1) * price[k]!}`)];
 }
 function descriptor(item: Item) {
@@ -172,11 +172,11 @@ function starValue(id: MetaNodeId, level: number) {
     case 'extraction': return `${(240 + level * bonus.extractionTicks) / 60} 秒`;
     case 'reroll': case 'ban': return `每局 ${level} 次`;
     case 'blessing': return `生命 +${level * bonus.maxHp}，法强 +${level * bonus.spellPower}`;
-    case 'duo': return level ? '满足双前置可出现双重机制' : '未开启';
+    case 'duo': return level ? '满足两项条件后可能出现双重机制' : '未开启';
     case 'fourth': return `${3 + level} 选 1`;
     case 'links': return `${level === 2 ? 5 : 4} 条链，每链 ${level ? 4 : 3} 格`;
     case 'soul': return `${3 + level} 魂，${level ? 2 : 1} 件`;
-    case 'reforge': return level ? '保留 1 条，重铸其余' : '未开启';
+    case 'reforge': return level ? '保留 1 条词条，重铸其余' : '未开启';
     case 'starter': return `额外自选 ${level} 枚`;
     case 'paragonHp': return `生命 +${bonus.maxHp * level}`;
     case 'paragonPower': return `法强 +${bonus.spellPower * level}`;
@@ -281,7 +281,7 @@ export class SanctuaryUI {
     this.stashObserver?.disconnect();
     this.stashObserver = undefined;
     const p = ctx.save?.permanent;
-    if (!p) return el('main', 'ds-shell', '正在读取圣所');
+    if (!p) return el('main', 'ds-shell', '正在进入圣所…');
     // UI-01: seed the route once per session from the highest unlocked torment and the last battlefield.
     if (!this.routeSeeded) {
       this.routeSeeded = true;
@@ -369,7 +369,7 @@ export class SanctuaryUI {
     const level = TORMENTS[this.torment];
     const required = this.torment > p.highestTorment
       ? `先在折磨 ${roman[this.torment - 1]} 击败第 ${level.requiredBoss} 位首领并撤离` : '';
-    const pending = p.pending.length ? `待领 ${p.pending.length} 件，请先在熔炉整理仓库并领取` : '';
+    const pending = p.pending.length ? `还有 ${p.pending.length} 件装备待领，请先到熔炉领取` : '';
     const selected = eligible.find(i => i.uid === this.equipUid);
     const preview = (item: Item, source: string, slot?: EquipSlot) => {
       this.equipUid = item.uid;
@@ -416,8 +416,8 @@ export class SanctuaryUI {
     stash.append(el('h2', 'ds-line', '可携装备', el('span', 'ds-muted', eligible.length, ' 件')));
     if (!eligible.length) {
       stash.append(el('p', 'ds-muted', p.stash.length
-        ? '仓内装备仅可收藏、改造或回收。获得传奇或神话后即可携入。'
-        : '可空装出征，余烬火球会自动攻击。战场拾取的装备可在行囊穿戴。'));
+        ? '仅传奇和神话能随你出征。其余装备可收藏、改造或回收。'
+        : '不带装备也能出征。捡到装备后可在行囊穿戴。'));
     }
     for (const item of eligible) {
       const wearing = equippedSlot(p, item);
@@ -451,7 +451,7 @@ export class SanctuaryUI {
       work.append(drawer);
     }
     const summary = el('div', 'ds-depart-summary',
-      el('strong', '', '本次携入 ', worn.length, ' 件', worn.length ? '　' + worn.map(itemName).join('、') : '　空装出征'),
+      el('strong', '', '本次携入 ', worn.length, ' 件', worn.length ? '　' + worn.map(itemName).join('、') : '　可直接出征'),
       el('span', 'ds-muted', '出战宠物　', PET_DEFS[p.selectedPetId].name));
     const hardBlocked = [soul.overflow, pending, required].filter(Boolean).join('。');
     const dirtyBlock = ctx.spells.resumeBlock(ctx);
@@ -470,14 +470,14 @@ export class SanctuaryUI {
     const replaced = worn.find(i => i.uid === p.loadout[slot]);
     const rest = worn.filter(i => i !== replaced);
     const projected = soulSummary(active ? rest : [...rest, item], p.meta.soul);
-    const reason = !active && rest.some(i => i.legendaryId === item.legendaryId) ? '同名装备规则只能启用一次' : projected.overflow;
+    const reason = !active && rest.some(i => i.legendaryId === item.legendaryId) ? '同名装备只能带一件' : projected.overflow;
     const detail = el('div', cls);
     if (item.slot === 'ring' && !active) detail.append(segments(['戒一', '戒二'], slot === 'ring1' ? 0 : 1, i => {
       this.finger = i ? 'ring2' : 'ring1';
       ctx.refresh();
     }));
     const warning = replaced?.legendaryId === 'leg_mobius' && (active || item.legendaryId !== replaced.legendaryId)
-      ? { title: '卸下莫比乌斯法杖', lines: ['法阵末端的回指触发器将拆下并返还组件池。'], confirm: '确认换装' } : undefined;
+      ? { title: '卸下莫比乌斯法杖', lines: ['卸下法杖后，主动链末尾如有触发器，会退回组件池。'], confirm: '确认换装' } : undefined;
     const equip = button(active ? '卸下' : '携入' + slotName(slot), () => {
       const payload = active ? { slot } : { slot, uid: item.uid };
       ctx.send(active ? 'unequip' : 'equip', payload, warning, () => {
@@ -487,11 +487,11 @@ export class SanctuaryUI {
       });
     }, 'ds-secondary', reason);
     const quote = el('div', 'ds-gear-quote',
-      el('div', 'ds-line', el('span', reason ? 'ds-danger' : '', reason || (active ? '卸下后 ' : '仅预览，携入后 ') + projected.text), equip),
+      el('div', 'ds-line', el('span', reason ? 'ds-danger' : '', reason || (active ? '卸下后 ' : '携入后 ') + projected.text), equip),
       reason && el('p', 'ds-muted', '预览 ', projected.text),
       !active && el('p', 'ds-muted', replaced ? '将替换' + slotName(slot) + '的' + itemName(replaced) : slotName(slot) + '当前为空'));
     detail.append(comparison(item, false, active ? undefined : replaced, quote),
-      el('p', 'ds-muted', '携入时属性按 40% 生效，13 级恢复全额。装备特效立即生效。'));
+      el('p', 'ds-muted', '装备特效立即生效。属性从 40% 起逐级提升，13 级恢复全额。'));
     return detail;
   }
 
@@ -503,7 +503,7 @@ export class SanctuaryUI {
 
   private stage(count: number) {
     const stage = el('section', 'ds-stage');
-    stage.setAttribute('aria-label', '法师展台');
+    stage.setAttribute('aria-label', '出征法师');
     stage.dataset.stageWindow = 'true';
     const browse = count && keyed(button('浏览可携装备', () => {
       const row = stage.closest('.ds-work')?.querySelector<HTMLElement>('.ds-carry-row');
@@ -540,7 +540,7 @@ export class SanctuaryUI {
     const nextTier = this.torment < 6 && TORMENTS[(this.torment + 1) as Torment];
     const { ordinal, boss } = this.nextBoss(p);
     const objective = nextTier && this.torment === p.highestTorment
-      ? `击败并撤离可解锁折磨 ${roman[this.torment + 1]}` : '击败首领可获得装备和组件';
+      ? `击败该首领并撤离，解锁折磨 ${roman[this.torment + 1]}` : '击败首领可获得装备和组件';
     const map = el('div', 'ds-map-pop ds-route-preview ds-' + this.arena);
     map.id = 'ds-stage-map';
     map.hidden = !this.mapOpen;
@@ -558,7 +558,7 @@ export class SanctuaryUI {
     options.append(el('div', 'ds-line', el('h2', '', '选择战场'), toggle), arena, map,
       el('div', 'ds-briefing', assetImage('portrait-' + boss.id, ''),
         el('div', '', el('strong', '', '第 ', ordinal, ' 位首领　', boss.name), el('small', 'ds-muted', objective))),
-      el('p', 'ds-route-extraction', '首窗 ', countdown, '　守住撤离圈 ', el('span', 'ds-nowrap', channel, ' 秒')),
+      el('p', 'ds-route-extraction', '光圈首次开启 ', countdown, '　守住 ', el('span', 'ds-nowrap', channel, ' 秒')),
       el('p', 'ds-muted ds-route-risk', arenaNotes[this.arena]),
       el('h2', '', '折磨'), tier,
       el('p', required ? 'ds-warning' : 'ds-muted', required || `敌人生命 ×${d.hp}　伤害 ×${d.damage}　装备等级 ${d.minLevel} 至 ${d.maxLevel}`));
@@ -567,7 +567,7 @@ export class SanctuaryUI {
     const owned = p.unlockedPets.includes(petId);
     const missing = gap(p.currency, pet.cost);
     const select = selector('陪伴宠物', Object.values(PET_DEFS).map(pet => pet.id), petId,
-      id => PET_DEFS[id].name + (id === p.selectedPetId ? '　已出战' : p.unlockedPets.includes(id) ? '' : '　预览，待解锁'),
+      id => PET_DEFS[id].name + (id === p.selectedPetId ? '　已出战' : p.unlockedPets.includes(id) ? '' : '　未解锁'),
       id => {
         this.petPreview = id === p.selectedPetId ? undefined : id;
         ctx.refresh();
@@ -576,7 +576,7 @@ export class SanctuaryUI {
     if (!owned) {
       options.append(el('div', 'ds-line', el('span', '', '永久解锁　', amount(pet.cost)),
         button('解锁宠物', () => ctx.send('unlockPet', { id: petId },
-          { title: '解锁' + pet.name, lines: [...balances(p.currency, pet.cost), '永久解锁，出战前仍需选择本宠物。'], confirm: '确认解锁' }),
+          { title: '解锁' + pet.name, lines: [...balances(p.currency, pet.cost), '永久解锁后，需手动设为出战宠物。'], confirm: '确认解锁' }),
         'ds-secondary', missing)));
       if (missing) options.append(el('p', 'ds-muted', missing));
     } else if (petId !== p.selectedPetId) {
@@ -589,10 +589,10 @@ export class SanctuaryUI {
 
   private stars(ctx: UIContext, p: Permanent): View {
     const work = el('div', 'ds-work ds-three ds-stars');
-    const groups = ['搜打撤后勤', '肉鸽机制', '法阵与巅峰'];
+    const groups = ['出征后勤', '命运与庇佑', '法阵与巅峰'];
     for (const [index, ids] of starGroups.entries()) {
       const list = column('star-' + index, 'ds-star-group' + (index === this.group ? ' ds-current' : ''));
-      const categories = segments(['后勤', '机制', '法阵'], this.group, group => {
+      const categories = segments(['后勤', '命运', '法阵'], this.group, group => {
         this.group = group;
         this.star = starGroups[group][0];
         this.drawer = false;
@@ -645,7 +645,7 @@ export class SanctuaryUI {
     const footer = action(summary, '升级节点', () => {
       if (price) ctx.send('buyNode', { id: def.id }, {
         title: '升级' + def.name, confirm: '确认升级',
-        lines: [`${level} 级 → ${level + 1} 级`, effect, ...balances(p.currency, price), '购买后立即生效，无法退还。'],
+        lines: [`${level} 级 → ${level + 1} 级`, effect, ...balances(p.currency, price), '升级立即生效，消耗的资源不退还。'],
       });
     }, reason);
     return { work, footer };
@@ -685,22 +685,22 @@ export class SanctuaryUI {
         ctx.refresh();
       }, 'ds-list-pick ds-journal-entry');
       if (entry === selected) row.dataset.source = 'true';
-      row.append(el('span', '', entry.name, entry.metric === 'kills' && el('small', 'ds-journal-scope', '仅统计成功撤离')), el('span', 'ds-muted', status.fraction),
+      row.append(el('span', '', entry.name, entry.metric === 'kills' && el('small', 'ds-journal-scope', '撤离成功才计入')), el('span', 'ds-muted', status.fraction),
         el('span', status.label === '可领取' ? 'ds-ready' : '', status.label));
       list.append(row);
     }
     if (!selected) {
-      const empty = this.journalFilter === 1 ? '暂无可领取纪事' : '当前筛选无结果';
+      const empty = this.journalFilter === 1 ? '暂无可领奖励' : '当前筛选无结果';
       list.append(el('p', 'ds-muted', empty));
       return { work, footer: action(empty, '领取奖励', () => {}, empty) };
     }
     const { label, fraction } = progress(p, selected);
     const reward = selected.reward;
     const note = ['reactions', 'peakReaction', 'peakAmplified', 'peakMinions', 'bosses', 'fusions'].includes(selected.metric)
-      ? '须在同一局完成并成功撤离。未达标的单局进度不跨局保留。'
-      : selected.metric === 'kills' ? '仅统计成功撤离。' : '达成后可在圣所领取一次。';
+      ? '须在同一局达成并成功撤离，进度不跨局累计。'
+      : selected.metric === 'kills' ? '只累计成功撤离时的击杀数。' : '达成后可领取一次奖励。';
     detail.append(el('h2', '', selected.name), el('p', '', '进度 ', fraction, '　', label), el('p', 'ds-muted', note),
-      el('h3', 'ds-tier-heading', '永久账户奖励'),
+      el('h3', 'ds-tier-heading', '纪事奖励'),
       el('div', 'ds-rewards', icon('embers'), `${reward.embers} 余烬`, icon('crystals'), `${reward.crystals} 结晶`));
     const reason = label === '可领取' ? '' : label === '已领取' ? label : '尚未达成　' + fraction;
     const footer = action(selected.name, label === '已领取' ? label : '领取奖励',
@@ -732,7 +732,7 @@ export class SanctuaryUI {
       if (full) list.append(el('p', 'ds-danger', full));
       for (const item of p.pending) list.append(el('div', 'ds-line ds-pending-entry',
         el('span', '', descriptor(item), itemFlags(item)), keyed(button('领取', () => ctx.send('claimPending', { uid: item.uid }, {
-          title: '领取待领装备', lines: [descriptor(item), `移入永久仓库，占用 1 格。已有 ${p.stash.length}/${MAX_STASH_SIZE} 件。`],
+          title: '领取装备', lines: [descriptor(item), `领取后占用 1 格。仓库已有 ${p.stash.length}/${MAX_STASH_SIZE} 件。`],
           confirm: '确认领取',
         }), 'ds-secondary', full), 'pending-' + item.uid)));
     }
@@ -746,7 +746,7 @@ export class SanctuaryUI {
       this.drawer = this.forgeMode === 3;
       ctx.refresh();
     };
-    list.append(el('h2', 'ds-line', '永久仓库', el('span', 'ds-muted', `${p.stash.length}/${MAX_STASH_SIZE}`)),
+    list.append(el('h2', 'ds-line', '圣所仓库', el('span', 'ds-muted', `${p.stash.length}/${MAX_STASH_SIZE}`)),
       p.stash.length ? el('div', 'ds-filters',
         selector('品质筛选', ['', ...RARITIES] as const, this.rarity, r => r ? rarityName(r) : '全部品质', r => { this.rarity = r; reset(); }),
         selector('部位筛选', ['', ...VISUAL_SLOTS] as const, this.part, s => s ? slotName(s) : '全部部位', s => { this.part = s; reset(); }),
@@ -755,7 +755,7 @@ export class SanctuaryUI {
             reset();
           })) : '');
     if (!this.forgeMode && p.stash.length) {
-      const shape = segments(['逐件回收', '批量回收白绿蓝'], Number(this.batch), i => {
+      const shape = segments(['逐件回收', '批量回收'], Number(this.batch), i => {
         this.batch = Boolean(i);
         this.drawer = this.batch;
         ctx.refresh();
@@ -768,7 +768,7 @@ export class SanctuaryUI {
     list.append(grid);
     if (!filtered.length && this.forgeMode !== 3) {
       this.drawer = false;
-      const empty = p.stash.length ? '当前筛选无结果，请调整筛选条件。' : '仓库暂无装备。出征拾取装备并撤离后，可在这里查看和回收。';
+      const empty = p.stash.length ? '没有符合条件的装备，请调整筛选。' : '仓库暂无装备。带回战利品后，可在这里查看和回收。';
       work.classList.add('is-empty');
       list.append(el('div', 'ds-forge-empty ds-muted', icon('bag'), el('p', '', empty)));
       const primary = button(['回收', '强化', '重铸'][this.forgeMode], () => {}, 'ds-primary', empty);
@@ -829,8 +829,8 @@ export class SanctuaryUI {
     this.populateGrid(grid, filtered, selected, renderCell);
     if (this.forgeMode === 3) return { work, footer: this.gamble(ctx, p, detail) };
     if (this.batch) {
-      detail.append(el('h2', '', '回收筛选内的白绿蓝装备'), el('p', 'ds-muted', '已排除穿戴中与已锁定的装备，传奇与神话请逐件回收。'));
-      const group = el('details', 'ds-batch-items', el('summary', '', '核对回收清单　', batch.length, ' 件'));
+      detail.append(el('h2', '', '批量回收稀有及以下装备'), el('p', 'ds-muted', '只回收筛选出的未穿戴、未锁定装备。传奇和神话须逐件回收。'));
+      const group = el('details', 'ds-batch-items', el('summary', '', '查看回收清单　', batch.length, ' 件'));
       group.ontoggle = () => {
         if (group.open && group.childElementCount === 1) {
           group.append(...batch.map(item => el('p', '', descriptor(item))));
@@ -887,13 +887,13 @@ export class SanctuaryUI {
   private forgeSelection(ctx: UIContext, p: Permanent, selected: Item, detail: HTMLElement, list: HTMLElement) {
     const lockButton = (suffix = '') => keyed(button(selected.locked ? '解除锁定' : '锁定装备', () =>
       ctx.send('lock', { uid: selected.uid, locked: !selected.locked }, selected.locked ? {
-        title: '解除装备锁定', confirm: '确认解锁', lines: [descriptor(selected), '解锁后可以回收、强化或重铸该装备。'],
+        title: '解除装备锁定', confirm: '确认解锁', lines: [descriptor(selected), '锁定可防止误回收、强化或重铸。确定解锁？'],
       } : undefined), 'ds-quiet'), 'lock-' + selected.uid + suffix);
     detail.append(comparison(selected, this.forgeMode === 1 && selected.rank < MAX_ENHANCE_LEVEL),
       el('div', 'ds-line', el('span', 'ds-muted', equippedSlot(p, selected) ? '已穿戴' : '存放在仓库'), lockButton()));
     if (!this.drawer) list.append(el('div', 'ds-forge-summary',
       el('strong', '', itemName(selected)), el('span', 'ds-muted', rarityName(selected.rarity),
-        selected.unextracted && '　未撤出　回收一成'),
+        selected.unextracted && '　未撤出　回收收益仅一成'),
       el('div', 'ds-row', lockButton('-summary'), keyed(button('查看详情', () => {
         this.forgeUid = selected.uid;
         this.drawer = true;
@@ -904,7 +904,7 @@ export class SanctuaryUI {
 
   private salvage(ctx: UIContext, p: Permanent, detail: HTMLElement, items: Item[]) {
     const single = items[0];
-    const reason = !single ? '当前筛选内没有可回收装备' : single.locked ? '已锁定，请先解除锁定'
+    const reason = !single ? '暂无符合条件的可回收装备' : single.locked ? '请先解除装备锁定'
       : equippedSlot(p, single) ? '已穿戴，请先在出征页卸下' : '';
     const gain = { embers: 0, gold: 0, shards: 0 };
     let fifths = p.shardFifths;
@@ -918,19 +918,19 @@ export class SanctuaryUI {
     gain.shards += Math.floor(fifths / 5);
     const lines = balances(p.currency, gain, true);
     if (fifths !== p.shardFifths) lines.push(`熔炉碎片余量　${p.shardFifths}/5 → ${fifths % 5}/5`);
-    const label = this.batch ? `批量回收 ${items.length} 件` : '回收选中项';
-    const warning = single?.unextracted ? '未撤出 回收一成。携带本件成功撤离后可全额回收。' : '';
+    const label = this.batch ? `批量回收 ${items.length} 件` : '回收装备';
+    const warning = single?.unextracted ? '未撤出，回收所得的余烬、碎片和金币均减至一成。带它成功撤离后可全额回收。' : '';
     if (warning) detail.append(el('p', 'ds-warning', warning));
     if (items.length) detail.append(el('p', '', lines[0]));
     if (reason) detail.append(el('p', 'ds-muted', reason));
     const enhanced = items.filter(i => i.rank > 0).length;
-    if (enhanced) lines.push(`将销毁 ${enhanced} 件强化装备，已花费的金币不返还。`);
-    const targets = this.batch ? [`仅回收筛选内未穿戴、未锁定的白绿蓝装备，共 ${items.length} 件。`, ...items.map(descriptor)]
+    if (enhanced) lines.push(`其中有 ${enhanced} 件强化装备，强化消耗的金币不返还。`);
+    const targets = this.batch ? [`共 ${items.length} 件稀有及以下装备。已排除穿戴中和已锁定的装备。`, ...items.map(descriptor)]
       : single ? [descriptor(single), '共 1 件'] : [];
     return action(items.length ? '获得 ' + amount(gain) : reason, label,
       () => ctx.send('salvage', { uids: items.map(i => i.uid), confirmed: true }, {
         title: this.batch ? '批量回收装备' : '回收装备', confirm: '确认回收',
-        lines: [...lines, warning, '回收后装备将永久销毁。', ...targets].filter(Boolean),
+        lines: [...lines, warning, '回收会销毁装备，无法找回。', ...targets].filter(Boolean),
       }, () => { this.drawer = false; this.forgeUid = undefined; this.affix = 0; }), reason);
   }
 
@@ -940,9 +940,9 @@ export class SanctuaryUI {
     const affixIndex = item.affixes[this.affix] ? this.affix : 0;
     const price = reforge ? (item.rarity === 'white' || item.rarity === 'green' ? undefined : REFORGE_COSTS[item.rarity])
       : ENHANCE_COSTS[next];
-    const reason = item.locked ? '已锁定，请先解除锁定'
-      : reforge && !p.meta.reforge ? '需先在星图解锁铁匠锁词条重铸'
-      : reforge && (!price || item.affixes.length < 2) ? '仅限稀有及以上装备，至少需要 2 条随机词条'
+    const reason = item.locked ? '请先解除装备锁定'
+      : reforge && !p.meta.reforge ? '请先在星图解锁「铁匠锁词条重铸」'
+      : reforge && (!price || item.affixes.length < 2) ? '仅限稀有及以上装备，须有至少 2 条随机词条'
       : !price ? '已强化至上限 +12' : gap(p.currency, price);
     const affixLines = item.affixes.map(a => statName(a.stat) + ' +' + formatStat(a.stat, a.value));
     if (reforge && price) {
@@ -952,10 +952,10 @@ export class SanctuaryUI {
           ctx.refresh();
         }));
     }
-    const title = reforge ? '重铸未锁定词条' : price ? '强化至 +' + next : '强化';
-    const limitation = !reforge && !isSpecial(item.rarity) ? '强化后仍不可携入下一局（可用于回收或收藏）' : '';
+    const title = reforge ? '重铸其余词条' : price ? '强化至 +' + next : '强化';
+    const limitation = !reforge && !isSpecial(item.rarity) ? '强化不改变品质，这件装备仍无法随你出征。' : '';
     if (price) {
-      detail.append(el('p', '', '永久账户支付 ', amount(price)));
+      detail.append(el('p', '', '从圣所扣除 ', amount(price)));
       if (limitation) detail.append(el('p', 'ds-warning', limitation));
     }
     if (reason) detail.append(el('p', 'ds-muted', reason));
@@ -963,7 +963,7 @@ export class SanctuaryUI {
       if (!price || reason) return;
       const lines = [descriptor(item), ...balances(p.currency, price)];
       if (reforge) {
-        lines.push('保留 ' + affixLines[affixIndex], '其余随机词条将按原品阶重新生成，可能与原先相同，无法撤销。');
+        lines.push('保留 ' + affixLines[affixIndex], '其余随机词条重新抽取，结果可能不变。重铸无法撤销。');
         ctx.send('reforge', { uid: item.uid, index: affixIndex }, { title, lines, confirm: '确认重铸' });
       } else {
         if (limitation) lines.push(limitation);
@@ -979,10 +979,10 @@ export class SanctuaryUI {
     const slot = this.gambleSlot;
     const odds = RARITIES.map((r, index) => `${rarityName(r)} ${Math.round(100 * GAMBLE_WEIGHTS[index])}%`).join('　');
     const level = `折磨 ${roman[tier.id]}　装备等级 ${tier.minLevel} 至 ${tier.maxLevel}`;
-    const note = '每次获得 1 件指定部位的随机装备。每次独立抽取，无保底。';
+    const note = '随机获得 1 件指定部位的装备。每次独立抽取，无保底。';
     detail.append(el('h2', '', '秘法定向赌博'),
       segments(VISUAL_SLOTS.map(slotName), VISUAL_SLOTS.indexOf(slot), i => { this.gambleSlot = VISUAL_SLOTS[i]; ctx.refresh(); }),
-      el('p', '', level), el('p', '', note), el('p', 'ds-muted', odds), el('p', '', '永久账户支付 ', amount(GAMBLE_COST)),
+      el('p', '', level), el('p', '', note), el('p', 'ds-muted', odds), el('p', '', '从圣所扣除 ', amount(GAMBLE_COST)),
       reason ? el('p', 'ds-danger', reason) : '');
     return action('费用 ' + amount(GAMBLE_COST), '定向赌博',
       () => ctx.send('gamble', { slot }, { title: '秘法定向赌博', confirm: '确认赌博',
@@ -1003,7 +1003,7 @@ function arenaDiagram(arena: ArenaId) {
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', '0 0 520 246');
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', '战场俯视图。中心为出生点，周围八根石柱可阻挡直射。');
+  svg.setAttribute('aria-label', '战场俯视图。你从中央出发，周围八根石柱可挡住直射攻击。');
   svg.classList.add('ds-arena-diagram');
   const draw = (tag: string, attrs: Record<string, string | number>) => {
     const node = document.createElementNS(ns, tag);

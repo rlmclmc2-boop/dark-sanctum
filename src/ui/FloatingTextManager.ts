@@ -75,7 +75,7 @@ type Hit = {
 };
 
 const life = [78, 54, 48, 42];
-const names = { triune: '三相天灾', fusion: '星界巨像融合', break: '破防' };
+const names = { triune: '三相天灾', fusion: '星界巨像融合', break: '击破' };
 const margin = 6; // Include ink, shadow blur and >= 2px safety buffer around each label.
 const maxVisible = 48;
 const POP_MAX_SCALE = 1.28;

@@ -107,7 +107,7 @@ async function bootstrap() {
     canvas.addEventListener('webglcontextlost', event => {
       event.preventDefault();
       recoveryVersion++;
-      showProgress('画面上下文已暂停，等待恢复');
+      showProgress('画面暂时中断，正在等待恢复…');
       if (!recovery.open) {
         document.body.append(recovery);
         recovery.showModal();
@@ -117,7 +117,7 @@ async function bootstrap() {
     const restore = async () => {
       if (!recovery.open) return;
       const attempt = ++recoveryVersion;
-      showProgress('正在恢复画面');
+      showProgress('正在恢复画面…');
       try {
         // Three restores the context first. Re-prepare the retained scene without starting a new session.
         await renderer.retry();
@@ -138,7 +138,7 @@ async function bootstrap() {
           recovery.close();
           recovery.remove();
         } else {
-          showProgress('正在等待会话锁恢复，请稍候再点击继续');
+          showProgress('正在重新确认存档，请稍候再点击继续');
           recovery.append(resume);
           resume.focus();
         }

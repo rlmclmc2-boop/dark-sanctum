@@ -13,19 +13,19 @@ const keyOf = (links: SpellLink[], pool: ModuleInstance[]) =>
 export const BINARY_REACTION_GUIDE: readonly {
   a: Element; b: Element; name: string; effect: string; short: string; plain: string;
 }[] = [
-  { a: 'fire', b: 'water', name: '蒸发', effect: '水→火 1.5× / 火→水 2.0×', short: '蒸发 1.5~2.0×', plain: '火打水 1.5 倍，水打火 2 倍' },
-  { a: 'fire', b: 'ice', name: '融化', effect: '冰→火 2.0× / 火→冰 1.5×', short: '融化 1.5~2.0×', plain: '火打冰 2 倍，冰打火 1.5 倍' },
-  { a: 'water', b: 'ice', name: '冻结', effect: '冻结后重击可碎冰，火可融化', short: '冻结', plain: '重击可碎冰，火可融化。首领改为破韧和易伤' },
-  { a: 'water', b: 'lightning', name: '感电', effect: '水雷共存，持续跳跃连锁雷伤', short: '感电连锁', plain: '水雷并存时持续连锁雷伤' },
-  { a: 'fire', b: 'lightning', name: '超载', effect: '范围火爆并击退普通与精英', short: '超载爆退', plain: '范围火爆，击退普通与精英敌人' },
-  { a: 'ice', b: 'lightning', name: '超导', effect: '范围冰伤并降低护甲与全抗 35%', short: '超导破甲', plain: '范围冰伤，护甲与全抗降低 35%' },
+  { a: 'fire', b: 'water', name: '蒸发', effect: '水→火 1.5× / 火→水 2.0×', short: '蒸发 1.5~2.0×', plain: '基础倍率为先水后火 1.5 倍，先火后水 2 倍' },
+  { a: 'fire', b: 'ice', name: '融化', effect: '冰→火 2.0× / 火→冰 1.5×', short: '融化 1.5~2.0×', plain: '基础倍率为先冰后火 2 倍，先火后冰 1.5 倍' },
+  { a: 'water', b: 'ice', name: '冻结', effect: '冻结后重击可碎冰，火可融化', short: '冻结', plain: '重击碎冰，火焰融化。首领改为削韧并易伤' },
+  { a: 'water', b: 'lightning', name: '感电', effect: '水雷共存，雷电在潮湿敌人间跳跃', short: '感电连锁', plain: '水雷共存时，雷电波及附近潮湿敌人' },
+  { a: 'fire', b: 'lightning', name: '超载', effect: '火焰爆炸，击退首领以外的敌人', short: '超载爆炸', plain: '火焰爆炸，击退首领以外的敌人' },
+  { a: 'ice', b: 'lightning', name: '超导', effect: '范围冰伤，护甲降低 35%，全抗降低 35 个百分点', short: '超导破甲', plain: '范围冰伤，护甲降低 35%，全抗降低 35 个百分点' },
 ];
 
 const TRIUNE_REACTION_GUIDE: readonly { elements: readonly Element[]; name: string; effect: string }[] = [
-  { elements: ['water', 'ice', 'fire'], name: '极热冰爆', effect: '原击 2.5 倍，并引爆大范围火伤' },
-  { elements: ['water', 'lightning', 'fire'], name: '等离子风暴', effect: '范围雷爆，并劈落 3 道追踪雷' },
-  { elements: ['water', 'lightning', 'ice'], name: '绝对零域', effect: '深冻，并削减 50% 护甲与全抗' },
-  { elements: ['fire', 'lightning', 'ice'], name: '棱镜湮灭', effect: '奥术巨爆，对首领部件 2 倍伤害' },
+  { elements: ['water', 'ice', 'fire'], name: '极热冰爆', effect: '本次伤害基础倍率 2.5 倍，另引爆大片火焰' },
+  { elements: ['water', 'lightning', 'fire'], name: '等离子风暴', effect: '雷暴席卷周围，另降下至多 3 道追雷' },
+  { elements: ['water', 'lightning', 'ice'], name: '绝对零域', effect: '冻结敌人，首领改为削韧并易伤。护甲降低 50%，全抗降低 50 个百分点' },
+  { elements: ['fire', 'lightning', 'ice'], name: '棱镜湮灭', effect: '奥术爆炸，对首领部件造成 2 倍伤害' },
 ];
 
 export function elementOfModule(id: ModuleId): Element | null {
@@ -218,9 +218,9 @@ function description(id: ModuleId, ctx: UIContext) {
   if (def.kind === 'modifier') {
     return ({
       mod_pyro: '转为火，伤害提高 15%', mod_hydro: '转为水，半径提高 15%',
-      mod_cryo: '转为冰，暴击率提高 8 个百分点', mod_electro: '转为雷，主动施速或仆从攻速提高 15%，自爆灵改为冲锋加速',
-      mod_multishot: '增加发射数、落点或召唤数', mod_pierce_chain: '增加穿透、连锁或重复打击',
-      mod_expand: '扩大范围，部分法术延长持续时间', mod_focus: '伤害提高 45%，精通提高 40，核心半径降低 20%',
+      mod_cryo: '转为冰，暴击率提高 8 个百分点', mod_electro: '转为雷，主动施法或仆从攻击加快 15%，自爆灵改为冲锋加速',
+      mod_multishot: '增加弹数、落点、光刃或召唤数', mod_pierce_chain: '增加穿透、连锁或重复打击',
+      mod_expand: '扩大范围，部分法术持续更久', mod_focus: '伤害提高 45%，精通提高 40，核心法术半径缩小 20%',
     })[def.id];
   }
   if (def.kind === 'trigger') {
@@ -229,11 +229,11 @@ function description(id: ModuleId, ctx: UIContext) {
     const percent = Number(((chance - guaranteed) * 100).toFixed(2));
     const probability = chance <= 1 ? '触发率 ' + Number((chance * 100).toFixed(2)) + '%'
       : '必发 ' + guaranteed + ' 次' + (percent ? '，另有 ' + percent + '% 再发一次' : '');
-    const condition = def.id === 'trig_cwdt' ? '累计损失 15% 生命时，'
-      : def.id === 'trig_minion' ? '每第 3 次攻击或暴击时，' : '';
-    return `${condition}${probability}　间隔 ${(triggerTicks(def.id, ctx.hud.stats.triggerCdr) / 60).toFixed(2)}\u00a0秒　右段倍率 ${def.multiplier}`;
+    const condition = def.id === 'trig_cwdt' ? '累计损失生命上限的 15% 时，'
+      : def.id === 'trig_minion' ? '仆从每攻击 3 次，末击命中或任一击暴击时，' : '';
+    return `${condition}${probability}　间隔 ${(triggerTicks(def.id, ctx.hud.stats.triggerCdr) / 60).toFixed(2)}\u00a0秒　触发倍率 ${def.multiplier}`;
   }
-  return `基础冷却 ${def.cooldown} 秒　${def.kind === 'summon' ? '每只占 ' + def.cost + ' 编制' : def.range ? '射程 ' + def.range + ' 米' : '自身范围'}`;
+  return `基础冷却 ${def.cooldown} 秒　${def.kind === 'summon' ? '每只需 ' + def.cost + ' 个军团名额' : def.range ? '射程 ' + def.range + ' 米' : '以自身为中心'}`;
 }
 
 function preview(segment: BoundSegment, ctx: UIContext, isRoot: boolean) {
@@ -248,12 +248,12 @@ function preview(segment: BoundSegment, ctx: UIContext, isRoot: boolean) {
       const crit = Math.min(1, stats.critChance + segment.critBonus);
       const hit = (spell.flatDamage + spell.spellRatio * stats.spellPower) * (1 + segment.damageBonus) * segment.damageFactor;
       const avg = hit * (1 + crit * (stats.critDamage - 1)) * 60 / ticks;
-      lines.push('单次命中折算每秒伤害 ' + avg.toFixed(1));
+      lines.push('按一击估算，秒伤约\u00a0' + avg.toFixed(1));
     }
-  } else lines.push('由左侧触发');
+  } else lines.push('由触发器施放');
   if (spell.radius) {
     const radius = spell.radius * Math.sqrt(1 + stats.areaBonus) * Math.max(0.2, 1 + segment.radiusBonus);
-    lines.push((spell.id === 'core_chainlightning' ? '跳距 ' : '半径 ') + Number(radius.toFixed(2)) + ' 米');
+    lines.push((spell.id === 'core_chainlightning' ? '跳距 ' : '半径 ') + Number(radius.toFixed(2)) + '\u00a0米');
   }
   if (segment.overwritten.length) {
     const covered = segment.modifiers.filter(m => segment.overwritten.includes(m.uid));
@@ -265,8 +265,8 @@ function preview(segment: BoundSegment, ctx: UIContext, isRoot: boolean) {
 }
 
 function reactionSummaryBar(names: readonly string[], valid: boolean) {
-  return el('p', 'ds-reaction-synergy', el('strong', '', '可触发　'),
-    !valid ? '补全法阵后可预览' : names.join('、') || '暂无，需两段不同元素');
+  return el('p', 'ds-reaction-synergy', el('strong', '', '元素反应　'),
+    !valid ? '补全法阵后可预览' : names.join('、') || '暂无，试试搭配不同元素');
 }
 
 export function renderReactionGuide() {
@@ -284,8 +284,8 @@ export function renderReactionGuide() {
   grid.append(el('div', 'ds-reaction-guide-row',
     el('span', 'ds-reaction-formula', frozen, ' + 重击'),
     el('strong', '', '碎冰'),
-    el('span', 'ds-muted', '解除冻结并造成范围物理爆发')));
-  const triHead = el('p', 'ds-muted ds-triune-head', '装备神话「三相天灾」后，3 秒内依次附着三种元素');
+    el('span', 'ds-muted', '打破冰封，造成范围物理伤害')));
+  const triHead = el('p', 'ds-muted ds-triune-head', '装备「三相天灾」，在 3 秒内对同一敌人附着三种不同元素');
   const triGrid = el('div', 'ds-reaction-guide-grid');
   for (const t of TRIUNE_REACTION_GUIDE) {
     triGrid.append(el('div', 'ds-reaction-guide-row',
@@ -484,9 +484,9 @@ export class SpellEditor {
     // A second click with no changes must keep the first undo point.
     const blocked = pool.find(m => !this.smartTarget(ctx, m));
     this.arrangeReason = blocked ? moduleName(blocked.id) + '　' + this.placementReason(blocked)
-      : pool.length ? '已保留原有法术和反应。选中格位可手动调整。' : '';
-    this.arrangeNote = (this.beforeArrange ? '整理草稿' : '无需整理') + '　' +
-      (pool.length ? `池中剩余 ${pool.length} 枚` : '组件池已空');
+      : pool.length ? '已保留原有法术和反应，点选格子可调整。' : '';
+    this.arrangeNote = (this.beforeArrange ? '已整理，待保存' : '无需整理') + '　' +
+      (pool.length ? `未编入 ${pool.length} 枚` : '已全部编入');
     ctx.refresh();
   }
 
@@ -499,7 +499,7 @@ export class SpellEditor {
     this.chain = before.chain;
     this.slot = before.slot;
     this.group = before.group;
-    this.lastHint = '已撤销整理，恢复原来的法阵与组件池。';
+    this.lastHint = '已撤销整理。';
     ctx.refresh();
   }
 
@@ -507,17 +507,17 @@ export class SpellEditor {
     const def = MODULE_BY_ID[module.id];
     if (def.kind === 'trigger') {
       if (def.id === 'trig_minion' && !this.links.some(l => l.slots.some(m => MODULE_BY_ID[m.id].kind === 'summon'))) {
-        return '只能跟在召唤之后，请先编入召唤。';
+        return '请先编入召唤法术，再接此触发器。';
       }
-      if (!this.pool.some(isSpell)) return '还缺 1 门右侧法术。先获得核心或召唤，或将一门移回组件池。';
-      if (def.id === 'trig_cwdt') return '受伤施法需另开一条空链，右侧接核心或召唤。';
-      return '需在左侧法术后留出两格，分别放触发器和右侧法术。';
+      if (!this.pool.some(isSpell)) return '右侧还缺 1 门法术。可先将核心或召唤移回组件池。';
+      if (def.id === 'trig_cwdt') return '将受伤施法放在空链首格，再接核心或召唤。';
+      return '在法术后留两格，先放触发器，再接法术。';
     }
     if (def.kind === 'modifier') {
-      if (def.id === 'mod_pierce_chain') return '需要可穿链的左侧法术和未饱和的格位。';
-      return '需在兼容的法术后留出一格，且修饰仍有增益。';
+      if (def.id === 'mod_pierce_chain') return '将「穿链」放在适用的法术后，效果已满时无法再加。';
+      return '在适用的法术后留一格，效果已满时无法再加。';
     }
-    return '先选中可替换的法术，或腾出空链。';
+    return '选一门法术替换，或腾出一条链。';
   }
 
   submit(ctx: UIContext, accepted?: () => void) {
@@ -570,9 +570,9 @@ export class SpellEditor {
     this.sync(ctx);
     const area = el('section', 'ds-starters', el('h3', '', '开局模块'),
       el('div', 'ds-row ds-starter-fixed', icon('lock'), el('strong', '', moduleName(FIXED_STARTER.id)),
-        el('span', 'ds-muted', '第一链首格固定')));
+        el('span', 'ds-muted', '第一链首格锁定')));
     if (!this.picks.length) {
-      area.append(el('p', 'ds-muted', '在星图解锁「开局自选模块带入」，可额外携入 1 至 2 枚。'));
+      area.append(el('p', 'ds-muted', '解锁「开局自选模块带入」可多带 1 至 2 枚。'));
     } else {
       this.picks.forEach((pick, index) => {
         const select = key(el('select'), 'starter-' + index);
@@ -592,13 +592,13 @@ export class SpellEditor {
         area.append(el('label', 'ds-row', '额外自选 ' + (index + 1), select));
       });
       area.append(el('p', 'ds-muted', this.pool.length
-        ? this.pool.map(m => moduleName(m.id)).join('、') + '留在组件池，编入法阵后才会生效。'
-        : '自选核心或召唤可独立施放。触发器需在法阵中配对。'));
+        ? this.pool.map(m => moduleName(m.id)).join('、') + '尚在组件池，编入法阵后生效。'
+        : '核心或召唤可放在链首自动施放，触发器需搭配法术。'));
     }
     if (this.dirty) {
       const error = this.compile(ctx).errors[0]?.reason;
       area.append(el('p', error ? 'ds-danger' : 'ds-muted',
-        error ? error + '，请在法阵调整' : '开局草稿将在出征时保存。'),
+        error ? error + '，请到法阵页调整' : '出征时会保存这套法阵。'),
         el('div', 'ds-row', button('取消修改', () => this.cancel(ctx), 'ds-quiet'),
           button('保存开局模块', () => this.submit(ctx), 'ds-secondary', error)));
     }
@@ -612,7 +612,7 @@ export class SpellEditor {
   }
 
   private slotDescription(ctx: UIContext) {
-    if (!this.chain && !this.slot) return '固定首格，不能替换或移走。点右侧空位可继续编排。';
+    if (!this.chain && !this.slot) return '首格锁定余烬火球。点选其他格子继续编排。';
     const starting = ctx.hud.phase === 'sanctuary';
     const labels = ['核心', '召唤', '触发', '修饰'];
     const pos = { chain: this.chain, slot: this.slot };
@@ -623,11 +623,11 @@ export class SpellEditor {
     });
     if (!available.length) {
       const link = this.links[this.chain];
-      if (link?.slots[this.slot]) return '当前格不能直接替换，请先移回组件池。';
-      if (link && this.slot + 1 < link.capacity) return '可放触发器，右侧还需一门核心或召唤。';
-      return '末格不能单放触发器。可在空链首格放核心或召唤。';
+      if (link?.slots[this.slot]) return '请先将此处的组件移回组件池。';
+      if (link && this.slot + 1 < link.capacity) return '可放触发器，右侧需接核心或召唤。';
+      return '末格不能只放触发器。可将核心或召唤放在空链首格。';
     }
-    return '可放　' + available.join('、') + (available.includes('触发') ? '。触发器需合法配对。' : '');
+    return '可放　' + available.join('、') + (available.includes('触发') ? '。触发器需搭配法术。' : '');
   }
 
   private place(ctx: UIContext, module: ModuleInstance, target: Placement) {
@@ -714,7 +714,7 @@ export class SpellEditor {
         cell.classList.toggle('ds-slot-empty', !m);
         cell.classList.toggle('ds-slot-locked', fixed);
         cell.classList.toggle('ds-slot-temporary', temporary);
-        if (gap) cell.setAttribute('aria-description', '需要先填左侧空位，点击跳到可填格');
+        if (gap) cell.setAttribute('aria-description', '先填左侧空位，点此跳转');
         if (m) {
           const segment = compiled?.segments.find(s => s.uid === m.uid);
           const covered = compiled?.segments.some(s => s.overwritten.includes(m.uid));
@@ -800,7 +800,7 @@ export class SpellEditor {
         }
         if (id === 'trig_reaction' && target.companion &&
             !reachableElements(target.compilation).has(target.companion.uid)) {
-          text.append(el('span', 'ds-warning', '还需先靠其他法术触发反应，右侧法术才能发动。'));
+          text.append(el('span', 'ds-warning', '先附上另一种元素，再由左侧法术引发反应。'));
         }
         const projected = projection(target.compilation, overrides);
         const gained = projected.names.filter(n => !active.names.includes(n));
@@ -812,10 +812,10 @@ export class SpellEditor {
       right.append(place);
     }
     if (!options.length) {
-      const msg = this.pool.length ? '此分类暂无组件，请选择有库存的分类。'
+      const msg = this.pool.length ? '此类暂无组件，可切换分类查看。'
         : !starting ? '升级或拾取组件后，可在此编入法阵。'
-        : !this.picks.length ? '在星图解锁「开局自选模块带入」，即可在出征页额外选择组件。'
-        : '池内暂无组件。可在出征页额外自选，或将已装模块移回这里。';
+        : !this.picks.length ? '星图解锁「开局自选模块带入」后，到出征页自选。'
+        : '暂无组件。可在出征页自选，或将法阵中的组件移回。';
       right.append(el('p', 'ds-muted ds-pool-empty', msg));
     }
     const compiled = result.chains[this.chain];
@@ -823,7 +823,7 @@ export class SpellEditor {
       const detail = el('section', 'ds-link-preview', el('h3', '', '连携预览'));
       compiled.segments.forEach((seg, i) => detail.append(preview(seg, ctx, !i && !compiled.passive)));
       for (const binding of compiled.bindings) {
-        detail.append(el('p', 'ds-muted', moduleName(binding.def.id), binding.loop ? '　回指首段' : '　触发右段', '　倍率 ', binding.def.multiplier));
+        detail.append(el('p', 'ds-muted', moduleName(binding.def.id), binding.loop ? '　重施本链首个法术' : '　施放右侧法术', '　倍率 ', binding.def.multiplier));
       }
       right.append(detail);
     }
@@ -844,7 +844,7 @@ export class SpellEditor {
         primary.setAttribute('aria-description', '法阵已生效');
       }
     }
-    const summary = this.dirty ? '草稿尚未生效' + (error ? '　' + error : '') : error || '法阵已生效';
+    const summary = this.dirty ? '修改尚未生效' + (error ? '　' + error : '') : error || '法阵已生效';
     const footer = el('footer', 'ds-action', el('div', 'ds-summary', summary),
       this.dirty && button('取消修改', () => this.cancel(ctx), 'ds-quiet'), primary);
     return { left, right, footer };

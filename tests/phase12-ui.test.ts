@@ -44,7 +44,7 @@ describe('Phase 1 and 2 UI', () => {
     expect(previewUpgradeModule('core_icelance', basis).reactions).toEqual(['冻结']);
     const replacement = previewUpgradeModule('mod_cryo', basis);
     expect(replacement.reactions).toEqual([]);
-    expect(replacement.detail).toContain('还需另一段不同元素');
+    expect(replacement.detail).toContain('还需搭配其他元素的法术才能引发反应');
     expect(water[0].slots).toHaveLength(2);
     water[1].slots.push({ uid: 'summon', id: 'sum_turret' });
     expect(previewUpgradeModule('mod_cryo', basis).reactions).toEqual(['超导']);
@@ -54,14 +54,14 @@ describe('Phase 1 and 2 UI', () => {
     locked[0].slots.push({ uid: 'r', id: 'trig_reaction' }, { uid: 'ice', id: 'core_icelance' });
     expect(previewUpgradeModule('core_ember', { ...preview, links: locked }).reactions).toEqual([]);
     expect(previewUpgradeModule('trig_reaction', preview, {}, [{ uid: 'ice', id: 'core_icelance' }]).detail)
-      .toContain('还需另一段不同元素先触发反应');
+      .toContain('需先附上另一种元素，再由左侧法术引发反应');
   });
 
   it('previews hit batches, real missing links, cooldown, spell geometry and a single summon cost', () => {
     const hit = previewUpgradeModule('trig_hit', preview);
     expect(hit.effect).toContain('35%');
     expect(hit.detail).toContain('还缺 1 门');
-    expect(previewUpgradeModule('trig_hit', preview, { leg_mobius: true }).detail).toContain('回指首段');
+    expect(previewUpgradeModule('trig_hit', preview, { leg_mobius: true }).detail).toContain('重施本链首个法术');
     expect(previewUpgradeModule('trig_hit', preview, {}, [{ id: 'core_rain', uid: 'rain' }]).detail).toContain('暴雨倾盆');
     expect(previewUpgradeModule('trig_hit', { ...preview, stats: { ...preview.stats, triggerChance: 1 } }).effect)
       .toContain('必发 1 次，另有 35%');
@@ -70,7 +70,7 @@ describe('Phase 1 and 2 UI', () => {
     expect(meteor.effect).toContain('半径 3.6 米');
     expect(meteor.detail).toContain('4.5 秒');
     const golem = previewUpgradeModule('sum_golem', preview);
-    expect((golem.effect + golem.detail).match(/编制/g)).toHaveLength(1);
+    expect((golem.effect + golem.detail).match(/军团名额/g)).toHaveLength(1);
     expect(golem.detail).toContain('还能召 2 只');
     expect(previewUpgradeModule('mod_pierce_chain', preview).effect).toContain('穿透 +2，连锁 +2');
   });
