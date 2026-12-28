@@ -43,7 +43,9 @@ function validTutorial(v: TutorialState) {
     && v.stepsDone.length === (v.completed ? 5 : v.step - 1) && (!v.completed || v.step === 5)
     && v.stepsDone.every((n,i) => n === i+1);
 }
-function validate(save: SaveDataV2) {
+function validate(value: unknown, allowLegacyRepair: boolean): value is SaveDataV2 {
+  if (!jsonValue(value)) return false;
+  const save = value as SaveDataV2;
   if (!exact(save,Object.keys(defaults)) || save.version !== 2 || !count(save.revision)
     || !validSettings(save.settings) || !validTutorial(save.tutorial)) return false;
   const h = save.legacyHistory;
@@ -108,7 +110,7 @@ function validate(save: SaveDataV2) {
   }
   const moduleUids = [...p.starter.flatMap(c=>c.slots),...p.starterPool].map(m=>m.uid);
   if (!items.every(isValidItem) || !uids(items.map(i=>i.uid)) || !uids(moduleUids)) return false;
-  checkStarter(p,raid ? raid.bringIn.map(b=>b.item) : p.stash);
+  checkStarter(p, raid ? raid.bringIn.map(b => b.item) : p.stash, allowLegacyRepair);
   if (receipt !== null && (!exact(receipt,['raidId','arena','torment','currency','outcome','returned','lost','unlocked'])
     || !textId(receipt.raidId) || receipt.raidId === raid?.raidId || !textId(receipt.arena) || !Object.hasOwn(ARENAS,receipt.arena)
     || !tier(receipt.torment) || !tier(receipt.unlocked) || receipt.torment > receipt.unlocked || receipt.unlocked > p.highestTorment
@@ -118,12 +120,14 @@ function validate(save: SaveDataV2) {
   return true;
 }
 export function validateSaveDataV2(value: unknown): value is SaveDataV2 {
-  try { return jsonValue(value) && validate(value as SaveDataV2); }
+  try { return validate(value, false); }
   catch { return false; }
 }
 export function decodeSaveV2(raw: string): SaveDataV2 | null {
   try {
     const value: unknown = JSON.parse(raw);
-    return validateSaveDataV2(value) ? value : null;
+    if (validateSaveDataV2(value)) return value;
+    // Repair only this private parse result, then require the same checks as a new commit.
+    return validate(value, true) && validateSaveDataV2(value) ? value : null;
   } catch { return null; }
 }

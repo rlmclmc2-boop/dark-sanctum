@@ -1,9 +1,10 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { BACKUP_KEY, SAVE_KEY, LEGACY_STORAGE_KEY, CommandGate, SaveSystemV2, createFreshSave, inspectSave, validateSaveDataV2,
+  checkStarter, decodeSaveV2,
   rollItem, rollRaidDrop, createRaidPortalTracker, advanceTutorial, startRaid, changeProtection, sanctuaryAction, type LockPort, type StorageLike,
   beginFusion, elementalState, recordRaidMinions, resolveElementHit, resolveEntityHit, resolveFusion, type SummonBody,
   type RaidSimulationFrame, type RaidSimulationReader, type ProtectionReceipt } from '..';
-import type { CombatEntity, PetId, Rarity, SaveDataV2 } from '../../types/game';
+import type { CombatEntity, ModuleInstance, PetId, Rarity, SaveDataV2 } from '../../types/game';
 
 class Memory implements StorageLike {
   keys = new Map<string,string>();
@@ -148,6 +149,114 @@ it.each([false,true])('requires explicit recovery from the previous generation, 
   expect(db.restoreBackup(true)).toBe(false);
   expect(s.writes).toEqual([SAVE_KEY]);
 });
+describe('V2 starter validation and legacy decoding', () => {
+  const ember: ModuleInstance = { uid: 'starter', id: 'core_ember' };
+  const meteor: ModuleInstance = { uid: 'starter', id: 'core_meteor' };
+  const imp: ModuleInstance = { uid: 'starter', id: 'sum_imp' };
+  const rain: ModuleInstance = { uid: 'extra', id: 'core_rain' };
+  const minion: ModuleInstance = { uid: 'trigger', id: 'trig_minion' };
+  const hit: ModuleInstance = { uid: 'hit', id: 'trig_hit' };
+
+  function layout(chains: ModuleInstance[][], pool: ModuleInstance[] = []) {
+    const save = initial();
+    const p = save.permanent;
+    p.highestTorment = 3;
+    p.meta.starter = chains.flat().length + pool.length - 1;
+    p.starter.forEach((link, i) => { link.slots = structuredClone(chains[i] ?? []); });
+    p.starterPool = structuredClone(pool);
+    return save;
+  }
+
+  it.each([
+    { name: 'replaced spell', chains: [[meteor]], expected: [[ember]] },
+    { name: 'still valid trigger', chains: [[meteor, hit, rain]], expected: [[ember, hit, rain]] },
+    { name: 'moved free instance', chains: [[rain], [], [ember]], expected: [[ember], [], [rain]] },
+    { name: 'summon-only binding', chains: [[imp, minion, rain]], expected: [[ember]], returned: [minion, rain] },
+    { name: 'pooled starter', chains: [[rain]], pool: [hit, ember], expected: [[ember], [rain]], returned: [hit] },
+    { name: 'missing reserved UID', chains: [[], [{ ...meteor, uid: 'old' }], [rain]], expected: [[ember], [], [rain]] },
+  ])('repairs only the parsed copy of a legacy layout: $name', ({ chains, pool, expected, returned }) => {
+    const old = layout(chains, pool);
+    const raw = JSON.stringify(old);
+    const decoded = decodeSaveV2(raw);
+    expect(decoded).toEqual(layout(expected, returned));
+    expect(validateSaveDataV2(decoded)).toBe(true);
+    expect(decodeSaveV2(JSON.stringify(decoded))).toEqual(decoded);
+    expect(validateSaveDataV2(old)).toBe(false);
+    expect(JSON.stringify(old)).toBe(raw);
+  });
+
+  it('uses escrowed Mobius for the old grammar and preserves the original bytes on interrupted settlement', async () => {
+    const base = layout([[ember]], [minion]);
+    const weapon = drop('carried', 'rainbow');
+    expect(weapon.legendaryId).toBe('leg_mobius');
+    base.permanent.stash.push(weapon);
+    base.permanent.loadout.weapon = weapon.uid;
+    const { save } = startRaid(base, { raidId: 'legacy', arena: 'crypt', torment: 1, seed: 42 });
+    save.revision++;
+    const expected = structuredClone(save);
+    save.permanent.starter[0].slots = [imp, minion];
+    save.permanent.starterPool = [];
+    const raw = JSON.stringify(save);
+    expect(decodeSaveV2(raw)).toEqual(expected);
+    const { db, storage } = await fixture(save);
+    try {
+      expect(storage.keys.get(BACKUP_KEY)).toBe(raw);
+      expect(storage.writes).toEqual([BACKUP_KEY, SAVE_KEY]);
+      expect(db.snapshot!.activeRaid).toBeNull();
+      expect(db.snapshot!.lastSettlement).toMatchObject({ outcome: 'interrupted', returned: [weapon.uid] });
+      expect(db.snapshot!.permanent).toEqual(base.permanent);
+    } finally { await db.release(); }
+  });
+
+  it('refuses invalid legacy grammar, duplicate UIDs, excess picks and malformed modules without writing', () => {
+    const over = layout([[meteor]], [rain]);
+    over.permanent.meta.starter = 0;
+    const malformed = layout([[meteor]]);
+    Object.assign(malformed.permanent.starter[0].slots[0], { enabled: false });
+    const storage = new Memory();
+    for (const bad of [layout([[meteor, minion, rain]]), layout([[imp, minion]]), layout([[hit]]),
+      layout([[meteor]], [ember]), over, malformed]) {
+      const raw = JSON.stringify(bad);
+      storage.keys.set(SAVE_KEY, raw);
+      expect(decodeSaveV2(raw)).toBeNull();
+      expect(inspectSave(storage).status).toBe('corrupt');
+      expect(storage.keys.get(SAVE_KEY)).toBe(raw);
+    }
+    expect(storage.writes).toEqual([]);
+  });
+
+  it('checks explicit equipment strictly without mutating mutable or frozen permanent data', () => {
+    const valid = initial();
+    Object.freeze(valid.permanent);
+    expect(validateSaveDataV2(valid)).toBe(true);
+    const bad = layout([[meteor]]);
+    const original = structuredClone(bad);
+    expect(() => checkStarter(bad.permanent, bad.permanent.stash)).toThrow(/余烬火球/);
+    expect(bad).toEqual(original);
+    Object.freeze(bad.permanent);
+    expect(validateSaveDataV2(bad)).toBe(false);
+    expect(bad).toEqual(original);
+  });
+
+  it.each([false, true])('rejects a changed root before commit without repairing the candidate (frozen %s)', async frozen => {
+    const baseline = initial();
+    const { db, storage } = await fixture(baseline);
+    try {
+      const candidate = db.snapshot!;
+      candidate.permanent.starter[0].slots[0].id = 'core_meteor';
+      const original = structuredClone(candidate);
+      if (frozen) Object.freeze(candidate.permanent);
+      expect(db.commit(candidate, baseline.revision)).toBe(false);
+      expect(candidate).toEqual(original);
+      expect(storage.writes).toEqual([]);
+      expect(db.snapshot).toEqual(baseline);
+      expect(db.pendingRequestId).toBeNull();
+      expect(validateSaveDataV2(candidate)).toBe(false);
+      expect(candidate).toEqual(original);
+    } finally { await db.release(); }
+  });
+});
+
 it('rejects invalid item bases, rule slots, duplicate owners, starter hacks, sparse arrays and broken references',async()=>{
   const save = initial();
   save.permanent.stash.push(drop('a','gold'));

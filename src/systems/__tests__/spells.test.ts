@@ -70,15 +70,19 @@ it('rejects illegal grammar, capacities, root replacement, holes and duplicate o
     expect(echoSource(parsed)).toBeNull();
   }
   const summonRoot = compileLinks([link('sum_imp'),link(),link(),link()]);
-  expect(summonRoot.ok).toBe(true);
+  expect(summonRoot.ok).toBe(false);
   expect(echoSource(summonRoot)).toBeNull();
   const secondChainCore = compileLinks([link(),link('core_rain'),link(),link()]);
-  expect(secondChainCore.ok).toBe(true);
-  expect(echoSource(secondChainCore)?.spell.id).toBe('core_rain');
+  expect(secondChainCore.ok).toBe(false);
+  expect(echoSource(secondChainCore)).toBeNull();
   const substitute = build();
   substitute[0].slots[0].id = 'core_icelance';
   substitute[0].slots[0].uid = 'replacement';
-  expect(compileLinks(substitute, {}, { previous: compileLinks(build()) }).ok).toBe(true);
+  expect(compileLinks(substitute, {}, { previous: compileLinks(build()) }).ok).toBe(false);
+  substitute[0].slots[0].id = 'core_ember';
+  expect(compileLinks(substitute, {}, { previous: compileLinks(build()) }).ok).toBe(false);
+  substitute[0].slots[0].uid = 'starter';
+  expect(compileLinks(substitute).ok).toBe(true);
   Object.assign(substitute[0].slots[0], { enabled: false });
   expect(compileLinks(substitute).ok).toBe(false);
   const candidate = build('core_rain');
@@ -196,7 +200,6 @@ it('draws one independent Duo in the last slot and preserves it across ordinary 
   expect(removed.pool.bans).toBe(0);
   expect(removed.choices).not.toContainEqual(first.choices[0]);
   expect(removed.choices.at(-1)).toEqual(first.choices.at(-1));
-  const banEmber = banUpgrade(pool, [{kind:'module', id:'core_ember'}], 0, () => 0);
-  expect(banEmber.pool.banned).toContain('core_ember');
-  expect(banEmber.choices[0]).not.toEqual({kind:'module', id:'core_ember'});
+  expect(() => banUpgrade(pool, [{kind:'module', id:'core_ember'}], 0, () => 0)).toThrow('不可禁用');
+  expect(pool.banned).toEqual([]);
 });

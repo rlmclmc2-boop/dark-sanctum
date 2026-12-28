@@ -60,7 +60,8 @@ export const ELITE_AFFIX_DEFS = {
 } as const;
 
 export const WAVE_RULES = {
-  firstTick: 60, enhancedChance: 0.1, eliteWaveSize: 2, largerEliteWaveTick: 21600, largerEliteWaveSize: 3,
+  firstTick: 30, normalIntervalTicks: 38, minNormalIntervalTicks: 33, intervalStepTicks: 3600,
+  enhancedChance: 0.1, eliteWaveSize: 2, largerEliteWaveTick: 21600, largerEliteWaveSize: 3,
   returnDistance: 28, enemyLimit: 80, bossReserve: 1, chestIntervalTicks: 5400, chestRing: [6, 12],
   enemyRing: [12, 18], bossRing: [14, 18], chestOpenRadius: 1.2,
 } as const;
@@ -124,7 +125,7 @@ function part(assetId: string, name: string, hpRatio: number, staggerTicks: numb
 export const BOSS_DEFS = {
   boss_golem: {
     id: 'boss_golem', name: '巨型魔像', assetId: 'enemy-10_golem_large', height: 4.25, radius: 1.52,
-    baseHp: 860, baseDamage: 17, baseArmor: 14, moveSpeed: 1.8, attackRange: 3.8, thresholds: [0.7, 0.35],
+    baseHp: 2064, baseDamage: 17, baseArmor: 14, moveSpeed: 1.8, attackRange: 3.8, thresholds: [0.7, 0.35],
     parts: [part('part-golem-small', '封印石卫', 0.18, 192, 1.5, 1.65, 2.3, 0, 0.6)],
     actions: [
       action(1, { kind: 'circle', radius: 3.5 }, 'physical', 69, 1.5, 240),
@@ -135,7 +136,7 @@ export const BOSS_DEFS = {
   },
   boss_hydra: {
     id: 'boss_hydra', name: '九头蛇', assetId: 'enemy-7_hydra', height: 3.85, radius: 1.58,
-    baseHp: 1460, baseDamage: 23, baseArmor: 19, moveSpeed: 2.05, attackRange: 7.5, thresholds: [0.72, 0.38],
+    baseHp: 3200, baseDamage: 23, baseArmor: 19, moveSpeed: 2.05, attackRange: 7.5, thresholds: [0.72, 0.38],
     parts: [part('part-hydra-left', '左颈', 0.13, 126, 1.35, 2.6, -2.08, 0, 0.65),
       part('part-hydra-right', '右颈', 0.13, 126, 1.35, 2.6, 2.08, 0, 0.65)],
     actions: [
@@ -147,7 +148,7 @@ export const BOSS_DEFS = {
   },
   boss_omega: {
     id: 'boss_omega', name: '欧米茄机甲', assetId: 'enemy-8_omega', height: 4.55, radius: 1.65,
-    baseHp: 2280, baseDamage: 30, baseArmor: 30, moveSpeed: 2.3, attackRange: 8.5, thresholds: [0.65, 0.30],
+    baseHp: 4900, baseDamage: 30, baseArmor: 30, moveSpeed: 2.3, attackRange: 8.5, thresholds: [0.65, 0.30],
     parts: [part('part-omega-robot', '供能副机', 0.2, 210, 1.6, 1.55, -2.35, 0.45, 0.4)],
     actions: [
       action(1, { kind: 'line', length: 16, width: 2.1 }, 'lightning', 69, 1.65, 300),
@@ -158,7 +159,7 @@ export const BOSS_DEFS = {
   },
   boss_dragon: {
     id: 'boss_dragon', name: '双头龙', assetId: 'enemy-9_twin_dragon', height: 4.65, radius: 1.92,
-    baseHp: 3450, baseDamage: 39, baseArmor: 36, moveSpeed: 2.55, attackRange: 9, thresholds: [0.75, 0.4],
+    baseHp: 7200, baseDamage: 39, baseArmor: 36, moveSpeed: 2.55, attackRange: 9, thresholds: [0.75, 0.4],
     parts: [part('part-dragon-left', '左首', 0.15, 150, 1.45, 2.55, -2.35, 0.35, 1.15),
       part('part-dragon-right', '右首', 0.15, 150, 1.45, 2.55, 2.35, 0.35, 1.15)],
     actions: [

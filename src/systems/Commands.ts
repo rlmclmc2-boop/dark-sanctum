@@ -6,7 +6,7 @@ import { EQUIP_SLOTS, VISUAL_SLOTS, GAMBLE_COST, REFORGE_COSTS } from '../data/i
 import { ARENAS } from '../data/enemies';
 import { changeProtection, validateRun } from './ExtractionSystem';
 import { checkEquipment, checkStarter, ensure, sanctuaryAction, sanctuaryCommand, type SanctuaryRequest } from './Sanctuary';
-import { compileLinks, detachMobius, type Compilation } from './RuleCompiler';
+import { compileLinks, detachMobius, FIXED_STARTER, type Compilation } from './RuleCompiler';
 import { raidLedger } from './RaidLedger';
 import { computeStats } from './StatCalculator';
 import { clearTriune } from './ElementalSystem';
@@ -63,7 +63,7 @@ function raidLoadout(state: AuthorizationState) {
     bringIn: new Set(raid.bringIn.map(b => b.item.uid)),
   }).combat;
   const links = state.links ?? run.links;
-  const options = { capacities: links.map(l => l.capacity),
+  const options = { lockedRootUid: FIXED_STARTER.uid, capacities: links.map(l => l.capacity),
     owned: state.modules ?? [...links.flatMap(l => l.slots), ...run.pool] };
   // Existing bindings may have become saturated since the last gear change.
   const previous = state.previousCompilation ?? compileLinks(links,rules,options);
@@ -187,7 +187,7 @@ function eligible(state: AuthorizationState, cmd: Command): boolean {
       if (kind === 'reroll') return fields('offerId','generation') && run.rerolls > 0;
       if (!fields('offerId','generation','index') || !count(index)) return false;
       const choice = offer.choices[index];
-      return !!choice && (kind === 'choose' || (choice.kind === 'module' && choice.id !== 'core_ember'
+      return !!choice && (kind === 'choose' || (choice.kind === 'module' && choice.id !== FIXED_STARTER.id
         && !run.banned.includes(choice.id) && run.bans > 0));
     }
     case 'swap':

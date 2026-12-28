@@ -8,6 +8,9 @@ import type {
 } from '../types/game';
 export type { UpgradeChoice } from '../types/game';
 
+export const FIXED_STARTER = Object.freeze({ uid: 'starter', id: 'core_ember' } as const);
+export const STARTER_LOCK_REASON = '第一链第一格固定为余烬火球，可点「取消修改」恢复原法阵';
+
 export interface BoundSegment {
   uid: string;
   spell: CoreDef | SummonDef;
@@ -161,6 +164,15 @@ export function isModuleInstance(value: unknown): value is ModuleInstance {
 
 /** Compile a complete candidate in isolation. Diagnostics use zero-based array coordinates. */
 export function compileLinks(links: readonly SpellLink[], rules: RuleOverrides = {}, options: CompileOptions = {}): Compilation {
+  return compileLayout(links, rules, options, true);
+}
+
+/** Only the save reader needs the pre-lock grammar. Never expose an executable legacy compilation. */
+export function isLegacyStarterLayout(links: readonly SpellLink[], rules: RuleOverrides): boolean {
+  return compileLayout(links, rules, {}, false).ok;
+}
+
+function compileLayout(links: readonly SpellLink[], rules: RuleOverrides, options: CompileOptions, lockStarter: boolean): Compilation {
   const errors: LinkDiagnostic[] = [];
   const warnings: LinkDiagnostic[] = [];
   const seen = new Set<string>();
@@ -223,7 +235,16 @@ export function compileLinks(links: readonly SpellLink[], rules: RuleOverrides =
     }, previous?.find(s => s.uid === seg.uid && s.spell.id === seg.spell.id)));
     chains.push({ segments, bindings, passive });
   }
-  if (!chains.some(c => !c.passive && c.segments.length > 0)) {
+  if (lockStarter) {
+    const first = links[0]?.slots?.[0];
+    // Standalone previews may use local UIDs. Committed layouts keep their original instance.
+    const lockedUid = options.lockedRootUid ?? options.previous?.chains[0]?.segments[0]?.uid;
+    if (first?.id !== FIXED_STARTER.id || (lockedUid !== undefined && first.uid !== lockedUid)
+        || (first.uid !== FIXED_STARTER.uid && (seen.has(FIXED_STARTER.uid)
+          || options.owned?.some(m => m.uid === FIXED_STARTER.uid)))) {
+      errors.unshift({ chain: 0, slot: 0, reason: STARTER_LOCK_REASON });
+    }
+  } else if (!chains.some(c => !c.passive && c.segments.length > 0)) {
     errors.push({ chain: 0, slot: 0, reason: '法阵至少需要保留 1 个主动核心或召唤技能' });
   }
   return errors.length ? { ok: false, errors, warnings, chains: [] } : { ok: true, errors: [], warnings, chains };
@@ -241,7 +262,8 @@ export function detachMobius(links: readonly SpellLink[]) {
 }
 
 export function echoSource(compilation: Compilation) {
-  return compilation.chains.find(c => !c.passive && c.segments[0]?.spell.kind === 'core')?.segments[0] ?? null;
+  const first = compilation.chains[0];
+  return first && !first.passive && first.segments[0]?.spell.kind === 'core' ? first.segments[0] : null;
 }
 
 export function duoEligible(id: DuoId, committed: Compilation, researched: boolean): boolean {
@@ -310,7 +332,7 @@ export function rollUpgrades(pool: UpgradePool, rng: () => number, reroll?: read
 }
 export function banUpgrade(pool: UpgradePool, current: readonly UpgradeChoice[], index: number, rng: () => number) {
   const choice = current[index];
-  if (pool.bans <= 0 || choice?.kind !== 'module' || pool.banned.includes(choice.id)) {
+  if (pool.bans <= 0 || choice?.kind !== 'module' || choice.id === FIXED_STARTER.id || pool.banned.includes(choice.id)) {
     throw new RangeError('该选项不可禁用');
   }
   const next = { ...pool, bans: pool.bans - 1, banned: [...pool.banned, choice.id] };

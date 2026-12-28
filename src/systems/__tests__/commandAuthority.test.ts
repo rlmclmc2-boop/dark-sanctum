@@ -3,7 +3,7 @@ import type { Command, CommandKind, EquipSlot, ModuleId } from '../../types/game
 import {
   authorizeCommand, BACKUP_KEY, changeProtection, checkStarter, collectXp, CommandGate, compileLinks, createFreshSave, elementalState,
   emptyProgress, isModuleInstance, planRaidEquipmentChange, recordAchievements, rollItem, rollLevelUpOffer,
-  SAVE_KEY, SaveSystemV2, startRaid, validateSaveDataV2, type AuthorizationState,
+  SAVE_KEY, SaveSystemV2, sanctuaryAction, startRaid, validateSaveDataV2, type AuthorizationState,
 } from '..';
 
 const departure = { raidId: 'active', arena: 'crypt', seed: 9, torment: 1 } as const;
@@ -213,6 +213,40 @@ it('clears every independent Triune history on removal while preserving real aur
     expect(next.elementalStates?.get(uid)).toEqual({ ...old, history: {} });
     expect(old.history).toEqual({ fire: 1, water: 2 });
   }
+});
+
+it.each(['trig_cwdt', 'core_meteor', 'core_ember'] as const)(
+  'allows owned %s on chain two but not in place of the fixed ember while paused', id => {
+    const { save, run } = startRaid(createFreshSave(),departure);
+    const state: AuthorizationState = { sessionId: 's', phase: 'paused', save, run };
+    run.pool.push({ uid: 'extra', id });
+    if (id === 'trig_cwdt') run.pool.push({ uid: 'follow-up', id: 'core_rain' });
+    const links = structuredClone(run.links);
+    links[1].slots = run.pool.slice();
+    expect(allowed(state,'editLinks',{ links })).toBe(true);
+    // Both chains remain well-formed and the original attack is still active on chain two.
+    [links[0], links[1]] = [links[1], links[0]];
+    expect(allowed(state,'editLinks',{ links })).toBe(false);
+    links[1].slots = [];
+    expect(allowed(state,'editLinks',{ links })).toBe(false);
+    expect(run.links[0].slots).toEqual([{ uid: 'starter', id: 'core_ember' }]);
+  },
+);
+
+it('allows an unlocked extra trigger to stay in the starter pool through departure', () => {
+  const save = createFreshSave();
+  save.permanent.highestTorment = 3;
+  const state: AuthorizationState = { sessionId: 's', phase: 'sanctuary', save };
+  const edit = { links: save.permanent.starter, pool: [{ uid: 'extra', id: 'trig_hit' as const }] };
+  expect(allowed(state,'editLinks',edit)).toBe(false);
+  save.permanent.meta.starter = 1;
+  expect(allowed(state,'editLinks',edit)).toBe(true);
+  const saved = sanctuaryAction(save,{ kind: 'editLinks', ...edit });
+  expect(validateSaveDataV2(saved)).toBe(true);
+  expect(allowed({ ...state, save: saved },'depart',{ arena: 'crypt', torment: 1 })).toBe(true);
+  const { run } = startRaid(saved,departure);
+  expect(run.links[0].slots).toEqual([{ uid: 'starter', id: 'core_ember' }]);
+  expect(run.pool).toEqual(edit.pool);
 });
 
 it('rejects non-scalar starter IDs consistently at compile, command, departure, and save boundaries', () => {

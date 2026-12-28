@@ -53,12 +53,13 @@ describe('V2 departure and progression (01 sections 1, 2, 7)', () => {
     tampered.permanent.starter = empty;
     expect(() => startRaid(tampered, departure)).toThrow();
 
-    const replaced = structuredClone(run.links);
-    replaced[0].slots[0].id = 'core_meteor';
-    expect(compileLinks(replaced).ok).toBe(true);
-    const swapped = sanctuaryAction(fresh, { kind: 'editLinks', links: replaced, pool: [] });
-    expect(swapped.permanent.starter[0].slots[0].id).toBe('core_meteor');
-    expect(startRaid(swapped, departure).run.links[0].slots[0].id).toBe('core_meteor');
+    for (const id of ['core_meteor', 'trig_hit', 'sum_imp'] as const) {
+      tampered.permanent.starter[0].slots = [{ uid: 'starter', id }];
+      expect(compileLinks(tampered.permanent.starter).ok).toBe(false);
+      expect(() => sanctuaryAction(fresh, { kind: 'editLinks', links: tampered.permanent.starter, pool: [] })).toThrow(/余烬火球/);
+      expect(() => startRaid(tampered, departure)).toThrow(/余烬火球/);
+    }
+    expect(fresh.permanent.starter[0].slots[0]).toEqual({ uid: 'starter', id: 'core_ember' });
 
     const inputs = { petId: save.activeRaid!.petId, meta: save.permanent.meta };
     const { combat, utility } = computeStats(inputs);
@@ -143,7 +144,8 @@ describe('V2 battlefield and Torment (01 section 8)', () => {
       previous = { ...stats, quality };
       const index = [1, 2, 2, 3, 4, 4][i];
       const boss = encounterStats(BOSS_DEFS[bosses[index - 1]], 'boss', tier, 'crypt', 10800 * index);
-      expect(boss.maxHp).toBeCloseTo([1763.52, 9154.20, 14979.60, 40008.44, 180835.20, 301392][i], 2);
+      expect(BOSS_DEFS[bosses[index - 1]].baseHp).toBe([2064, 3200, 4900, 7200][index - 1]);
+      expect(boss.maxHp).toBeCloseTo([4232.46, 20064, 32832, 85983.05, 377395.20, 628992][i], 2);
     }
   });
 

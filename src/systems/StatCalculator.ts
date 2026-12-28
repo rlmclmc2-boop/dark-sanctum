@@ -1,5 +1,5 @@
 import { CLASS_DEFS, MAGE_BASE_STATS } from '../data/classes';
-import { ARENAS, TORMENTS } from '../data/enemies';
+import { ARENAS, TORMENTS, WAVE_RULES } from '../data/enemies';
 import { AFFIX_POOL, RARITY_META } from '../data/items';
 import { META_NODES } from '../data/metaTree';
 import { PET_DEFS } from '../data/pets';
@@ -117,5 +117,6 @@ export function encounterStats(
 }
 
 export function normalWaveTicks(tick: number): number {
-  return Math.max(44, 51 - Math.floor(tick / 3000));
+  const { normalIntervalTicks, minNormalIntervalTicks, intervalStepTicks } = WAVE_RULES;
+  return Math.max(minNormalIntervalTicks, normalIntervalTicks - Math.floor(tick / intervalStepTicks));
 }

@@ -9,7 +9,7 @@ import { MODULE_BY_ID } from '../data/mageModules';
 import { ENHANCE_COSTS, REFORGE_COSTS, GAMBLE_COST, EQUIP_SLOTS, VISUAL_SLOTS,
   slotFor, isSpecial, getSalvageYield } from '../data/items';
 import { gambleItem, reforgeItem } from './LootSystem';
-import { compileLinks, detachMobius, isModuleInstance } from './RuleCompiler';
+import { compileLinks, detachMobius, FIXED_STARTER, isLegacyStarterLayout, isModuleInstance, STARTER_LOCK_REASON } from './RuleCompiler';
 import { newTutorial } from './Defaults';
 
 export const STASH_CAPACITY = 120;
@@ -49,8 +49,33 @@ export function checkEquipment(loadout: Equipment, items: readonly EquipmentItem
   return { selected, rules, cost };
 }
 
-export function checkStarter(p: PermanentState, items = p.stash) {
-  const { rules } = checkEquipment(p.loadout, items, p.meta.soul ?? 0);
+function restoreFixedStarter(p: PermanentState, modules: ModuleInstance[], rules: RuleOverrides) {
+  ensure(isLegacyStarterLayout(p.starter, rules), '旧档起手法阵无效，无法恢复固定的余烬火球');
+  // Older editors identified the free pick by UID, falling back to the first slotted module.
+  const primary = modules.find(m => m.uid === FIXED_STARTER.uid) ?? modules[0];
+  const links = p.starter.map(c => ({ capacity: c.capacity, slots: c.slots.slice() }));
+  const pool = p.starterPool.filter(m => m.uid !== primary.uid);
+  let home = links.findIndex(c => c.slots.some(m => m.uid === primary.uid));
+  // At most three starting modules on at least four chains leave a free chain for a pooled root.
+  if (home < 0) home = links.findIndex(c => !c.slots.length);
+  ensure(home >= 0, STARTER_LOCK_REASON);
+  const slots = links[home].slots;
+  if (slots[0]?.uid !== primary.uid) {
+    pool.push(...slots.splice(0).filter(m => m.uid !== primary.uid));
+  }
+  slots[0] = { ...FIXED_STARTER };
+  [links[0], links[home]] = [links[home], links[0]];
+  // A summon-only trigger can lose its binding when its free summon becomes the fireball.
+  if (!compileLinks(links, rules).ok) pool.push(...slots.splice(1));
+  ensure(compileLinks(links, rules, { lockedRootUid: FIXED_STARTER.uid }).ok
+    && links.flatMap(c => c.slots).length + pool.length === modules.length, STARTER_LOCK_REASON);
+  p.starter = links;
+  p.starterPool = pool;
+}
+
+/** Only the decoder may opt into repair on a freshly parsed save. */
+export function checkStarter(p: PermanentState, savedItems: readonly EquipmentItem[] = p.stash, allowLegacyRepair = false) {
+  const { rules } = checkEquipment(p.loadout, savedItems, p.meta.soul ?? 0);
   const size = p.meta.links ?? 0;
   ensure(Array.isArray(p.starter) && p.starter.length === (size === 2 ? 5 : 4)
     && p.starter.every(c => c.capacity === (size ? 4 : 3) && Array.isArray(c.slots))
@@ -59,7 +84,13 @@ export function checkStarter(p: PermanentState, items = p.stash) {
   ensure(modules.length >= 1 && modules.length <= 1 + (p.meta.starter ?? 0)
     && modules.every(m => isModuleInstance(m) && MODULE_BY_ID[m.id].kind !== 'modifier')
     && new Set(modules.map(m => m.uid)).size === modules.length, '起手模块或自选数量无效');
-  ensure(compileLinks(p.starter, rules).ok, '起手法阵无效');
+  const first = p.starter[0].slots[0];
+  if (first?.uid !== FIXED_STARTER.uid || first.id !== FIXED_STARTER.id) {
+    ensure(allowLegacyRepair === true, STARTER_LOCK_REASON);
+    restoreFixedStarter(p, modules, rules);
+  } else {
+    ensure(compileLinks(p.starter, rules, { lockedRootUid: FIXED_STARTER.uid }).ok, '起手法阵无效');
+  }
   return rules;
 }
 

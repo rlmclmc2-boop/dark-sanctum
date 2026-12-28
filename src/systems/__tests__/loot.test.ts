@@ -203,14 +203,13 @@ describe('Arena and enemy definitions', () => {
     }
   });
   it('scales at actual spawn time with boss-only HP factors and constant foundry armor', () => {
-    for (const [tier,ordinal,hp] of [[1,1,1763.52],[2,2,9154.20],[3,2,14979.60],[4,3,40008.44],
-      [5,4,180835.20],[6,4,301392]] as const) {
+    for (const [tier,ordinal,hp] of [[1,1,4232.46],[2,2,20064],[3,2,32832],[4,3,85983.05],
+      [5,4,377395.20],[6,4,628992]] as const) {
       const base = BOSS_DEFS[BOSS_ORDER[ordinal-1]];
       const stats = encounterStats(base,'boss',tier,'foundry',ordinal*180*60);
       expect(stats.maxHp).toBeCloseTo(hp,2);
       expect(stats.armor).toBe(base.baseArmor+20);
     }
-    expect(normalWaveTicks(0)).toBe(51);
-    expect(normalWaveTicks(15*3600)).toBe(44);
+    expect([0, 3599, 3600, 4*3600, 5*3600, 15*3600].map(normalWaveTicks)).toEqual([38, 38, 37, 34, 33, 33]);
   });
 });

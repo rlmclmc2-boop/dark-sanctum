@@ -337,12 +337,17 @@ export type RenderLootDropSnapshot = DeepReadonly<{
 export type RenderPortalSnapshot = DeepReadonly<{
   active: boolean; x: number; z: number; radius: number; progress: number; remainingSeconds: number;
   nextWindowSeconds: number;
+  /** The current tick has already been counted. The closing tick is excluded. */
+  heldTicks?: number; requiredTicks?: number; windowEndExclusive?: number; nextOpenTick?: number;
+  canFinish?: boolean;
 }>;
 export type RenderVfxEvent = DeepReadonly<{
   kind: string; x: number; y: number; z: number; yaw: number; radius: number;
   endX: number | null; endZ: number | null; element: DamageType | null; color: number;
   scale: number; duration: number; label: string | null;
   targetUids?: readonly string[];
+  /** Stable for one field instance, including overlapping casts at the same position. */
+  fieldId?: string;
 }>;
 export type FloatingTextEvent = DeepReadonly<{
   id: string; tier: 0 | 1 | 2 | 3; kind: 'damage' | 'heal' | 'shield' | 'break' | 'fusion' | 'triune' | 'reaction';
@@ -352,9 +357,15 @@ export type FloatingTextEvent = DeepReadonly<{
   sourceX?: number;
   sourceZ?: number;
 }>;
+export type BossPartHud = DeepReadonly<{
+  /** Use the part's catalog name, including its side. */
+  uid: string; name: string; hpRatio: number;
+}>;
 export type BossHudSnapshot = DeepReadonly<{
   uid: string; bossId: BossId; name: string; hpRatio: number; poiseRatio: number;
-  parts: { uid: string; name: string; hpRatio: number }[];
+  /** Remaining HP ratios for entry into phases two and three, in that order. */
+  thresholds?: readonly [number, number];
+  parts: readonly BossPartHud[];
   windup: { name: string; startTick: number; endTick: number } | null;
 }>;
 /** The player is projected separately and is excluded from entities. */
@@ -365,6 +376,24 @@ export type WorldSnapshot = DeepReadonly<{
   portal: RenderPortalSnapshot; bossHud: BossHudSnapshot | null; activeEffects: RenderVfxEvent[];
   ambientEvent: { kind: 'acidRain' | 'eruption'; startTick: number; endTick: number } | null;
 }>;
+/** One confirmed acquisition. Deduplicate by sessionId, raidId and seq, never by uid alone. */
+export interface PickupNotice {
+  readonly sessionId: string;
+  readonly raidId: string;
+  readonly tick: number;
+  readonly seq: number;
+  readonly kind: RenderLootDropSnapshot['kind'] | UpgradeChoice['kind'];
+  readonly source: 'player' | 'pet' | 'swap' | 'levelUp';
+  readonly uid: string;
+  readonly requestId?: string;
+  readonly displayId: string;
+  readonly label: string;
+  readonly rarity?: Rarity;
+  readonly protection?: 'volatile' | ActiveRaidState['protected'][number]['reason'];
+  readonly bagUsed?: number;
+  readonly bagCapacity?: number;
+  readonly note?: string;
+}
 export type HudSnapshot = DeepReadonly<{
   sessionId: string; raidId: string | null; revision: number; phase: SessionPhase;
   tick: number; hp: number; shield: number; level: number; xp: number; xpNext: number;
@@ -372,7 +401,8 @@ export type HudSnapshot = DeepReadonly<{
   equipped: Equipment; links: SpellLink[]; tutorial: TutorialState;
   cooldowns: { uid: string; start: number; end: number }[];
   arena: ArenaId; torment: Torment; kills: number; elapsedSeconds: number;
-  bagCount: number; bagCapacity: number; volatileCount: number; protectedCount: number;
+  bagCount: number; bagUsed?: number; bagCapacity: number; volatileCount: number; protectedCount: number;
+  pickupFeed?: readonly PickupNotice[];
   minionCount: number; minionCap: number; bossHud: BossHudSnapshot | null; portal: RenderPortalSnapshot | null;
   levelUpOffer: LevelUpOfferView | null; fullBagOffer: FullBagOfferView | null;
   toastQueue: { id: string; message: string; persistent: boolean }[];

@@ -123,8 +123,8 @@ it('walks forward while auto-casting behind with independent yaw', () => {
 it('exposes active elemental auras on enemy snapshots and emits binary reaction floating text', () => {
   const initial = startRaid(createFreshSave(), { raidId: 'rx-test', arena: 'crypt', seed: 73, torment: 1 });
   initial.run.links = [
+    { capacity: 3, slots: [{ uid: 'starter', id: 'core_ember' }] },
     { capacity: 3, slots: [{ uid: 'm1', id: 'core_tidebolt' }] },
-    { capacity: 3, slots: [{ uid: 'm2', id: 'core_ember' }] },
     { capacity: 3, slots: [] },
     { capacity: 3, slots: [] },
   ];
