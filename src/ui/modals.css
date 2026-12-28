@@ -132,13 +132,17 @@
   box-shadow: inset 0 -3px 0 var(--ds-accent-bronze), inset 0 1px 0 rgba(255, 226, 170, 0.3), 0 0 18px -4px rgba(232, 168, 72, 0.55);
 }
 .ds-upgrade-option > strong { flex: none; font-size: var(--ds-text-heading); line-height: var(--ds-lh-heading); }
-/* UI-28: tap-again confirmation affordance on the selected card */
-.ds-upgrade-option [data-confirm-hint] {
+.ds-upgrade-effect, .ds-upgrade-rx {
   font-size: var(--ds-text-meta);
   line-height: var(--ds-lh-meta);
-  font-weight: 600;
-  color: var(--ds-accent-bronze-hover);
+  font-weight: 500;
+  color: var(--ds-text-secondary);
+  white-space: normal;
 }
+.ds-upgrade-option .ds-upgrade-rx { color: var(--ds-positive); }
+.ds-dialog-upgrade .ds-dialog-column:focus-visible { outline-offset: -2px; }
+.ds-dialog-upgrade .ds-dialog-column > p { max-width: 65ch; }
+.ds-dialog-upgrade .ds-dialog-column > p + p { margin-top: 4px; }
 .ds-upgrade-symbol {
   display: inline-flex;
   align-items: center;
@@ -195,6 +199,16 @@
   align-items: center;
   gap: 6px 12px;
   flex-wrap: wrap;
+}
+.ds-result-affix { display: block; flex-basis: 100%; }
+.ds-recap-damage { display: flex; justify-content: space-between; gap: 8px; }
+.ds-recap-damage > strong { color: var(--ds-crimson-text); }
+.ds-salvage-warning {
+  color: var(--ds-crimson-text);
+  font-weight: 700;
+  border-inline-start: 3px solid var(--ds-crimson);
+  padding-inline-start: 8px;
+  margin-bottom: 8px;
 }
 
 .ds-dialog-preferences {
@@ -428,14 +442,14 @@
   .ds-pause-head:has(> .ds-danger):has(.ds-skip-tutorial) .ds-segments { order: 1; flex-basis: 100%; max-width: none; }
 }
 
-/* UI-24: clamp the effect line to two lines on compact cards so the 148px card never clips the name */
+/* The full effect and the element recommendation remain in flow on compact cards. */
 @media (max-width: 899px) and (orientation: portrait), (max-width: 899px) and (min-height: 501px), (orientation: landscape) and (max-height: 500px) {
-  .ds-upgrade-option > span:not(.ds-upgrade-symbol):not(.ds-upgrade-rx):not([data-confirm-hint]) {
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-  }
+  .ds-dialog-panel .ds-upgrade-option { padding: 4px 6px; gap: 4px; }
+  .ds-upgrade-symbol .ds-icon { width: 28px; height: 28px; }
+  .ds-upgrade-option > strong { font-size: 14px; line-height: 21px; }
+  .ds-dialog-upgrade .ds-dialog-actions > .ds-muted { font-size: 13px; line-height: 18px; }
+  .ds-dialog-upgrade .ds-dialog-actions > button { flex: none; }
+  .ds-dialog-upgrade .ds-dialog-column > p { max-width: none; }
 }
 
 

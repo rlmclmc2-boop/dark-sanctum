@@ -1,13 +1,14 @@
 import {
-  ARENAS, DUO_BOONS, EQUIP_SLOTS, LEGENDARIES, MODULE_BY_ID, PET_DEFS, isSpecial, slotFor,
+  AFFIX_POOL, ARENAS, BOSS_DEFS, BOSS_ORDER, DUO_BOONS, EQUIP_SLOTS, LEGENDARIES, MODULE_BY_ID, PET_DEFS, isSpecial, slotFor,
 } from '../data';
-import { compileLinks, duoEligible } from '../systems/RuleCompiler';
+import { compileLinks, duoEligible, rootCooldownTicks, triggerTicks, type BoundSegment, type Compilation } from '../systems/RuleCompiler';
 import { itemBonuses } from '../systems/StatCalculator';
 import type {
   DeepReadonly, DuoId, Element, EquipmentItem, EquipSlot, GameSettings, HudSnapshot, ModuleId, PetId,
-  RaidRecap, RuleOverrides, SaveDataV2, StatKey, UpgradeChoice, VolatileRaid,
+  ModuleInstance, RaidRecap, RuleOverrides, SaveDataV2, StatKey, UpgradeChoice, VolatileRaid,
 } from '../types/game';
 import { elementOfModule, reactionHintsForElement } from './SpellEditor';
+import { pickupHistory } from './HudOverlay';
 import {
   button, el, formatStat, icon, itemFlags, itemName, moduleIcon, rarityName, segments, slotName, statName,
   type UIContext,
@@ -29,8 +30,6 @@ const note = (text: string) => el('p', 'ds-muted', text);
 const equipSlot = (hud: HudSnapshot, item: Item) => EQUIP_SLOTS.find(s => hud.equipped[s] === item.uid);
 const shortLandscape = '(orientation: landscape) and (max-height: 500px)';
 const portrait = () => matchMedia('(max-width: 899px)').matches && !matchMedia(shortLandscape).matches;
-/** A level-up card can only be confirmed this long after the offer appears, so carried combat taps never pick. */
-const armDelay = 350;
 
 function key<T extends HTMLElement>(node: T, id: string): T {
   node.dataset.key = id;
@@ -128,14 +127,19 @@ const requirements = {
   trigger: '已绑定触发器', sum_imp: '影蚀自爆灵', projectileOrMultishot: '实体弹核心或已绑定多重',
 };
 
-function duoDetails(ctx: UIContext, id: DuoId) {
+function equippedRules(ctx: UIContext) {
   const { hud, save, run } = ctx;
   const raid = save?.activeRaid;
   const rules: RuleOverrides = {};
   for (const item of [...(run?.items ?? []), ...[...(raid?.bringIn ?? []), ...(raid?.protected ?? [])].map(e => e.item)]) {
     if (item.legendaryId && equipSlot(hud, item)) rules[item.legendaryId] = true;
   }
-  const compiled = compileLinks(hud.links.map(link => ({ ...link, slots: [...link.slots] })), rules);
+  return rules;
+}
+
+function duoDetails(ctx: UIContext, id: DuoId) {
+  const { hud, save } = ctx;
+  const compiled = compileLinks(hud.links.map(link => ({ ...link, slots: [...link.slots] })), equippedRules(ctx));
   const def = DUO_BOONS.find(d => d.id === id)!;
   const studied = save ? !!save.permanent.meta.duo : true;
   const active = duoEligible(id, compiled, studied);
@@ -158,22 +162,156 @@ function duoDetails(ctx: UIContext, id: DuoId) {
     note('前置失效时取消后续触发与增益，重新绑定后恢复，不会重置冷却。'));
 }
 
-function moduleText(id: ModuleId) {
-  const def = MODULE_BY_ID[id];
-  switch (def.kind) {
-    case 'core': return '核心法术　冷却 ' + def.cooldown + ' 秒';
-    case 'summon': return '召唤仆从　占用 ' + def.cost + ' 编制';
-    case 'trigger': return '触发后续法术　间隔 ' + def.icd + ' 秒';
-    case 'modifier': return def.convert ? '转为' + requirements[def.convert] : ({
-      mod_multishot: '增加弹数、落点或召唤数量', mod_pierce_chain: '增加穿透、脉冲或跳跃',
-      mod_expand: '扩大作用范围或延长持续时间', mod_focus: '提高伤害与精通，缩小范围',
-    } as Partial<Record<ModuleId, string>>)[id] ?? '修饰左侧法术';
-  }
+const elemNames: Record<Element, string> = { fire: '火', water: '水', ice: '冰', lightning: '雷' };
+const compactNumber = (n: number) => Number(n.toFixed(2));
+type UpgradeHud = Pick<HudSnapshot, 'links' | 'stats' | 'minionCount' | 'minionCap'>;
+type UpgradePreview = { effect: string; detail: string; reactions: string[] };
+
+/** A spell behind a reaction trigger cannot provide the element needed to start that trigger. */
+function reachableElements(compiled: Compilation) {
+  const reachable = new Map<string, Element | null>();
+  if (!compiled.ok) return reachable;
+  let size;
+  do {
+    size = reachable.size;
+    for (const chain of compiled.chains) for (const segment of chain.segments) {
+      if (reachable.has(segment.uid)) continue;
+      const binding = chain.bindings.find(b => !b.loop && b.right === segment.uid);
+      if (binding?.left) {
+        if (!reachable.has(binding.left)) continue;
+        if (binding.def.id === 'trig_reaction') {
+          const left = reachable.get(binding.left);
+          if (!left || ![...reachable.values()].some(e => e && e !== left)) continue;
+        }
+      }
+      reachable.set(segment.uid, segment.units > 0 ? segment.element : null);
+    }
+  } while (size !== reachable.size);
+  return reachable;
 }
 
-function choiceContent(choice: Choice) {
+function modifierGain(before: BoundSegment, after: BoundSegment) {
+  const gains: string[] = [];
+  const count = after.spell.kind === 'summon' ? '召唤数' : after.spell.projectileSpeed ? '弹数'
+    : after.spell.shape === 'orbit' ? '光刃' : after.spell.shape === 'arc' ? '起弧' : '落点';
+  for (const [field, name, ratio] of [
+    ['count', count], ['pierces', '穿透'], ['chains', '连锁'], ['extraPulses', '追加脉冲'],
+    ['damageBonus', '伤害加成', true], ['radiusBonus', '半径加成', true], ['mastery', '精通'],
+    ['critBonus', '暴击率', true], ['castSpeed', '施速', true], ['minionSpeed', '仆从攻速', true],
+    ['chargeSpeed', '冲锋速度', true], ['minionHp', '仆从生命', true],
+  ] as const) {
+    const delta = after[field] - before[field];
+    if (delta) gains.push(name + (delta > 0 ? ' +' : '') + (ratio ? compactNumber(delta * 100) + '%' : delta));
+  }
+  if (after.damageFactor !== before.damageFactor) gains.push('单击伤害 ×' + compactNumber(after.damageFactor / before.damageFactor));
+  if (after.durationTicks !== before.durationTicks) gains.push('持续 ' + compactNumber(after.durationTicks / 60) + ' 秒');
+  return gains.join('，');
+}
+
+/** Try a legal insertion without changing the committed layout or consuming an instance. */
+export function previewUpgradeModule(id: ModuleId, hud: UpgradeHud, rules: RuleOverrides = {},
+  pool: readonly ModuleInstance[] = []): UpgradePreview {
+  const def = MODULE_BY_ID[id];
+  const links = hud.links.map(link => ({ ...link, slots: [...link.slots] }));
+  const stats = hud.stats;
+  const previous = compileLinks(links, rules);
+  const compiled = compileLinks(links, rules, { stats, previous });
+  const trial = { uid: 'upgrade-preview', id };
+  const insert = (chain: number, slot: number, ...entries: ModuleInstance[]) => {
+    const candidate = links.map(link => ({ ...link, slots: [...link.slots] }));
+    candidate[chain].slots.splice(slot, 0, ...entries);
+    return compileLinks(candidate, rules, { stats, previous: compiled });
+  };
+  const hints = (result: Compilation, uid: string) => {
+    const reachable = reachableElements(result);
+    const element = reachable.get(uid);
+    reachable.delete(uid);
+    return element ? reactionHintsForElement(element, [...reachable.values()].filter((e): e is Element => !!e))
+      .map(r => r.name) : [];
+  };
+  const inPool = pool.filter(m => ['core', 'summon'].includes(MODULE_BY_ID[m.id].kind));
+  if (def.kind === 'trigger') {
+    const chance = Math.round((def.chance + (id === 'trig_hit' ? stats.triggerChance : 0)) * 1e9) / 1e9;
+    const whole = Math.floor(chance);
+    const probability = chance <= 1 ? '触发率 ' + compactNumber(chance * 100) + '%'
+      : '必发 ' + whole + ' 次' + (chance > whole ? '，另有 ' + compactNumber((chance - whole) * 100) + '% 再发一次' : '');
+    const effect = probability + '　右段 ×' + def.multiplier;
+    const condition = id === 'trig_cwdt' ? '实损累计达生命上限 15%' : id === 'trig_minion' ? '仆从每第 3 击或暴击'
+      : id === 'trig_reaction' ? '创建反应' : def.name;
+    const bound = compiled.chains.flatMap(c => c.segments);
+    let placement = id === 'trig_minion' && !bound.some(s => s.spell.kind === 'summon')
+      ? '需左侧召唤与右侧法术' : !inPool.length && bound.length < 2 ? '暂不能直接接上，还缺 1 门可用法术'
+        : '需腾出相邻格或重新编排已有法术';
+    for (const [i, link] of links.entries()) {
+      if (link.slots.length >= link.capacity) continue;
+      const slot = id === 'trig_cwdt' ? 0 : link.slots.length;
+      if (insert(i, slot, trial).ok) {
+        placement = '可放第 ' + (i + 1) + ' 链' + (id === 'trig_cwdt' ? '首格' : '末尾，回指首段');
+        break;
+      }
+      const right = inPool[0];
+      const pair = right && insert(i, slot, trial, right);
+      if (pair?.ok) {
+        placement = '第 ' + (i + 1) + ' 链可接池中的' + MODULE_BY_ID[right.id].name
+          + (id === 'trig_reaction' && !reachableElements(pair).has(right.uid) ? '，还需另一段不同元素先触发反应' : '');
+        break;
+      }
+    }
+    return { effect, detail: condition + '时触发，间隔 ' + compactNumber(triggerTicks(def.id, stats.triggerCdr) / 60)
+      + ' 秒。' + placement + '。', reactions: [] };
+  }
+  if (def.kind === 'modifier') {
+    for (const [i, chain] of compiled.chains.entries()) {
+      const link = links[i];
+      if (link.slots.length >= link.capacity) continue;
+      for (const before of chain.segments) {
+        const slot = link.slots.findIndex(m => m.uid === before.uid) + 1 + before.modifiers.length;
+        const projected = insert(i, slot, trial);
+        if (!projected.ok) continue;
+        const after = projected.chains[i]?.segments.find(s => s.uid === before.uid);
+        if (!after) continue;
+        const reactions = def.convert ? hints(projected, after.uid) : [];
+        const gains = modifierGain(before, after);
+        const conversion = def.convert ? '转为' + elemNames[def.convert] + '元素' : '';
+        const missing = def.convert && !reactions.length ? '还需另一段不同元素的法术才能反应。' : '';
+        const target = '第 ' + (i + 1) + ' 链的' + before.spell.name;
+        return { effect: conversion || gains.split('，').slice(0, 2).join('，'),
+          detail: '装入' + target + '后，' + [conversion, gains].filter(Boolean).join('，') + '。' + missing, reactions };
+      }
+    }
+    const effect = def.convert ? '转为' + elemNames[def.convert] + '元素' : ({
+      mod_multishot: '增加弹数、落点或召唤数', mod_pierce_chain: '追加穿透、脉冲或连锁',
+      mod_expand: '扩大作用范围', mod_focus: '提高伤害与精通',
+    } as Partial<Record<ModuleId, string>>)[id]!;
+    return { effect, detail: '暂无合适位置，需在兼容且未达上限的法术后腾出一格。', reactions: [] };
+  }
+  const damage = Math.round((def.flatDamage + stats.spellPower * def.spellRatio)
+    * (def.kind === 'summon' ? 1 + stats.minionDamage : 1));
+  const measure = def.id === 'core_chainlightning' ? '跳距' : def.id === 'core_orbitblades' ? '刃半径'
+    : def.radius ? '半径' : '射程';
+  const distance = def.radius || def.kind === 'summon'
+    ? (def.radius ?? def.range) * Math.sqrt(1 + stats.areaBonus) : def.range;
+  const effect = (def.id === 'core_rain' ? '每跳' : '每击') + '约 ' + damage + '　' + measure + ' ' + compactNumber(distance) + ' 米';
+  const description = ({
+    core_ember: '接触时爆炸', core_meteor: '延迟 0.5 秒重击密集敌群', core_tidebolt: '天生穿透 1 次',
+    core_rain: '每 0.5 秒降雨一次，共 7 次并减速', core_icelance: '暴击率提高 15 个百分点',
+    core_frostnova: '减速 50%，持续 3 秒', core_chainlightning: '天生再跳 3 次，优先潮湿目标',
+    core_thunderpillar: '延迟 0.3 秒范围重击', core_orbitblades: '双刃环绕 4 秒', core_gravity: '牵引 1.8 秒后重击并扩散元素',
+    sum_skelmage: '远程雷击', sum_golem: '嘲讽并砸地', sum_turret: '固定炮台持续 22 秒', sum_imp: '贴身自爆',
+  })[def.id];
+  const cd = compactNumber(rootCooldownTicks(def.cooldown, stats.cooldownReduction, stats.castSpeed) / 60);
+  const cost = def.kind === 'summon' ? '每只占 ' + def.cost + ' 编制，当前还能召 '
+    + Math.max(0, Math.floor((hud.minionCap - hud.minionCount) / def.cost)) + ' 只。' : '';
+  const empty = links.findIndex(link => !link.slots.length);
+  const projected = empty >= 0 ? insert(empty, 0, trial) : undefined;
+  const placement = projected?.ok ? '可放第 ' + (empty + 1) + ' 链首格。' : '需腾出一条链或接在触发器后。';
+  const reactions = projected?.ok ? hints(projected, trial.uid) : [];
+  return { effect, detail: description + '，主动冷却 ' + cd + ' 秒。' + cost + placement + '按当前属性估算，未计暴击和敌人减伤。', reactions };
+}
+
+function choiceContent(choice: Choice, moduleEffect?: string) {
   switch (choice.kind) {
-    case 'module': return { glyph: moduleIcon(choice.id), name: choice.id === 'trig_kill' ? '击杀触发' : MODULE_BY_ID[choice.id].name, effect: moduleText(choice.id) };
+    case 'module': return { glyph: moduleIcon(choice.id), name: choice.id === 'trig_kill' ? '击杀触发' : MODULE_BY_ID[choice.id].name, effect: moduleEffect };
     case 'duo': return { glyph: icon('duo'), name: DUO_BOONS.find(d => d.id === choice.id)!.name, effect: duoEffects[choice.id] };
     case 'expand': return { glyph: icon('soul'), name: '铭刻扩展', effect: '第 ' + (choice.chain + 1) + ' 链增加一格' };
     case 'stat': return { glyph: icon(({ maxHp: 'clothes', armor: 'shoes', spellPower: 'weapon', elementalMastery: 'amulet' })[choice.stat]),
@@ -187,7 +325,7 @@ function tutorialSkip(ctx: UIContext) {
   return key(button('跳过引导', () => ctx.send('tutorial', { action: 'skip' }), 'ds-quiet ds-skip-tutorial'), 'skip-tutorial');
 }
 
-function levelUp(ctx: UIContext, index: number, shownAt: number, select: (index: number) => void, acquired: () => void) {
+function levelUp(ctx: UIContext, index: number, select: (index: number) => void, acquired: () => void) {
   const offer = ctx.hud.levelUpOffer;
   const skip = tutorialSkip(ctx);
   if (!offer?.choices.length) return smallDialog('正在读取升级选择', '本局已暂停。',
@@ -195,93 +333,90 @@ function levelUp(ctx: UIContext, index: number, shownAt: number, select: (index:
   const { offerId, generation, choices, rerollsLeft, bansLeft } = offer;
   const current = choices[index];
   const payload = { offerId, generation };
-  const choose = () => ctx.send('choose', { ...payload, index }, undefined, current.kind === 'module' ? acquired : undefined);
+  const choose = () => {
+    if (current) ctx.send('choose', { ...payload, index }, undefined, current.kind === 'module' ? acquired : undefined);
+  };
   const cards = el('div', 'ds-upgrade-grid');
   cards.dataset.count = String(choices.length);
   cards.dataset.scroll = 'upgrade-list';
   cards.setAttribute('role', 'group');
   cards.setAttribute('aria-label', '选择本局强化');
-  const existingElements = new Set<Element>();
-  for (const link of ctx.hud.links) {
-    for (const m of link.slots) {
-      const elem = elementOfModule(m.id);
-      if (elem) existingElements.add(elem);
-    }
-  }
-  const elemNames: Record<Element, string> = { fire: '火', water: '水', ice: '冰', lightning: '雷' };
+  const rules = equippedRules(ctx);
+  const descriptions = choices.map(choice => {
+    const preview = choice.kind === 'module' ? previewUpgradeModule(choice.id, ctx.hud, rules, ctx.run?.pool) : undefined;
+    return { ...choiceContent(choice, preview?.effect), preview };
+  });
   choices.forEach((choice, i) => {
-    const { name, effect, glyph } = choiceContent(choice);
+    const { name, effect, glyph, preview } = descriptions[i];
     const picked = i === index;
-    const card = key(button('', () => {
-      if (!picked) select(i);
-      // Tap the selected card again to confirm, armed only after the offer has been visible for a moment.
-      else if (performance.now() - shownAt >= armDelay) choose();
-    }, 'ds-upgrade-option'), 'offer-' + i);
+    const card = key(button('', () => { if (!picked) select(i); }, 'ds-upgrade-option'), 'offer-' + i);
     card.setAttribute('aria-pressed', String(picked));
-    if (picked) {
-      autofocus(card);
-      card.setAttribute('aria-description', '再次点击或按 Enter 确认');
-    }
+    card.setAttribute('aria-keyshortcuts', String(i + 1));
     const elem = choice.kind === 'module' ? elementOfModule(choice.id) : null;
-    const rxHints = elem ? reactionHintsForElement(elem, existingElements) : [];
-    const badge = elem ? (() => {
-      const span = el('span', 'ds-el-badge', elemNames[elem]);
-      span.dataset.element = elem;
-      return span;
-    })() : null;
-    const hint = el('span', 'ds-muted', effect);
-    if (picked) {
-      hint.className = '';
-      hint.dataset.confirmHint = 'true';
-      hint.textContent = '再次点击确认';
-    }
+    const badge = elem ? el('span', 'ds-el-badge', elemNames[elem]) : null;
+    if (badge && elem) badge.dataset.element = elem;
     card.append(el('span', 'ds-upgrade-symbol', glyph, choice.kind === 'duo' && '双重机制'),
-      el('strong', '', badge || '', badge ? ' ' : '', name), hint);
-    if (rxHints.length > 0) card.append(el('span', 'ds-upgrade-rx', '可触发 ' + rxHints.map(r => r.name).join('　')));
+      el('strong', '', badge, badge ? ' ' : '', name), el('span', 'ds-upgrade-effect', effect));
+    if (preview?.reactions.length) card.append(el('span', 'ds-upgrade-rx', '编入后可触发 ' + preview.reactions.join('、')));
     cards.append(card);
   });
   const detail = column('upgrade-detail');
+  detail.dataset.scroll = 'upgrade-detail-' + offerId + '-' + generation + '-' + index;
   detail.setAttribute('aria-live', 'polite');
-  if (current.kind === 'duo') detail.append(duoDetails(ctx, current.id));
+  detail.tabIndex = 0;
+  if (!current) detail.append(note('点选卡片或按数字键 1 至 ' + choices.length + ' 查看详情，再用下方按钮确认。'));
+  else if (current.kind === 'duo') detail.append(duoDetails(ctx, current.id));
   else if (current.kind === 'expand') {
     const capacity = ctx.hud.links[current.chain]?.capacity;
     detail.append(note('第 ' + (current.chain + 1) + ' 链容量 ' + capacity + ' → ' + (capacity + 1) + ' 格，仅本局有效。'));
   } else if (current.kind === 'stat') {
     const value = ctx.hud.stats[current.stat];
-    detail.append(note(statName(current.stat) + '　' + value + ' → ' + (value + current.value)));
+    const purpose = { maxHp: '提高可承受的伤害', armor: '降低受到的直接伤害',
+      spellPower: '增强法术与仆从攻击', elementalMastery: '提高增幅与剧变反应伤害' };
+    detail.append(note(statName(current.stat) + '　' + compactNumber(value) + ' → ' + compactNumber(value + current.value)
+      + '。' + purpose[current.stat] + '。'));
   } else {
-    const { name, effect } = choiceContent(current);
-    const module = current.kind === 'module' ? MODULE_BY_ID[current.id] : undefined;
-    const requirement = module?.kind === 'summon' ? '占用 ' + module.cost + ' 编制'
-      : module?.kind === 'trigger' ? module.id === 'trig_cwdt' ? '需要首格' : module.id === 'trig_kill'
-        ? '击杀触发，需置于两法术之间' : '需置于两法术之间'
-      : module?.kind === 'modifier' ? '需要左侧法术' : '';
-    detail.append(note('获得' + name + '后，可暂停战斗并编入法阵。'), note(requirement ? effect + '　' + requirement : effect));
+    const { preview, name } = descriptions[index];
+    detail.append(el('p', '', preview!.detail), note(name + '先进入本局组件池，暂停编入后才生效。'));
   }
-  // Reroll and ban stay hidden until unlocked. Their standing explanations live in the accessible description.
   const meta = ctx.save?.permanent.meta;
   const canReroll = (meta?.reroll ?? 0) > 0 || ctx.hud.utility.rerolls > 0 || rerollsLeft > 0;
   const canBan = (meta?.ban ?? 0) > 0 || ctx.hud.utility.bans > 0 || bansLeft > 0;
-  const banReason = !bansLeft ? '本局禁用次数已用尽。' : current.kind !== 'module'
-    ? '只能禁用普通模块。' : '';
+  const starter = current?.kind === 'module' && current.id === 'core_ember';
+  const banReason = starter ? '余烬火球不可禁用' : !bansLeft ? '本局禁用次数已用尽' : current?.kind !== 'module'
+    ? '只能禁用普通模块' : '';
   const rerollReason = rerollsLeft ? '' : '本局重随次数已用尽';
-  const confirm = current.kind === 'expand' ? '扩展第 ' + (current.chain + 1) + ' 链'
-    : (current.kind === 'module' ? '获得' : '选择 ') + choiceContent(current).name;
+  const confirm = !current ? '请先选择' : current.kind === 'expand' ? '扩展第 ' + (current.chain + 1) + ' 链'
+    : (current.kind === 'module' ? '获得' : '选择 ') + descriptions[index].name;
   const reroll = canReroll ? button('重随 ' + rerollsLeft, () => ctx.send('reroll', payload), 'ds-secondary', rerollReason) : null;
   if (reroll && !rerollReason) reroll.setAttribute('aria-description', '重随保留双重机制。');
   const ban = canBan ? button('禁用 ' + bansLeft, () => ctx.send('ban', { ...payload, index }), 'ds-secondary', banReason) : null;
   if (ban && !banReason) ban.setAttribute('aria-description', '禁用后立即替换，本局不再抽到此模块。');
+  if (starter || (canBan && current && banReason)) detail.prepend(el('p', 'ds-warning', banReason));
   const locked = [!canReroll && '重随', !canBan && '禁用'].filter(Boolean);
+  const submit = key(button(confirm, choose, 'ds-primary', current ? '' : '先选中一张卡片'), 'choose');
+  submit.disabled = !current;
   return dialog('升级选择', 'upgrade',
     el('header', 'ds-dialog-head', el('h2', '', '升级选择'), el('span', 'ds-muted', '等级 ', offer.level,
       '　待选 ', offer.remainingLevelUps, ' 次'), skip), cards, detail,
     el('footer', 'ds-dialog-actions',
-      locked.length ? el('span', 'ds-muted', '在星图解锁' + locked.join('与')) : null, reroll, ban,
-      key(button(confirm, choose, 'ds-primary'), 'choose')));
+      locked.length ? el('span', 'ds-muted', '在星图解锁' + locked.join('与')) : null, reroll, ban, submit));
 }
 
 function stats(item: Item, level: number, carried: boolean) {
   return itemBonuses({ ...item, affixes: [...item.affixes] }, level, carried);
+}
+
+function gearValue(field: StatKey, value: number) {
+  return field === 'moveSpeed' ? value.toFixed(2) + ' 米/秒' : formatStat(field, value);
+}
+
+function gearDelta(field: StatKey, before: number, after: number) {
+  const scale = field === 'moveSpeed' ? 100 : AFFIX_POOL.some(a => a.stat === field && a.kind === 'ratio') ? 1000 : 1;
+  const displayed = (n: number) => Math.round((n + n * Number.EPSILON) * scale);
+  const delta = (displayed(after) - displayed(before)) / scale;
+  if (!delta && before !== after) return (after > before ? '增加不足 ' : '减少不足 ') + gearValue(field, 1 / scale);
+  return (delta > 0 ? '+' : '') + gearValue(field, delta);
 }
 
 function amounts(item: Item, level: number, carried: boolean, equipped?: Item, equippedCarried = false) {
@@ -292,11 +427,11 @@ function amounts(item: Item, level: number, carried: boolean, equipped?: Item, e
   list.append(el('div', '', '属性', el('span', '', '原值'), el('span', '', '本局'), current && el('span', '', '换装差')));
   const fields = new Set([...Object.keys(full), ...Object.keys(current ?? {})] as StatKey[]);
   for (const field of fields) {
-    const format = (n: number) => formatStat(field, n);
+    const format = (n: number) => gearValue(field, n);
     const delta = (projected[field] ?? 0) - (current?.[field] ?? 0);
     list.append(el('div', '', statName(field), el('span', '', format(full[field] ?? 0)),
       el('span', '', format(projected[field] ?? 0)), current && el('span', delta < 0 ? 'ds-danger' : 'ds-boon-ready',
-        (delta > 0 ? '+' : '') + format(delta))));
+        gearDelta(field, current[field] ?? 0, projected[field] ?? 0))));
   }
   return list;
 }
@@ -396,6 +531,7 @@ function petView(ctx: UIContext, picked: Set<string>) {
 interface BagSelection {
   uid?: string;
   ring?: EquipSlot;
+  candidateRing?: 'ring1' | 'ring2';
   open: boolean;
 }
 
@@ -414,7 +550,7 @@ function bagView(ctx: UIContext, state: BagSelection) {
   const escorted = (item: Item) => !!run?.escort?.uids.includes(item.uid);
   const replaceable = (item: Item) => !!offer?.replaceableUids.includes(item.uid) && !isSpecial(item.rarity)
     && !equipSlot(hud, item) && !item.locked && !escorted(item) && !isCarried(item);
-  const selected = items.find(i => state.uid === i.uid) ?? (full ? items.find(replaceable) : items[0]);
+  const selected = items.find(i => state.uid === i.uid) ?? (full ? undefined : items[0]);
   function itemRow(item: Item, slot?: EquipSlot) {
     const row = key(button('', () => {
       state.uid = item.uid;
@@ -429,14 +565,23 @@ function bagView(ctx: UIContext, state: BagSelection) {
     return row;
   }
   const wallet = run?.currency ?? hud.currency;
-  left.append(heading('本局易失货币'), note(
-    `金币 ${wallet.gold}　碎片 ${wallet.shards}　余烬 ${wallet.embers}　结晶 ${wallet.crystals}`));
   const available = items.filter(replaceable);
   if (offer) {
-    left.append(heading('待拾取'), el('p', '', label(offer.candidate)), heading('可换出装备'));
+    left.append(heading('待拾取　' + label(offer.candidate)), note('交换只改变行囊内容，不会穿戴新装备。'),
+      heading('放下哪件'), note('放下的装备会回到地面。'));
     if (!available.length) left.append(note('当前无可替换白绿蓝装备，请先脱下装备或解除锁定，或放弃本次拾取。'));
     available.forEach(item => left.append(itemRow(item)));
   }
+  const used = hud.bagUsed ?? hud.bagCount;
+  const pouch = raid?.protected.filter(entry => entry.reason === 'bag').length ?? 0;
+  const delivered = raid?.protected.filter(entry => entry.reason === 'escort').length ?? 0;
+  left.append(heading('行囊 ' + used + '/' + hud.bagCapacity + (used >= hud.bagCapacity
+    ? '　已满，拾取需交换' : '　剩 ' + (hud.bagCapacity - used) + ' 格')),
+    note(`占格　易失装备 ${hud.volatileCount} 件，魂绑 ${soul.length} 件。穿戴不腾格。`),
+    note(`不占格　携入 ${carried.length} 件，安全袋 ${pouch} 件，已护送 ${delivered} 件。`),
+    heading('阵亡失去的货币'), note(
+      `金币 ${wallet.gold}　碎片 ${wallet.shards}　余烬 ${wallet.embers}　结晶 ${wallet.crystals}`),
+    pickupHistory(hud));
   left.append(heading('已穿戴'));
   const slots = el('div', 'ds-pack-slots');
   for (const slot of EQUIP_SLOTS) {
@@ -446,8 +591,8 @@ function bagView(ctx: UIContext, state: BagSelection) {
   left.append(slots, heading('携入保留位'));
   if (!carried.length) left.append(note('本局未携入装备。'));
   carried.forEach(item => left.append(itemRow(item)));
-  left.append(heading('战利品行囊　' + hud.bagCount + '/' + hud.bagCapacity));
-  if (!hud.bagCount) left.append(note('行囊空置，击败敌人或开启宝箱可自动拾取战利品。'));
+  left.append(heading('战利品装备'));
+  if (!used) left.append(note('行囊空置，击败敌人或开启宝箱可自动拾取战利品。'));
   else if (!run) left.append(note('正在读取行囊物品。'));
   [...soul, ...(run?.items ?? [])].filter(i => !replaceable(i)).forEach(item => left.append(itemRow(item)));
   const world = ctx.world;
@@ -466,7 +611,7 @@ function bagView(ctx: UIContext, state: BagSelection) {
     const candidate = offer.candidate;
     right.append(heading('待拾取　' + itemName(candidate)), note(isSpecial(candidate.rarity)
       ? '拾取后永久魂绑，成功撤离前回收仅得一成。' : '拾取后占用一格，阵亡时失去。'));
-    if (selected && replaceable(selected)) right.append(note('换出的' + itemName(selected) + '将回到地面，不再随身保留。'));
+    if (selected && replaceable(selected)) right.append(el('p', 'ds-warning', '放下' + label(selected) + '，原件回到地面。'));
     const replacing = !!selected && replaceable(selected);
     const decline = button('放弃拾取', () => ctx.send('decline', { uid: candidate.uid }), 'ds-quiet');
     const swap = button('交换装备', () => {
@@ -480,22 +625,33 @@ function bagView(ctx: UIContext, state: BagSelection) {
           '拾取后永久魂绑，未撤出时回收仅得一成。'],
       });
     }, 'ds-primary', replacing ? '' : '请选择一件可换出的装备');
-    autofocus(replacing ? swap : decline);
     footer.append(decline, swap);
-    right.append(amounts(candidate, hud.level, false, selected && replaceable(selected) ? selected : undefined));
+    const target = candidate.slot === 'ring' ? state.candidateRing ?? (hud.equipped.ring1 ? 'ring2' : 'ring1') : candidate.slot;
+    const worn = items.find(i => hud.equipped[target] === i.uid);
+    right.append(heading('穿戴预览　' + slotName(target)),
+      note(worn ? '与已穿戴的' + label(worn) + '比较，仅在穿戴后生效。' : '此槽空置，拾取后需另行穿戴。'));
+    if (candidate.slot === 'ring') right.append(segments(['戒一', '戒二'], target === 'ring1' ? 0 : 1, i => {
+      state.candidateRing = i ? 'ring2' : 'ring1';
+      ctx.refresh();
+    }));
+    right.append(amounts(candidate, hud.level, false, worn, !!worn && isCarried(worn)));
   }
   if (selected) {
     const slot = equipSlot(hud, selected);
     const target = slot ?? (selected.slot === 'ring' ? state.ring ?? (hud.equipped.ring1 ? 'ring2' : 'ring1') : selected.slot);
     const current = items.find(i => hud.equipped[target] === i.uid);
     const special = LEGENDARIES.find(l => l.id === selected.legendaryId);
-    right.append(heading(label(selected)), itemFlags(selected), note('物品等级 ' + selected.iLvl +
+    right.append(heading((offer && replaceable(selected) ? '准备放下　' : '') + label(selected)), itemFlags(selected), note('物品等级 ' + selected.iLvl +
       (isCarried(selected) ? '　携入保留' : isSpecial(selected.rarity) ? '　阵亡保留' : '　阵亡失去')));
-    if (special) right.append(el('p', '', special.description));
+    if (special) right.append(el('p', '', special.id === 'leg_triune'
+      ? '3 秒内用三种不同元素依次附着同一目标，如水、冰、火。第三种引发三元天灾，清除旧附着和记录，不再触发二元反应。环境酸雨不计。'
+      : special.id === 'leg_froststep' ? '闪现起点和终点各留一道冰影，4 秒内各复刻 3 次第一链的余烬火球，伤害为 65%。最多保留 4 道。'
+        : special.description));
+    if (!isCarried(selected) && !isSpecial(selected.rarity)) right.append(note('锁定可防回收和换出，阵亡仍会失去。'));
     if (!slot && slotFor(target) === 'ring') right.append(segments(['戒一', '戒二'], target === 'ring1' ? 0 : 1,
       i => { state.ring = i ? 'ring2' : 'ring1'; ctx.refresh(); }));
-    if (current && !slot) right.append(note('与' + itemName(current) + '比较'));
-    right.append(amounts(selected, hud.level, isCarried(selected), !slot ? current : undefined, !!current && isCarried(current)));
+    if (current && !slot && !offer) right.append(note('与已穿戴的' + itemName(current) + '比较'));
+    right.append(amounts(selected, hud.level, isCarried(selected), !slot && !offer ? current : undefined, !!current && isCarried(current)));
     if (escorted(selected)) right.append(note('护送期间原格已锁定。'));
     else {
       const controls = el('div', 'ds-gear-actions');
@@ -530,6 +686,19 @@ export function recapAchievementLines(recap?: RaidRecap) {
   return recap?.newlyEarnedAchievements.map(({ name, embers }) => `${name}　+${embers} 余烬`) ?? [];
 }
 
+// Session-only fields are deliberately absent from old receipts and interrupted raids.
+type LiveRecap = RaidRecap & Partial<{
+  reactions: number; peakReaction: number; allBossesDefeated: readonly number[];
+  recentDamage: readonly { source: string; amount: number }[]; damageWindowSeconds: number;
+}>;
+
+export function resultItemSummary(item: Item) {
+  const values = stats(item, 1, false);
+  const keys = item.affixes.length ? item.affixes.map(a => a.stat) : Object.keys(item.baseStats) as StatKey[];
+  return ['物品等级 ' + item.iLvl, ...keys.slice(0, 2).map(field =>
+    statName(field) + ' +' + gearValue(field, values[field] ?? 0))].join('　');
+}
+
 function settlement(ctx: UIContext, recent?: RecentRaid) {
   const { save, hud } = ctx;
   const receipt = save?.lastSettlement;
@@ -542,12 +711,13 @@ function settlement(ctx: UIContext, recent?: RecentRaid) {
   const previous = recent;
   const raid = previous?.save?.activeRaid;
   const run = previous?.run;
+  const recap = receipt.recap ?? hud.lastRecap;
+  const live: LiveRecap | undefined = hud.lastRecap;
   const header = el('header', 'ds-dialog-head', el('h2', '', title), el('span', 'ds-muted',
     ARENAS[receipt.arena].name, '　', tierName(receipt.torment),
-    previous && '　' + clock(previous.elapsed) + '　击杀 ' + previous.kills));
+    (recap || previous) && '　' + clock(recap?.durationSeconds ?? previous!.elapsed) + '　击杀 ' + (recap?.kills ?? previous!.kills)));
   const left = column('settlement-summary');
   const right = column('settlement-gear');
-  const recap = receipt.recap ?? hud.lastRecap;
   const earned = recapAchievementLines(recap);
   const journalReady = save.permanent.achievements.earned.some(id => !save.permanent.achievements.claimed.includes(id));
   const returned = new Set(receipt.returned);
@@ -577,16 +747,27 @@ function settlement(ctx: UIContext, recent?: RecentRaid) {
   } else {
     if (lost.size || receipt.outcome !== 'interrupted') left.append(note('失去装备 ' + lost.size + ' 件。'));
     for (const item of run?.items ?? []) if (lost.has(item.uid)) {
-      left.append(el('p', '', label(item), run?.escort?.uids.includes(item.uid) && '　护送未完成'));
+      left.append(el('p', '', label(item), run?.escort?.uids.includes(item.uid) && '　护送未完成',
+        el('span', 'ds-result-affix ds-muted', resultItemSummary(item))));
     }
     left.append(note('未完成的护送与战果不保留，圣所原有资产不受影响。'));
   }
-  // 03 order: currency, progress, then the recap, then the journal reminder. Zero values are noise.
+  if (live?.reactions !== undefined && live.allBossesDefeated) {
+    const names = live.allBossesDefeated.map(n => BOSS_DEFS[BOSS_ORDER[n - 1]]?.name).filter(Boolean);
+    left.append(heading('本局战果'), el('p', '', '元素反应 ', live.reactions, ' 次',
+      live.peakReaction ? '　最高反应伤害 ' + Math.round(live.peakReaction) : ''),
+      el('p', '', '击败首领　', names.join('、') || '无'));
+  }
   if (receipt.outcome === 'death' && recap) {
     const toWindow = Math.max(0, Math.ceil(recap.secondsToFirstWindow));
     left.append(heading('阵亡回顾'));
     if (toWindow > 0) left.append(note('距首次撤离窗 ' + toWindow + ' 秒'));
     left.append(note('致死来源　' + (recap.causeOfDeath ?? '未知')));
+    if (live?.recentDamage?.length && live.damageWindowSeconds) {
+      left.append(heading('阵亡前 ' + live.damageWindowSeconds + ' 秒主要伤害来源'));
+      for (const hit of live.recentDamage) left.append(el('p', 'ds-recap-damage', hit.source,
+        el('strong', '', '损失 ', Math.round(hit.amount), ' 生命')));
+    }
     if (recap.unslottedModules > 0) {
       left.append(note('未编入组件 ' + recap.unslottedModules + ' 个。升级获得的组件可在暂停后编入法阵'));
     }
@@ -601,13 +782,15 @@ function settlement(ctx: UIContext, recent?: RecentRaid) {
     const source = original.has(item.uid) ? '携入返还' : reason === 'bag' ? '安全袋保留'
       : reason === 'escort' ? '护送完成' : reason === 'soul' ? '魂绑保留' : '';
     right.append(el('div', 'ds-returned-gear',
-      el('strong', '', label(item)), source && el('span', 'ds-muted', source),
+      el('strong', '', label(item)), el('span', isSpecial(item.rarity) ? 'ds-boon-ready' : 'ds-muted',
+        isSpecial(item.rarity) ? '可携入' : '仅留仓'), source && el('span', 'ds-muted', source),
+      el('span', 'ds-result-affix ds-muted', resultItemSummary(item)),
       itemFlags(item), restored(item) && el('span', 'ds-boon-ready', '已恢复全额价值'),
       pending.has(item.uid) && el('span', 'ds-warning', '待领')));
   }
   if (returnedItems.some(item => item.unextracted)) right.append(note('携带本件成功撤离后可全额回收'));
   if (pending.size) right.append(el('p', 'ds-warning', '仓库已满，待领 ', pending.size, ' 件。请先在熔炉整理。'));
-  const footer = el('footer', 'ds-dialog-actions', autofocus(key(button('返回圣所', () => ctx.send('return'), 'ds-primary'), 'return')));
+  const footer = el('footer', 'ds-dialog-actions', key(button('返回圣所', () => ctx.send('return'), 'ds-primary'), 'return'));
   const body = el('div', 'ds-dialog-body' + (success ? '' : ' ds-retained-first'), left, right, footer);
   body.dataset.scroll = 'settlement';
   return dialog(title, 'result', header, body);
@@ -681,18 +864,12 @@ function settingsView(ctx: UIContext, draft: GameSettings, close: () => void, tr
       button('应用设置', () => ctx.send('settings', { settings: { ...draft } }, undefined, () => { track(); close(); }), 'ds-primary')));
 }
 
-const offElement = (id: ModuleId) => {
-  const def = MODULE_BY_ID[id];
-  return def.kind === 'core' && ['ice', 'water', 'lightning'].includes(def.damageType);
-};
-
 export class CombatModals {
   private tab: Tab = 'links';
   private continueDraft = false;
   private acquiredInRaid?: string;
   /** Raids that already showed the arrangement prompt. Later modules rely on the HUD badge. */
   private readonly promptedRaids = new Set<string>();
-  private offerShownAt = 0;
   private restorePreview?: () => void;
 
   get activeTab(): Tab { return this.tab; }
@@ -719,7 +896,7 @@ export class CombatModals {
   private draft?: GameSettings;
   private gear: BagSelection = { open: false };
   private readonly picked = new Set<string>();
-  private selected = 0;
+  private selected = -1;
   private offerKey = '';
   private session = '';
   private previousPhase?: HudSnapshot['phase'];
@@ -764,19 +941,26 @@ export class CombatModals {
     if (!skip) return null;
     let prompt: string;
     if (phase === 'sanctuary') {
-      prompt = tutorial.step === 1 ? sanctuaryTab === 0 ? '确认默认出装，点击出征' : '切换到出征页，点击出征'
+      prompt = tutorial.step === 1 ? sanctuaryTab === 0 ? '首局可空装出征，余烬火球自动攻击' : '切换到出征页，点击出征'
         : tutorial.step === 5 ? '打开熔炉与星图，了解带回资源的用途' : '再次出征，继续完成引导';
     } else if (tutorial.step <= 2) {
       prompt = matchMedia('(pointer: coarse)').matches ? '左半屏拖动移动，点闪现，自动施法击敌'
         : 'WASD 移动，空格闪现，自动施法击敌';
     } else if (tutorial.step >= 4) {
-      prompt = portal?.active ? '进入光圈并留在圈内完成撤离' : '撤离窗开启前，先清理敌人';
+      prompt = portal?.active ? portal.canFinish === false ? '本窗时间不足，准备下一窗'
+        : '进入光圈并留在圈内完成撤离' : '撤离窗开启前，先清理敌人';
     } else if ((ctx.run?.progress.reactions ?? 0) > 0) prompt = '暂停并打开法阵页，查看本局连携';
-    else if (ctx.hud.links.some(link => link.slots.some(module => offElement(module.id)))) {
-      prompt = '让不同元素命中同一敌人';
-    } else {
-      const inPool = ctx.run?.pool.some(module => offElement(module.id));
-      prompt = inPool ? '暂停战斗，将新法术编入空链' : '升级时寻找冰、水或雷法术';
+    else {
+      const links = ctx.hud.links.map(link => ({ ...link, slots: [...link.slots] }));
+      const present = new Set(reachableElements(compileLinks(links, equippedRules(ctx))).values());
+      present.delete(null);
+      const inPool = links.some(link => !link.slots.length) && ctx.run?.pool.some(module => {
+        const def = MODULE_BY_ID[module.id];
+        const element = elementOfModule(module.id);
+        return (def.kind === 'core' || def.kind === 'summon') && element && !present.has(element);
+      });
+      prompt = present.size > 1 ? '让不同元素命中同一敌人'
+        : inPool ? '暂停战斗，将新法术编入空链' : '用不同元素的法术搭配反应，可升级或拾取';
     }
     const bar = el('aside', 'ds-tutorial ds-tutorial-' + phase,
       el('span', '', prompt), skip);
@@ -827,7 +1011,7 @@ export class CombatModals {
     if (paused && this.continueDraft) {
       const blocked = ctx.spells.resumeBlock(ctx);
       return smallDialog('法阵尚未生效', blocked ?? '保存法阵后继续，或放弃本次修改。',
-        key(button('返回编排', () => { this.continueDraft = false; this.setTab('links'); ctx.refresh(); }, 'ds-quiet'), 'keep-draft'),
+        key(button('返回法阵确认', () => { this.continueDraft = false; this.setTab('links'); ctx.refresh(); }, 'ds-quiet'), 'keep-draft'),
         button('放弃修改并继续', () => {
           ctx.send('resume', {}, undefined, () => { ctx.spells.discard(ctx); this.continueDraft = false; });
         }, 'ds-secondary'),
@@ -853,11 +1037,10 @@ export class CombatModals {
     if (phase === 'result') return settlement(ctx, this.recent);
     if (phase === 'levelUp') {
       const offer = hud.levelUpOffer;
-      const identity = JSON.stringify([raidId, offer?.offerId, offer?.generation]);
-      if (this.offerKey !== identity || !offer?.choices[this.selected]) this.selected = 0;
-      if (this.offerKey !== identity) this.offerShownAt = performance.now();
+      const identity = JSON.stringify([hud.sessionId, raidId, offer?.offerId, offer?.generation, offer?.level]);
+      if (this.offerKey !== identity || !offer?.choices[this.selected]) this.selected = -1;
       this.offerKey = identity;
-      return levelUp(ctx, this.selected, this.offerShownAt, i => { this.selected = i; ctx.refresh(); },
+      return levelUp(ctx, this.selected, i => { this.selected = i; ctx.refresh(); },
         () => {
           // Prompt only for the first module of a raid. Later ones rely on the HUD badge.
           if (!raidId || this.promptedRaids.has(raidId)) return;
@@ -893,9 +1076,13 @@ export class CombatModals {
     const footer = 'footer' in view && view.footer instanceof HTMLElement ? view.footer : el('footer', 'ds-dialog-actions');
     if (!footer.childElementCount) {
       const summary = el('span', 'ds-muted', tierName(hud.torment), '　击杀 ', hud.kills, '　生存 ', clock(hud.elapsedSeconds));
-      footer.append(summary, full
-        ? button('查看待拾取', () => { this.tab = 'bag'; this.gear.open = true; ctx.refresh(); }, 'ds-secondary')
-        : autofocus(key(button('继续', ctx.resume, 'ds-primary'), 'resume')));
+      if (full) footer.append(summary, button('查看待拾取', () => {
+        this.tab = 'bag'; this.gear.open = true; ctx.refresh();
+      }, 'ds-secondary'));
+      else if (ctx.spells.hasDraft(ctx)) footer.append(
+        button('放弃修改', () => { ctx.spells.discard(ctx); ctx.refresh(); }, 'ds-quiet'),
+        key(button('返回法阵确认', () => { this.setTab('links'); ctx.refresh(); }, 'ds-primary'), 'review-links'));
+      else footer.append(summary, autofocus(key(button('继续', ctx.resume, 'ds-primary'), 'resume')));
     }
     const body = el('div', 'ds-dialog-body ds-paused-' + this.tab, left, right, footer);
     body.dataset.scroll = 'paused-' + this.tab;

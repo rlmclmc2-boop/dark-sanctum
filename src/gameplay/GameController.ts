@@ -1,5 +1,5 @@
 import {
-  authorizeCommand, bagUsed, createFreshSave, computeStats, ensure, FixedStepClock, RecentRequestIds, raidRecap, startRaid, unslottedModules, xpNext,
+  authorizeCommand, createFreshSave, computeStats, ensure, FixedStepClock, RecentRequestIds, raidRecap, startRaid, unslottedModules, xpNext,
   type AuthorizationState, type RaidEquipmentAction, type SanctuaryRequest,
 } from '../systems';
 import { ARENAS, ENEMY_DEFS, isSpecial } from '../data';
@@ -39,17 +39,6 @@ const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
 function cloneLinks(links: readonly SpellLink[]): SpellLink[] {
   return links.map(l => ({ capacity: l.capacity, slots: l.slots.map(s => ({ uid: s.uid, id: s.id })) }));
 }
-function cloneRecap(recap: RaidRecap | undefined): RaidRecap | undefined {
-  if (!recap) return undefined;
-  return {
-    durationSeconds: recap.durationSeconds,
-    kills: recap.kills,
-    causeOfDeath: recap.causeOfDeath,
-    secondsToFirstWindow: recap.secondsToFirstWindow,
-    unslottedModules: recap.unslottedModules,
-    newlyEarnedAchievements: recap.newlyEarnedAchievements.map(a => ({ id: a.id, name: a.name, embers: a.embers })),
-  };
-}
 
 /** Single writer. Receipt projections never contain an entity or a live storage witness. */
 export class GameController implements GameCommandDispatch {
@@ -74,7 +63,7 @@ export class GameController implements GameCommandDispatch {
   private releasing?: Promise<void>;
   private readonly notices: Notice[] = [];
   private lastHudTime = -Infinity;
-  private recap?: { raidId: string; value: RaidRecap };
+  private recap?: { raidId: string; value: RaidRecap & ReturnType<RaidSession['combatRecap']> };
   private frameTime = 0;
   private needsView = true;
   private lastFrame?: number;
@@ -238,7 +227,7 @@ export class GameController implements GameCommandDispatch {
         return this.write(this.store.commit(departure.save, revision, id), () => {
           this.clock = new FixedStepClock();
           this.fraction = 0;
-          this.raid = new RaidSession(this.save!, departure.run, this.tutorial, this.options.engine);
+          this.raid = new RaidSession(this.save!, departure.run, this.tutorial, this.options.engine, this.sessionId);
           this.options.engine?.setSession?.(departure.run.raidId);
           const { arena, petId } = this.save!.activeRaid!;
           const assets = ['hero-4', petId, ...ARENAS[arena].pool.map(id => ENEMY_DEFS[id].assetId)];
@@ -269,7 +258,7 @@ export class GameController implements GameCommandDispatch {
         this.afterChoice();
         break;
       case 'abandon': return this.settle('abandoned');
-      case 'choose': raid.choose(p.index as number); this.afterChoice(); break;
+      case 'choose': raid.choose(p.index as number, id); this.afterChoice(); break;
       case 'ban': case 'reroll': raid.roll(kind, p.index as number); break;
       case 'equip': case 'unequip':
         raid.equipment(this.authorization(kind), { ...p, kind } as RaidEquipmentAction);
@@ -286,7 +275,7 @@ export class GameController implements GameCommandDispatch {
         return this.protect(id, () => kind === 'bagStore'
           ? this.store.storeInAlpacaBag(run.raidId, p.uid as string, id)
           : this.store.takeFromAlpacaBag(run.raidId, p.uid as string, id), () => {
-            if (raid.loot.candidate && bagUsed(this.save!.activeRaid!, raid.run) < raid.stats.utility.bagCapacity) {
+            if (raid.loot.candidate && !this.full()) {
               raid.loot.candidate = undefined;
               this.transition('paused');
             }
@@ -309,7 +298,7 @@ export class GameController implements GameCommandDispatch {
 
   private afterChoice() {
     const raid = this.raid!;
-    if (raid.run.pendingChoices.length) {
+    if (raid.run.pendingChoices.length && !raid.defendingPortal) {
       const newOffer = !raid.offer;
       if (newOffer) raid.roll();
       this.transition('levelUp');
@@ -363,25 +352,27 @@ export class GameController implements GameCommandDispatch {
     });
   }
 
-  private equipmentPickup(drop: ItemDrop, id: string, replaceUid?: string, after = () => {}) {
+  private equipmentPickup(drop: ItemDrop, requestId?: string, replaceUid?: string, after = () => {}) {
     const raid = this.raid!;
     if (!isSpecial(drop.item.rarity)) {
       raid.run = raid.loot.acceptOrdinary(this.save!, raid.run, drop, replaceUid);
+      raid.equipmentAcquired(drop.item, 'volatile', !!replaceUid, requestId);
       after();
       return true;
     }
+    const id = requestId ?? this.id();
     this.pickup = drop;
     try {
       return this.protect(id, () => this.store.recordProtectedPickup(raid.run.raidId, drop.uid, id, replaceUid), () => {
         raid.loot.confirm(drop, this.store.confirmedProtection?.displaced);
-        this.notice('已魂绑 本件尚未撤出');
+        raid.equipmentAcquired(drop.item, 'soul', !!replaceUid, id);
         after();
       });
     } finally { this.pickup = undefined; }
   }
 
   private full() {
-    return bagUsed(this.save!.activeRaid!, this.raid!.run) >= this.raid!.stats.utility.bagCapacity;
+    return this.raid!.bagUsed >= this.raid!.stats.utility.bagCapacity;
   }
 
   private settle(outcome: 'extracted' | 'death' | 'abandoned') {
@@ -392,7 +383,7 @@ export class GameController implements GameCommandDispatch {
     const result = this.store.commitRaidSettlement(raid.run.raidId, outcome, outcome === 'abandoned');
     return this.write(!!result, () => {
       const recap = raidRecap(before, this.save!, raid.run);
-      if (recap) this.recap = { raidId: raid.run.raidId, value: recap };
+      if (recap) this.recap = { raidId: raid.run.raidId, value: { ...recap, ...raid.combatRecap() } };
       if (this.save!.lastSettlement?.outcome === 'extracted') this.tutorial.record('extract');
       this.options.engine?.setSession?.(this.sessionId);
       this.raid = undefined;
@@ -420,18 +411,16 @@ export class GameController implements GameCommandDispatch {
   private collect(drops: GroundDrop[]) {
     const raid = this.raid!;
     for (const [index, drop] of drops.entries()) {
-      if (drop.kind !== 'equipment') raid.collectLoose(drop);
-      else if (this.full()) raid.loot.candidate ??= drop;
-      else if (isSpecial(drop.item.rarity)) {
-        const ok = this.equipmentPickup(drop, this.id());
-        if (!ok) {
-          this.continueTick(() => this.collect(drops.slice(index + 1)));
-          return;
-        }
-      } else raid.run = raid.loot.acceptOrdinary(this.save!, raid.run, drop);
+      if (drop.kind !== 'equipment') {
+        if (raid.collectLoose(drop) && drop.kind === 'module') this.needsView = true;
+      } else if (this.full()) raid.loot.candidate ??= drop;
+      else if (!this.equipmentPickup(drop)) {
+        this.continueTick(() => this.collect(drops.slice(index + 1)));
+        return;
+      }
     }
     const pet = raid.loot.petContact(raid.player.positionXZ, this.save!, raid.run, raid.stats.utility, raid.bodyYaw);
-    if (pet?.kind === 'equipment') raid.run = raid.loot.acceptOrdinary(this.save!, raid.run, pet);
+    if (pet?.kind === 'equipment') this.equipmentPickup(pet);
     else if (pet) raid.collectLoose(pet);
     if (raid.run.escort?.dueTick === raid.run.tick) {
       const id = this.id();
@@ -457,7 +446,7 @@ export class GameController implements GameCommandDispatch {
   private finishTick() {
     const raid = this.raid!;
     if (raid.advancePortal()) this.automatic(this.settle('extracted'));
-    else if (raid.run.pendingChoices.length || raid.loot.candidate) this.afterChoice();
+    else if (raid.loot.candidate || (raid.run.pendingChoices.length && !raid.defendingPortal)) this.afterChoice();
   }
 
   visit(page: TutorialVisit) {
@@ -495,7 +484,7 @@ export class GameController implements GameCommandDispatch {
 
   private get lastRecap() {
     const receipt = this.save?.lastSettlement;
-    return receipt?.recap ?? (this.recap?.raidId === receipt?.raidId ? this.recap?.value : undefined);
+    return this.recap && this.recap.raidId === receipt?.raidId ? this.recap.value : receipt?.recap;
   }
 
   readView(): View {
@@ -524,6 +513,7 @@ export class GameController implements GameCommandDispatch {
       equipment: p.stash.filter(i => Object.values(equipped).includes(i.uid)), bringIn: new Set(Object.values(equipped)) });
     const tick = run?.tick ?? 0;
     const result = this.state === 'result' ? save.lastSettlement : null;
+    const used = raid?.bagUsed ?? 0;
     const unslotted = !run || run.pool.length === 0
       ? { count: 0, categories: { core: 0, summon: 0, trigger: 0, modifier: 0 } }
       : unslottedModules(run);
@@ -536,10 +526,10 @@ export class GameController implements GameCommandDispatch {
       tutorial: { ...save.tutorial, stepsDone: [...save.tutorial.stepsDone] },
       unslottedPoolCount: unslotted.count, unslottedCategories: unslotted.categories,
       blinkRejectedTick: raid?.blinkRejectedTick, blinkRejectReason: raid?.blinkRejectReason,
-      lastRecap: cloneRecap(this.lastRecap),
+      lastRecap: this.lastRecap && structuredClone(this.lastRecap),
       cooldowns: raid?.cooldowns ?? [], arena: active?.arena ?? result?.arena ?? 'crypt',
       torment: active?.torment ?? result?.torment ?? 1, kills: run?.progress.kills ?? 0, elapsedSeconds: tick / 60,
-      bagCount: active && run ? bagUsed(active, run) : 0, bagCapacity: stats.utility.bagCapacity,
+      bagCount: used, bagUsed: used, bagCapacity: stats.utility.bagCapacity, pickupFeed: raid?.pickupFeed,
       volatileCount: run?.items.length ?? 0, protectedCount: active?.protected.length ?? 0,
       minionCount: raid?.vm.minions.used ?? 0, minionCap: stats.combat.maxMinions,
       bossHud: raid?.horde.bossHud() ?? null, portal: raid?.portalView ?? null,

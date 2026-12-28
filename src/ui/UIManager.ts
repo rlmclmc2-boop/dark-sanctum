@@ -1,5 +1,5 @@
 import type {
-  Command, CommandKind, DeepReadonly, FloatingTextEvent, GameCommandDispatch, HudSnapshot,
+  Command, CommandKind, DeepReadonly, EquipmentItem, FloatingTextEvent, GameCommandDispatch, HudSnapshot,
   Receipt, SaveDataV2, VolatileRaid, WorldSnapshot,
 } from '../types/game';
 import { isSpecial } from '../data';
@@ -49,6 +49,19 @@ const accepted: Partial<Record<CommandKind, string>> = {
 const controls = 'button:not(:disabled),select:not(:disabled),input:not(:disabled),[tabindex="0"]';
 const scrollables = '[data-scroll],.ds-work,.ds-pair,.ds-scroll,.ds-summary';
 const stale = '状态已变更，请重新确认';
+
+export function blockCombatActivation(phase: HudSnapshot['phase'] | undefined, key: string, sinceResult: number) {
+  if (key !== ' ' && key !== 'Enter') return false;
+  return (phase === 'levelUp' && key === ' ') ||
+    ((phase === 'result' || phase === 'sanctuary') && sinceResult < 600);
+}
+
+export function salvageWarning(uids: unknown, stash: readonly DeepReadonly<EquipmentItem>[]) {
+  if (!Array.isArray(uids)) return '';
+  const requested = new Set(uids);
+  const enhanced = stash.filter(item => requested.has(item.uid) && item.rank > 0);
+  return enhanced.length ? `将永久销毁 ${enhanced.length} 件已强化装备，最高 +${Math.max(...enhanced.map(i => i.rank))}。强化金币不返还。` : '';
+}
 
 const hasBadNoticeChar = (text: string) => {
   if (/[a-zA-Z]{4,}|_/.test(text)) return true;
@@ -116,6 +129,7 @@ export class UIManager {
   private watcher?: { destroy(): void };
   private lastVisit = '';
   private lastOffer = '';
+  private resultBoundary = -Infinity;
   private landing = false;
   /** Deploy tab with no dialog or confirmation on top. Mobile portrait is checked live, see below. */
   private stageOpen = false;
@@ -144,6 +158,7 @@ export class UIManager {
     this.toast.setAttribute('aria-atomic', 'true');
     const opts = { signal: this.abort.signal, capture: true };
     window.addEventListener('keydown', this.keydown, opts);
+    window.addEventListener('keyup', this.guardActivation, opts);
     window.addEventListener('popstate', this.back, opts);
     this.root.addEventListener('click', event => {
       const target = event.target;
@@ -186,6 +201,7 @@ export class UIManager {
       this.dismiss();
     }
     if (changed) {
+      this.resultBoundary = -Infinity;
       this.seen.clear();
       this.dismiss();
       this.cancel();
@@ -199,7 +215,10 @@ export class UIManager {
       this.lastVisit = '';
       this.landing = false;
     }
-    if (prev?.phase === 'result' && hud.phase === 'sanctuary') this.landing = true;
+    if (prev?.phase === 'result' && hud.phase === 'sanctuary') {
+      this.landing = true;
+      this.resultBoundary = performance.now();
+    }
     else if (hud.phase !== 'sanctuary') this.landing = false;
     if (changed || hud.raidId !== prev?.raidId || world === null) this.world = undefined;
     if (world) this.world = world;
@@ -237,20 +256,28 @@ export class UIManager {
       hud.tutorial.active, hud.tutorial.skipped, hud.tutorial.completed, hud.tutorial.step, !!hud.bossHud, hud.unslottedPoolCount,
       hud.levelUpOffer?.offerId, hud.levelUpOffer?.generation, hud.fullBagOffer?.candidate.uid,
       hud.recoveryState?.mode, hud.recoveryState?.canRecover, hud.recoveryState?.canCreate, hud.readOnlyReason,
-      this.waitingRevision, hud.tutorial.active && !!hud.portal?.active].join('|');
+      this.waitingRevision, hud.tutorial.active && !!hud.portal?.active,
+      hud.tutorial.active && hud.portal?.canFinish].join('|');
     if (this.signature !== sig) {
       this.signature = sig;
       this.refresh();
     }
     if (land && save) this.focusLanding();
-    for (const event of hud.toastQueue) {
-      if (this.seen.has(event.id)) continue;
-      this.seen.add(event.id);
-      if (this.seen.size > 128) this.seen.delete(this.seen.values().next().value!);
-      this.report(notice(event.message, event.persistent ? '操作未完成，请重试' : '状态已更新'), event.persistent);
-    }
+    this.publishNotices();
     this.overlay?.update(hud, world, save?.settings);
     if (!view && needsView && !this.reading.hidden && this.waitingRevision === undefined) this.send('inspect');
+  }
+
+  /** Pickup batches have their own lifetime in the HUD. Only consume toasts actually displayed here. */
+  private publishNotices() {
+    const waiting = this.snapshot?.toastQueue.filter(event => !this.seen.has(event.id));
+    if (!waiting?.length) return;
+    const urgent = waiting.some(event => event.persistent);
+    if (!this.toast.hidden && (!urgent || this.toast.getAttribute('role') === 'alert')) return;
+    const batch = waiting.filter(event => event.persistent === urgent);
+    this.report(batch.map(e => notice(e.message, urgent ? '操作未完成，请重试' : '状态已更新')).join('　'), urgent);
+    for (const event of batch) this.seen.add(event.id);
+    while (this.seen.size > 128) this.seen.delete(this.seen.values().next().value!);
   }
 
   private readonly refresh = () => {
@@ -290,6 +317,7 @@ export class UIManager {
     this.stageOpen = !!shell && !dialog && !this.pending && this.sanctuary.preview?.tab === 'deploy';
     const panel = dialog?.querySelector<HTMLElement>('[role=dialog]');
     const label = panel?.getAttribute('aria-label');
+    if (hud.phase === 'result' && label && label !== oldDialog) this.resultBoundary = performance.now();
     const drawerSource = shell?.querySelector<HTMLElement>('.has-drawer [data-source=true]');
     restore(oldDialog === label);
     if (drawerSource && drawerSource.dataset.key !== wasDrawer?.getAttribute('data-key')) {
@@ -313,7 +341,7 @@ export class UIManager {
     this.reportVisit(hud, shell, dialog);
   };
 
-  /** A new level-up offer reuses the dialog label, but its selected card still deserves focus. */
+  /** Each new offer returns focus to the dialog, never to a selection from the prior level. */
   private freshOffer(hud: HudSnapshot) {
     const offer = hud.phase === 'levelUp' && hud.levelUpOffer
       ? hud.sessionId + '|' + hud.levelUpOffer.offerId + '|' + hud.levelUpOffer.generation : '';
@@ -342,12 +370,12 @@ export class UIManager {
     this.options.visit?.(page);
   }
 
-  /** After the single return button, land focus on the next useful action. */
+  /** A carried activation must not start another raid on the landing page. */
   private focusLanding() {
     if (this.pending || this.content.querySelector('[role=dialog]')) return;
     const claim = this.sanctuary.activeTab === 2
       ? this.content.querySelector<HTMLElement>('[data-key^="pending-"]:not([aria-disabled=true])') : null;
-    (claim ?? this.content.querySelector<HTMLElement>('[data-key=sanctuary-action]'))?.focus({ preventScroll: true });
+    (claim ?? this.content.querySelector<HTMLElement>('[aria-current=page]'))?.focus({ preventScroll: true });
   }
 
   private matches(pending: Pending) {
@@ -390,13 +418,20 @@ export class UIManager {
       if (!valid) this.report(stale, true);
       else this.dispatch(pending.command, pending.accept);
     }, 'ds-primary');
-    const info = el('div', 'ds-scroll', ...lines.map(line => el('p', '', line)));
+    const warning = pending.command.kind === 'salvage'
+      ? salvageWarning(pending.command.payload.uids, this.view.save?.permanent.stash ?? []) : '';
+    const info = el('div', 'ds-scroll', ...lines
+      .filter(line => !(warning && line.includes('件强化装备') && line.includes('不返还')))
+      .map(line => el('p', '', line)));
     info.id = 'ds-quote';
-    const dialog = el('section', 'ds-confirm', el('h2', '', title), info, el('div', 'ds-row', cancel, submit));
+    const warningText = warning ? el('p', 'ds-salvage-warning', warning) : null;
+    if (warningText) warningText.id = 'ds-enhanced-warning';
+    const dialog = el('section', 'ds-confirm', el('h2', '', title), info,
+      el('div', '', warningText, el('div', 'ds-row', cancel, submit)));
     dialog.setAttribute('role', 'alertdialog');
     dialog.setAttribute('aria-modal', 'true');
     dialog.setAttribute('aria-label', title);
-    dialog.setAttribute('aria-describedby', info.id);
+    dialog.setAttribute('aria-describedby', warningText ? warningText.id + ' ' + info.id : info.id);
     this.prompts.replaceChildren(el('div', 'ds-confirm-shade', dialog));
     cancel.focus({ preventScroll: true });
     this.syncBack();
@@ -465,7 +500,10 @@ export class UIManager {
     accept?.();
     if (kind === 'move' || kind === 'blink' || kind === 'previewVolume') return;
     if (kind === 'resume' || kind === 'choose') this.blurHud();
-    const text = kind === 'tutorial'
+    const hasSwapNotice = kind === 'swap' && this.snapshot.pickupFeed?.some(item =>
+      item.sessionId === command.sessionId && item.raidId === command.raidId && item.requestId === id && item.source === 'swap');
+    if ((kind === 'retry' || hasSwapNotice) && this.toast.getAttribute('role') === 'alert') this.dismiss();
+    const text = hasSwapNotice ? undefined : kind === 'tutorial'
       ? (command.payload.action === 'skip' ? '已跳过引导，可在设置中重播' : '引导已重新开始') : accepted[kind];
     if (text) this.report(notice(receipt.reason, text), false, true);
     if (!frame && this.options.readView && !this.waitingRevision) this.update(this.snapshot, this.options.readView());
@@ -490,9 +528,10 @@ export class UIManager {
     this.toast.append(el('span', '', message));
     if (error) this.toast.append(button('关闭', () => {
       this.dismiss();
+      this.publishNotices();
       this.content.querySelector<HTMLElement>('[role=dialog]')?.focus({ preventScroll: true });
     }, 'ds-quiet'));
-    else this.toastTimer = window.setTimeout(this.dismiss, 3000);
+    else this.toastTimer = window.setTimeout(() => { this.dismiss(); this.publishNotices(); }, 3000);
     this.overlay?.invalidateOverlays();
   }
 
@@ -521,7 +560,10 @@ export class UIManager {
           : '装备留在原地，靠近后可在行囊页重新拾取。'],
       });
     }
-    else if (h.phase === 'combat') this.send('pause');
+    else if (h.phase === 'combat') {
+      this.modals.setTab('links');
+      this.send('pause');
+    }
   };
 
   private syncBack() {
@@ -535,7 +577,16 @@ export class UIManager {
     this.watcher = watcher;
   }
 
+  private readonly guardActivation = (event: KeyboardEvent) => {
+    const key = event.code === 'Space' ? ' ' : event.key;
+    if (!blockCombatActivation(this.snapshot?.phase, key, performance.now() - this.resultBoundary)) return false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    return true;
+  };
+
   private readonly keydown = (event: KeyboardEvent) => {
+    if (this.guardActivation(event)) return;
     const dialog = this.root.querySelector<HTMLElement>('[role=alertdialog]') ?? this.content.querySelector<HTMLElement>('[role=dialog]');
     if (event.key === 'Escape') {
       event.stopImmediatePropagation();
@@ -554,6 +605,7 @@ export class UIManager {
     const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
     if (digit && this.digit(Number(digit[1]), event)) {
       event.preventDefault();
+      event.stopImmediatePropagation();
       return;
     }
     if (event.repeat && (event.key === 'Enter' || event.key === ' ') && (dialog || this.root.contains(event.target as Node))) {
@@ -585,8 +637,8 @@ export class UIManager {
     const target = selector ? this.content.querySelector<HTMLElement>(selector) : null;
     if (!target) return false;
     target.click();
-    // The click re-renders. Focus the fresh node so Enter and the same digit keep working.
-    (this.content.querySelector<HTMLElement>(selector!) ?? target).focus({ preventScroll: true });
+    // Focus the selected card, never the separate confirmation button.
+    (this.content.querySelector<HTMLElement>(selector!) ?? target).focus();
     return true;
   }
 

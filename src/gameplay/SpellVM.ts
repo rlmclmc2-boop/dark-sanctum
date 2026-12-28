@@ -288,12 +288,12 @@ export class SpellVM {
     });
   }
 
-  acidRain(unit: CombatEntity) {
+  acidRain(unit: CombatEntity, fieldId: string) {
     if (!isEnemy(unit)) return;
     const cast = this.rainCast ??= this.root(-1, 'acidRain', 'marsh') ?? undefined;
     if (!cast) return;
     const attack = this.snapshot(this.links.chains[0].segments[0], { ...cast, ownerId: 'marsh' }, 0, 'environment');
-    this.combat.hit({ ...attack, element: 'water', damageType: 'water', units: 1, heavy: false, rules: {} }, unit, upward);
+    this.combat.hit({ ...attack, fieldId, element: 'water', damageType: 'water', units: 1, heavy: false, rules: {} }, unit, upward);
   }
 
   private targets(seg: BoundSegment, origin: Vec2, stats = this.opts.stats()) {
@@ -395,7 +395,8 @@ export class SpellVM {
       const prior = this.fields.find(f => f.kind === 'orbit' && this.sameSource(f, cast));
       const locks = prior?.locks ?? new Map<string, number>();
       if (prior) this.removeField(prior);
-      const field: Field = { kind: 'orbit', attack, point: { ...origin }, dir, radius, segment: seg, start: this.tick,
+      const field: Field = { kind: 'orbit', attack: { ...attack, fieldId: cast.sourceId },
+        point: { ...origin }, dir, radius, segment: seg, start: this.tick,
         follow: !!autoTarget && !echo, next: this.tick + seg.durationTicks, period: 0, remaining: 1, locks };
       this.addField(field);
       this.orbit(field);
@@ -411,7 +412,9 @@ export class SpellVM {
       for (let i = 0; i < seg.count; i++) {
         const point = i === 0 ? { ...center } : this.opts.index.project(advance(center,
           rotate({ x: 1, z: 0 }, turn * (i - 1) / (seg.count - 1)), 2));
-        const source = { ...attack, cast: { ...cast, sourceId: this.uid() } };
+        // Use the existing per-point source. A multishot batch shares one castId.
+        const sourceId = this.uid();
+        const source = { ...attack, cast: { ...cast, sourceId }, fieldId: sourceId };
         const base = { point, dir, attack: source, radius, segment: seg, start: this.tick };
         if (def.shape === 'rain') {
           this.addField({ ...base, kind: 'rain', next: this.tick + def.pulseTicks!,
@@ -421,9 +424,7 @@ export class SpellVM {
             period: 24, remaining: 1 + seg.extraPulses });
           this.pull(point, radius);
         } else {
-          const groundSpell = def.id === 'core_rain' || def.id === 'core_gravity' || def.id === 'core_meteor'
-            || def.id === 'core_thunderpillar' || def.id === 'core_frostnova';
-          this.opts.emitVfx?.(effect(def.id, point, radius, attack.damageType, undefined, groundSpell ? 0 : 0.85));
+          this.opts.emitVfx?.({ ...effect(def.id, point, radius, attack.damageType, undefined, 0), fieldId: sourceId });
           const delay = def.delayTicks ?? 0;
           if (!delay) this.area(source, point, radius, dir, wave);
           const remaining = Number(delay > 0) + seg.extraPulses;
@@ -494,6 +495,12 @@ export class SpellVM {
     this.queue.release(field.attack.cast.rootCastId);
   }
 
+  private fieldEffect(field: Field, phase: '' | '_pulse' | '_collapse' = ''): RenderVfxEvent {
+    const kind = field.kind === 'pool' ? 'duo_permafrost' : field.segment!.spell.id;
+    return { ...effect(kind + phase, field.point, field.radius, field.attack.damageType, undefined, phase ? 0 : 0.85),
+      fieldId: field.attack.fieldId };
+  }
+
   private orbit(field: Field) {
     if (field.next <= this.tick) return this.removeField(field);
     const seg = field.segment!;
@@ -518,7 +525,7 @@ export class SpellVM {
     const { point, radius, attack, dir } = field;
     const sample = this.combat.sample(point, radius);
     this.area(attack, point, radius, dir, wave);
-    this.opts.emitVfx?.(effect('core_frostnova', point, radius, attack.damageType));
+    this.opts.emitVfx?.(this.fieldEffect(field, '_collapse'));
     if (!sample || attack.cast.originFlags.isSpread) return;
     const cast = { ...attack.cast, sourceId: this.uid(), originFlags: { ...attack.cast.originFlags, isSpread: true as const } };
     for (const unit of this.combat.targets(point, radius)) {
@@ -562,6 +569,7 @@ export class SpellVM {
           this.gravity(field, wave);
           field.kind = 'pulse';
         } else if (field.kind === 'pool') {
+          this.opts.emitVfx?.(this.fieldEffect(field, '_pulse'));
           for (const unit of this.combat.targets(point, radius)) {
             if (pooled.has(unit.uid)) continue;
             pooled.add(unit.uid);
@@ -569,8 +577,10 @@ export class SpellVM {
           }
         } else {
           this.area(attack, point, radius, dir, wave);
-          if (field.kind === 'pulse' && field.next > field.start + (field.segment?.spell.kind === 'core'
-            ? field.segment.spell.delayTicks ?? 0 : 0)) this.opts.emitVfx?.(effect('core_frostnova', point, radius, attack.damageType));
+          // A delayed first impact already has its cast event. Repeat only the extra pulses.
+          const spell = field.segment!.spell;
+          if (field.kind === 'rain' || (spell.kind === 'core' && field.next > field.start + (spell.delayTicks ?? 0)))
+            this.opts.emitVfx?.(this.fieldEffect(field, '_pulse'));
         }
         field.next += field.period;
         if (--field.remaining <= 0) this.removeField(field);
@@ -590,13 +600,14 @@ export class SpellVM {
       if (field.kind === 'orbit' && seg?.spell.kind === 'core') {
         // Phase starts at +X and turns toward +Z, exactly as in the collision loop.
         result.push({ ...effect(seg.spell.id, field.point, seg.spell.orbitRadius!, field.attack.damageType),
-          yaw: orbitPhase(this.tick, seg.spell.rotationsPerSecond!), label: String(seg.count), scale: field.radius });
+          fieldId: field.attack.fieldId, yaw: orbitPhase(this.tick, seg.spell.rotationsPerSecond!),
+          label: String(seg.count), scale: field.radius });
         continue;
       }
-      const kind = field.kind === 'pool' ? 'core_rain' : field.segment!.spell.id;
-      result.push(effect(kind, field.point, field.radius, field.attack.damageType));
+      result.push(this.fieldEffect(field));
     }
-    for (const shadow of this.shadows) result.push(effect('leg_froststep', shadow.point, 0.75, 'ice'));
+    for (const shadow of this.shadows) result.push({ ...effect('leg_froststep', shadow.point, 0.75, 'ice'),
+      fieldId: shadow.attack.cast.casterId });
     const points = this.minions.fusionPoints;
     if (points.length === 4) {
       const center = points.reduce((p, q) => ({ x: p.x + q.x / 4, z: p.z + q.z / 4 }), { x: 0, z: 0 });
@@ -682,7 +693,7 @@ export class SpellVM {
         const { id, attack, generation, packet, point, dir } = action;
         if (!this.active.has(id) || generation !== (this.generations.get(id) ?? 0)) return;
         const source = { ...cast, sourceId: cast.castId };
-        const base: Attack = { ...attack, cast: source, attenuation: 1, heavy: false, ignoreArmor: false,
+        const base: Attack = { ...attack, cast: source, fieldId: undefined, attenuation: 1, heavy: false, ignoreArmor: false,
           binding: undefined, slow: undefined, slowTicks: undefined, minionStrike: undefined, applicationOnly: false };
         if (id === 'duo_aftershock' && packet) {
           this.combat.aftershock(base, { ...packet, ...source, damage: packet.damage * 0.6,
@@ -690,7 +701,8 @@ export class SpellVM {
         } else if (id === 'duo_permafrost') {
           const pools = this.fields.filter(field => field.kind === 'pool');
           if (pools.length >= 8) this.removeField(pools[0]);
-          const pool: Attack = { ...base, raw: 0, element: 'water', damageType: 'water', units: 1, slow: 0.35, slowTicks: 48,
+          const pool: Attack = { ...base, fieldId: source.sourceId, raw: 0, element: 'water', damageType: 'water',
+            units: 1, slow: 0.35, slowTicks: 48,
             applicationOnly: true,
             cast: { ...source, casterId: this.opts.player.uid, originFlags: { ...source.originFlags, isSpread: true } } };
           this.addField({ kind: 'pool', attack: pool, point, dir, radius: 3, start: this.tick,

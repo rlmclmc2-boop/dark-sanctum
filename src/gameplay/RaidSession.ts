@@ -1,21 +1,24 @@
-import { BOSS_DEFS, CLASS_DEFS, ENEMY_DEFS } from '../data';
+import { BOSS_DEFS, CLASS_DEFS, DUO_BOONS, ENEMY_DEFS, MODULE_BY_ID } from '../data';
 import {
-  blinkDestination, checkEquipment, collectXp, compileLinks, computeStats, createArenaLayout, createRaidPortalTracker,
+  bagUsed, blinkDestination, checkEquipment, collectXp, compileLinks, computeStats, createArenaLayout, createRaidPortalTracker,
   ensure, planRaidEquipmentChange, recordRaidDeathCause, resolveEntityHit, rollLevelUpOffer, type AuthorizationState,
   type Compilation, type RaidEquipmentAction, type RaidPortalProgress, type RaidSimulationFrame,
 } from '../systems';
 import type {
-  CombatEntity, DamageType, EnemyTier, FloatingTextEvent, LevelUpOfferView, ProjectileOwner, RenderEntitySnapshot,
+  CombatEntity, DamageType, EnemyTier, EquipmentItem, FloatingTextEvent, LevelUpOfferView, PickupNotice, ProjectileOwner, RenderEntitySnapshot,
   RenderVfxEvent, SaveDataV2, SpellLink, StatBonuses, V2EnginePorts, Vec2, VolatileRaid, WorldSnapshot,
 } from '../types/game';
 import { HordeDirector } from './HordeDirector';
-import { RaidLoot, type GroundDrop } from './RaidLoot';
+import { equipmentNotice, RaidLoot, type GroundDrop } from './RaidLoot';
 import { RandomStreams } from './RandomStreams';
 import { SpatialIndex } from './SpatialIndex';
 import { SpellVM } from './SpellVM';
 import type { TutorialDirector } from './TutorialDirector';
 
 const blink = CLASS_DEFS['hero-4'].blink;
+const damageWindowSeconds = 5;
+const statLabels = { spellPower: '法强', maxHp: '生命上限', elementalMastery: '元素精通', armor: '护甲' };
+type Acquisition = Omit<PickupNotice, 'seq' | 'tick' | 'sessionId' | 'raidId' | 'bagUsed' | 'bagCapacity'>;
 type Damage = NonNullable<ReturnType<typeof resolveEntityHit>>;
 export type RaidPresentation = Pick<V2EnginePorts, 'emitFloatingText' | 'emitVfx'> & {
   audio?: {
@@ -61,7 +64,10 @@ export class RaidSession {
   private floatSerial = 0;
   private yaw = 0;
   private aimYaw = 0;
-  private readonly damageLog: { tick: number; cause: string; lethal: boolean }[] = [];
+  private readonly damageLog: { tick: number; cause: string; amount: number; lethal: boolean }[] = [];
+  private pickupSerial = 0;
+  private pickups: PickupNotice[] = [];
+  private publishedPickups?: readonly PickupNotice[];
   blinkRejectedTick?: number;
   blinkRejectReason?: 'no_charge' | 'blocked';
 
@@ -69,13 +75,14 @@ export class RaidSession {
   private moving = false;
   private portal: RaidPortalProgress | null = null;
   private lastPortal = false;
+  private lastCanFinish?: boolean;
   private castUntil = 0;
   stats: ReturnType<typeof computeStats>;
   offer: LevelUpOfferView | null = null;
   urgent = true;
 
   constructor(public save: SaveDataV2, public run: VolatileRaid, private readonly tutorial: TutorialDirector,
-    private readonly engine?: RaidPresentation) {
+    private readonly engine?: RaidPresentation, private readonly sessionId = run.raidId) {
     const raid = save.activeRaid!;
     this.layout = createArenaLayout(raid.arena);
     this.index = new SpatialIndex(this.layout);
@@ -106,13 +113,13 @@ export class RaidSession {
       },
       onWarning: () => { this.urgent = true; },
       emitVfx: event => this.engine?.emitVfx(event),
-      onBreak: target => {
+      onBreak: (target, recipeLabel) => {
         this.flash(target.uid, 14, 1.15);
-        this.text(target, 'break', 0, 0);
+        this.text(target, 'break', 0, 0, null, false, 0, { recipeLabel });
         this.effect(target.kind === 'part' ? 'boss_part_break' : 'poise_break', target.positionXZ);
       },
       hit: (owner, target, raw, type, area, source, cause) => this.hit(owner, target, raw, type, area, source, cause),
-      shoot: shot => this.vm.shootEnemy(shot), rain: target => this.vm.acidRain(target),
+      shoot: shot => this.vm.shootEnemy(shot), rain: (target, fieldId) => this.vm.acidRain(target, fieldId),
     });
     this.vm = new SpellVM({
       run: () => this.run, player: this.player, index: this.index, layout: this.layout,
@@ -131,7 +138,7 @@ export class RaidSession {
           vaporize: ['蒸发 ×' + amp, attackType === 'fire' || attackType === 'water' ? attackType : 'water'],
           melt: ['融化 ×' + amp, 'fire'],
           melt_shatter: ['融化碎冰 ×' + amp, 'fire'],
-          freeze: ['冻结', 'ice'],
+          freeze: [unit.kind === 'boss' || unit.kind === 'part' ? '冻结转易伤' : '冻结', 'ice'],
           shatter: ['碎冰', 'ice'],
           electro_charged: ['感电连锁', 'lightning'],
           overload: ['超载爆退', 'fire'],
@@ -211,15 +218,40 @@ export class RaidSession {
     this.tutorial.record('links');
   }
 
+  private acquired(event: Acquisition) {
+    this.pickups.push(Object.freeze({ ...event, sessionId: this.sessionId, raidId: this.run.raidId,
+      tick: this.run.tick, seq: ++this.pickupSerial, bagUsed: this.bagUsed, bagCapacity: this.stats.utility.bagCapacity }));
+    this.publishedPickups = undefined;
+    this.urgent = true;
+  }
+
+  get bagUsed() { return bagUsed(this.save.activeRaid!, this.run); }
+
+  get pickupFeed(): readonly PickupNotice[] {
+    if (!this.publishedPickups) {
+      // Keep protected items for this whole raid and never split a frame's batch (at most five ticks).
+      const cutoff = this.pickups.length - 64;
+      if (cutoff > 0) this.pickups = this.pickups.filter((entry, index) =>
+        index >= cutoff || entry.protection === 'soul' || entry.tick >= this.run.tick - 5);
+      this.publishedPickups = Object.freeze(this.pickups.slice());
+    }
+    return this.publishedPickups;
+  }
+
+  equipmentAcquired(item: EquipmentItem, protection: 'soul' | 'volatile', swapped: boolean, requestId?: string) {
+    this.acquired({ kind: 'equipment', ...equipmentNotice(item), protection,
+      source: swapped ? 'swap' : this.loot.lastCollector, requestId });
+  }
+
   collectLoose(drop: Exclude<GroundDrop, { kind: 'equipment' }>) {
-    if (!this.loot.collectLoose(this.run, drop, base => this.addXp(base))) return;
+    if (!this.loot.collectLoose(this.run, drop, base => this.addXp(base))) return false;
+    if (drop.kind === 'module') this.acquired({ kind: 'module', source: this.loot.lastCollector,
+      uid: drop.module.uid, displayId: drop.module.id, label: MODULE_BY_ID[drop.module.id].name });
     const colorMap: Record<typeof drop.kind, number> = {
       xp: 0x63e3db, gold: 0xf6d783, shards: 0x50c7ff, crystals: 0xc96dff, module: 0x5cd68d,
     };
     const color = colorMap[drop.kind];
-    const dist = Math.hypot(drop.position.x - this.player.positionXZ.x, drop.position.z - this.player.positionXZ.z);
-    const viaPet = !this.loot.petGone(this.save) && dist > this.stats.utility.pickupRadius + 0.5;
-    if (viaPet) {
+    if (this.loot.lastCollector === 'pet') {
       this.engine?.emitVfx({
         kind: 'loot_magnet', x: drop.position.x, y: 0.25, z: drop.position.z, yaw: 0, radius: 0.35,
         endX: this.pet.positionXZ.x, endZ: this.pet.positionXZ.z, element: null, color,
@@ -243,6 +275,7 @@ export class RaidSession {
     else if (drop.kind === 'shards') this.engine?.audio?.playCue?.('shard_pickup', { pan });
     else if (drop.kind === 'crystals') this.engine?.audio?.playCue?.('crystal_pickup', { pan });
     else if (drop.kind === 'module') this.engine?.audio?.playCue?.('module_pickup', { pan });
+    return true;
   }
 
   addXp(base: number) {
@@ -258,20 +291,39 @@ export class RaidSession {
     this.offer = page.offer;
   }
 
-  choose(index: number) {
+  choose(index: number, requestId: string) {
     const offer = this.offer!, choice = offer.choices[index];
+    const uid = 'upgrade:' + offer.offerId;
+    const before = this.stats.combat;
+    let displayId: string, label: string;
     switch (choice.kind) {
       case 'stat':
+        displayId = choice.stat;
+        label = statLabels[choice.stat];
         this.bonuses[choice.stat] = (this.bonuses[choice.stat] ?? 0) + choice.value;
         if (choice.stat === 'maxHp') this.run.hp += choice.value;
         break;
-      case 'duo': this.run.duos.push(choice.id); break;
-      case 'expand': this.run.links[choice.chain].capacity++; break;
-      case 'module': this.run.pool.push({ id: choice.id, uid: 'upgrade:' + offer.offerId }); break;
+      case 'duo':
+        this.run.duos.push(choice.id);
+        displayId = choice.id;
+        label = DUO_BOONS.find(duo => duo.id === choice.id)!.name;
+        break;
+      case 'expand':
+        displayId = 'chain:' + choice.chain;
+        this.run.links[choice.chain].capacity++;
+        label = `第 ${choice.chain + 1} 链已扩至 ${this.run.links[choice.chain].capacity} 格`;
+        break;
+      case 'module':
+        this.run.pool.push({ id: choice.id, uid });
+        displayId = choice.id;
+        label = MODULE_BY_ID[choice.id].name;
+        break;
     }
     this.run.pendingChoices.shift();
     this.offer = null;
     this.recalculate();
+    if (choice.kind === 'stat') label += ` ${Math.round(before[choice.stat])} → ${Math.round(this.stats.combat[choice.stat])}`;
+    this.acquired({ kind: choice.kind, uid, displayId, label, requestId, source: 'levelUp' });
   }
 
   private text(target: CombatEntity, kind: FloatingTextEvent['kind'], tier: FloatingTextEvent['tier'],
@@ -305,6 +357,7 @@ export class RaidSession {
     if (hit.killed && unit.faction === 'enemy') {
       this.horde.killed(unit, owner.faction === 'ally', this.run.tick);
       if (unit.kind === 'boss') {
+        this.text(unit, 'break', 0, 0, null, false, 0, { recipeLabel: owner.faction === 'ally' ? '首领击败' : '首领倒下' });
         this.engine?.audio?.playCue?.('boss_defeat', { pan: this.panFor(unit.positionXZ) });
       }
       this.killWindow.push(this.run.tick);
@@ -319,7 +372,7 @@ export class RaidSession {
         const caster = this.horde.entities.find(enemy => enemy.uid === owner.casterId);
         const def = caster && (caster.kind === 'boss' ? BOSS_DEFS[caster.templateId as keyof typeof BOSS_DEFS]
           : ENEMY_DEFS[caster.templateId as keyof typeof ENEMY_DEFS]);
-        this.damageLog.push({ tick: this.run.tick, cause: cause || def?.name || '未知来源', lethal: hit.killed });
+        this.damageLog.push({ tick: this.run.tick, cause: cause || def?.name || '未知来源', amount: hit.loss, lethal: hit.killed });
         const scale = Math.min(1, (hit.loss / Math.max(1, unit.maxHp)) * 3);
         this.pendingPlayerHurt = { source, scale: Math.max(this.pendingPlayerHurt?.scale ?? 0, scale) };
         this.engine?.audio?.playCue?.('player_hurt', { pan: this.panFor(source), intensity: scale });
@@ -439,7 +492,7 @@ export class RaidSession {
     const tick = ++this.run.tick;
     for (const [id, entry] of this.flashes) if (entry.end <= tick) this.flashes.delete(id);
     this.index.movement.clear();
-    while (this.damageLog[0]?.tick <= tick - 300) this.damageLog.shift();
+    while (this.damageLog[0]?.tick <= tick - damageWindowSeconds * 60) this.damageLog.shift();
     this.vm.beginTick();
     this.movement(tick);
     this.horde.spawn(tick);
@@ -474,7 +527,19 @@ export class RaidSession {
     return true;
   }
 
+  combatRecap() {
+    const { reactions, peakReaction, allBossesDefeated } = this.run.progress;
+    const totals = new Map<string, number>();
+    if (!this.player.alive) for (const { cause, amount } of this.damageLog)
+      totals.set(cause, (totals.get(cause) ?? 0) + amount);
+    const recentDamage = Array.from(totals, ([source, amount]) => ({ source, amount })).sort((a, b) => b.amount - a.amount);
+    return { reactions, peakReaction, allBossesDefeated: [...allBossesDefeated], recentDamage, damageWindowSeconds };
+  }
+
+  get defendingPortal() { return (this.portal?.heldTicks ?? 0) > 0; }
+
   advancePortal() {
+    const wasDefending = this.defendingPortal;
     this.portal = this.trackPortal(this.run.tick, this.player.positionXZ, this.layout.extraction, !this.player.alive);
     const active = !!this.layout.extraction;
     if (!this.lastPortal && active && this.layout.extraction) {
@@ -483,13 +548,16 @@ export class RaidSession {
     if (active && this.layout.extraction && this.portal && this.portal.heldTicks > 0 && this.portal.heldTicks % 30 === 0) {
       const progress = Math.min(1, this.portal.heldTicks / Math.max(1, this.stats.utility.extractionTicks));
       this.engine?.emitVfx({
-        kind: 'portal_tick', x: this.layout.extraction.x, y: 0.2, z: this.layout.extraction.z, yaw: 0,
+        kind: 'portal_tick', fieldId: this.horde.portalFieldId,
+        x: this.layout.extraction.x, y: 0.2, z: this.layout.extraction.z, yaw: 0,
         radius: this.layout.extraction.radius, endX: null, endZ: null, element: 'arcane',
         color: 0x63e3db, scale: progress, duration: 0.28, label: null,
       });
       this.engine?.audio?.playCue?.('portal_tick', { intensity: progress, pan: this.panFor(this.layout.extraction) });
     }
-    if (active !== this.lastPortal) this.urgent = true;
+    const canFinish = active ? this.portalView.canFinish : undefined;
+    if (active !== this.lastPortal || canFinish !== this.lastCanFinish || wasDefending !== this.defendingPortal) this.urgent = true;
+    this.lastCanFinish = canFinish;
     this.lastPortal = active;
     return this.portal?.complete ?? false;
   }

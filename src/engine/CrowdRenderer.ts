@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { FloatingTextEvent, RenderEntitySnapshot as Entity, RenderVfxEvent, V2Asset, WorldSnapshot } from '../types/game';
 import type { AssetLoader } from './AssetLoader';
+import { upload } from './VfxProfiles';
 import { releaseContextBindings, type GroundCullBounds } from './SceneManager';
 
 type Model = Awaited<ReturnType<AssetLoader['acquireModel']>>;
 type Sprite = Awaited<ReturnType<AssetLoader['acquireTexture']>>;
+const NO_AFFIXES: readonly string[] = [];
 const CORPSES = 48;
 const ENEMIES = 80 + CORPSES;
 const GOLEM = 'enemy-10_golem_large';
@@ -51,10 +53,13 @@ export function quinticSwing(u: number) {
   return u * u * u * (10 + u * (-15 + 6 * u));
 }
 
-export function solveTwoBone(distance: number, upper: number, lower: number) {
+export function solveTwoBone(distance: number, upper: number, lower: number, out = { reach: 0, along: 0, bend: 0 }) {
   const reach = clamp(distance, Math.abs(upper - lower) + 1e-6, (upper + lower) * 0.98);
   const along = (upper * upper - lower * lower + reach * reach) / (2 * reach);
-  return { reach, along, bend: Math.sqrt(Math.max(0, upper * upper - along * along)) };
+  out.reach = reach;
+  out.along = along;
+  out.bend = Math.sqrt(Math.max(0, upper * upper - along * along));
+  return out;
 }
 
 export function trotOffset(lateralSign: number, hind: boolean) {
@@ -66,6 +71,7 @@ const mageStride = (speed: number) => clamp(speed / 2.5, 0.40, MAGE_STRIDE);
 const mageStance = (speed: number) => speed >= 5.4 ? 0.18 : Math.min(0.58, 0.389 / mageStride(speed));
 
 interface ActorEffects {
+  playerFoot?(x: number, z: number): void;
   actorFx(kind: 'step' | 'soul' | 'tear' | 'staff' | 'rift' | 'star',
     x: number, y: number, z: number, color: number, dx?: number, dz?: number): void;
   staffOrb?(x: number, y: number, z: number, cast: number, color?: number): void;
@@ -225,8 +231,8 @@ class Motion {
     }
 
     const frozen = e.freezeTint > 0.5;
-    this.hitstop = Math.max(0, this.hitstop - dt);
-    this.poseHeld = frozen || (!reduced && this.hitstop > 0);
+    this.hitstop = reduced ? 0 : Math.max(0, this.hitstop - dt);
+    this.poseHeld = frozen || this.hitstop > 0;
     const beganAttack = e.animState === 'attack' && prev.animState !== 'attack';
     if (this.gait === Gait.Mage && (casting !== undefined || beganAttack)) {
       this.castYaw = casting ?? e.aimYaw ?? e.yaw;
@@ -257,7 +263,9 @@ class Motion {
     this.chestAim = stepYaw(this.chestAim, clamp(wrap(aim - this.yaw), -28 * RAD, 28 * RAD), maxTurn, dt, LOCOMOTION_DAMPING.chest);
     this.headAim = stepYaw(this.headAim, clamp(wrap(aim - this.yaw), -18 * RAD, 18 * RAD), maxTurn, dt, LOCOMOTION_DAMPING.head);
     this.speedXZ = damp(this.speedXZ, this.velocity, LOCOMOTION_DAMPING.velocity, dt);
-    this.clock += dt;
+    // Idle sway and material pulses are optional. Strides and casts below use
+    // distance and simulation time independently, including in reduced motion.
+    if (!reduced) this.clock += dt;
     const weight = saturate(this.speedXZ / (this.gait === Gait.Mage ? 5.4 : 1.05));
     this.run = damp(this.run, weight, this.velocity > 0 ? LOCOMOTION_DAMPING.start : LOCOMOTION_DAMPING.stop, dt);
     this.dt = dt;
@@ -276,7 +284,7 @@ class Motion {
     this.wispFx = !reduced && !frozen && this.gait === Gait.Spirit && this.run > 0.15 && Math.floor(this.wispClock * 6) !== oldWisp;
     this.staffFlash = !reduced && e.kind === 'player' && this.castPulse >= 0.165 && this.castPulse - dt < 0.165;
     this.castPulse = Math.max(0, this.castPulse - dt);
-    this.hitRecoil = Math.max(0, this.hitRecoil - dt);
+    this.hitRecoil = reduced ? 0 : Math.max(0, this.hitRecoil - dt);
     if (!reduced && e.hitFlash > prev.hitFlash && this.hitRecoil < 0.12) this.recoil(0, 0);
     this.spawnProgress = reduced ? 1 : Math.min(1, this.spawnProgress + dt / 0.30);
     this.e = e;
@@ -514,6 +522,11 @@ function heightOf(e: Entity): number {
   return e.height;
 }
 
+function inBounds(x: number, z: number, pad: number, bounds?: Readonly<GroundCullBounds>): boolean {
+  if (!bounds) return true;
+  return x >= bounds.minX - pad && x <= bounds.maxX + pad && z >= bounds.minZ - pad && z <= bounds.maxZ + pad;
+}
+
 function measure(root: THREE.Object3D) {
   root.updateMatrixWorld(true);
   const bounds = new THREE.Box3().setFromObject(root, true);
@@ -522,15 +535,8 @@ function measure(root: THREE.Object3D) {
   return { foot: bounds.min.y, height };
 }
 
-function upload(attribute: THREE.BufferAttribute, count: number) {
-  if (!count) return;
-  attribute.clearUpdateRanges();
-  attribute.addUpdateRange(0, count * attribute.itemSize);
-  attribute.needsUpdate = true;
-}
-
 // Per-batch or per-actor uniforms live for the entire model lifetime.
-function surface(source: THREE.Material, asset: V2Asset, state?: THREE.Vector4, bodyHeight = 1,
+function surface(source: THREE.Material, asset: V2Asset, playerFoot: THREE.Vector3, state?: THREE.Vector4, bodyHeight = 1,
   motion?: THREE.Vector4, poseAnim?: THREE.Vector4, bodyFoot = 0) {
   if (!(source instanceof THREE.MeshStandardMaterial)) throw new Error('角色材质无效，请重试');
   const mat = source.clone();
@@ -538,8 +544,9 @@ function surface(source: THREE.Material, asset: V2Asset, state?: THREE.Vector4, 
   const minRough = !state || state.w < 0.75 ? 0.36 : 0.25;
   mat.roughness = THREE.MathUtils.clamp(asset.pbr?.roughnessFactor ?? source.roughness ?? 0.72, minRough, 1);
   mat.envMapIntensity = 0.65;
-  mat.customProgramCacheKey = () => state ? 'ds_actor_pose_v6' : 'ds_enemy_instances_v6';
+  mat.customProgramCacheKey = () => state ? 'ds_actor_pose_v7' : 'ds_enemy_instances_v7';
   mat.onBeforeCompile = shader => {
+    shader.uniforms.uPlayerFoot = { value: playerFoot };
     if (state) {
       shader.uniforms.uActor = { value: state };
       shader.uniforms.uMotion = { value: motion };
@@ -630,11 +637,16 @@ function surface(source: THREE.Material, asset: V2Asset, state?: THREE.Vector4, 
       }
     `;
     const varying = 'flat varying vec4 vActor; flat varying vec2 vDeath; flat varying float vClock; flat varying float vWindup; varying vec3 vBody;\n';
-    shader.vertexShader = varying + input + shader.vertexShader.replace('#include <begin_vertex>', `
+    shader.vertexShader = varying + 'uniform vec3 uPlayerFoot; varying vec3 vCover;\n' + input + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       ${pose}
+    `).replace('#include <project_vertex>', `
+      #include <project_vertex>
+      vec3 focus = (viewMatrix * vec4(uPlayerFoot + vec3(0.0, 0.86, 0.0), 1.0)).xyz;
+      vCover = vec3(mvPosition.xy - focus.xy * (mvPosition.z / focus.z), mvPosition.z - focus.z);
     `);
     shader.fragmentShader = varying + `
+      varying vec3 vCover;
       float ashHash(vec3 p) {
         p = fract(p * vec3(0.1031, 0.1030, 0.0973));
         p += dot(p, p.zyx + 33.33);
@@ -654,7 +666,12 @@ function surface(source: THREE.Material, asset: V2Asset, state?: THREE.Vector4, 
       .replace('#include <clipping_planes_fragment>', `
         #include <clipping_planes_fragment>
         float noise = fract(52.982 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711, 0.00584))));
-        if (noise < vActor.z) discard;
+        // Only cut through the foreground silhouette over the mage. Retain the
+        // flanks, windup pose and depth of every unit outside this small window.
+        vec2 cover = vCover.xy * vec2(1.65, 1.28);
+        float cutaway = (1.0 - smoothstep(0.18, 1.0, dot(cover, cover))) * smoothstep(0.0, 0.55, vCover.z);
+        if (vActor.w > 1.25 && vActor.w < 1.75) cutaway = 0.0;
+        if (noise < max(vActor.z, 0.54 * cutaway)) discard;
         float burnEdge = 0.0;
         if (vDeath.x > 0.0) {
           float density = ashFbm(vBody * 6.8 - vec3(0.0, vDeath.x*1.5, 0.0));
@@ -674,9 +691,16 @@ function surface(source: THREE.Material, asset: V2Asset, state?: THREE.Vector4, 
         }
         vec3 ice = outgoingLight * vec3(0.46, 0.78, 1.08) + vec3(0.10, 0.44, 0.72) * (0.12 + 0.95 * rimTight);
         outgoingLight = mix(outgoingLight, ice, vActor.y);
-        float hitRim = pow(1.0 - ndv, 1.7);
-        outgoingLight = mix(outgoingLight, outgoingLight * 1.38 + vec3(0.14, 0.11, 0.09), vActor.x * 0.62);
-        outgoingLight += vec3(0.95, 0.84, 0.68) * hitRim * vActor.x * 0.72;
+        if (vActor.x > 0.0) {
+          // Preserve the shaded side and albedo. A narrow bevel catches the
+          // impact instead of lifting the black point across the entire model.
+          float facing = max(0.0, dot(normal, vec3(-0.36, 0.72, 0.59)));
+          float seam = abs(vBody.y - 0.54 - (vBody.x + vBody.z) * 0.34);
+          float glint = (1.0 - smoothstep(0.008, 0.055, seam)) * (0.36 + 0.64 * facing);
+          vec3 glintColor = mix(vec3(1.0, 0.56, 0.27), vec3(0.35, 0.84, 1.0), vActor.y);
+          outgoingLight *= 1.0 + vActor.x * (0.08 + 0.34 * facing);
+          outgoingLight += glintColor * vActor.x * (0.34 * glint + 0.21 * rimTight * upBias);
+        }
         if (vActor.w < 0.25) {
           outgoingLight += vec3(0.18, 0.24, 0.34) * rimTight * upBias * 0.42;
         } else if (vActor.w < 0.75) {
@@ -719,13 +743,13 @@ class EnemyBatch {
   private readonly buffers: THREE.InstancedBufferAttribute[];
   private readonly supportHull: Float32Array;
 
-  constructor(source: THREE.Group, readonly id: string, asset: V2Asset) {
+  constructor(source: THREE.Group, readonly id: string, asset: V2Asset, playerFoot: THREE.Vector3) {
     const { foot, height } = measure(source);
     const parts: THREE.Mesh[] = [];
     source.traverse(node => { if (node instanceof THREE.Mesh) parts.push(node); });
     const part = parts[0];
     if (parts.length !== 1 || Array.isArray(part.material)) throw new Error('敌群模型批次无效，请重试');
-    const material = surface(part.material, asset);
+    const material = surface(part.material, asset, playerFoot);
     // The batch owns its attribute storage. The prototype may also be a summon.
     const geometry = part.geometry.clone().applyMatrix4(part.matrixWorld);
     geometry.rotateY(STATIC_FORWARD).translate(0, -foot, 0).scale(1 / height, 1 / height, 1 / height);
@@ -867,6 +891,7 @@ const rotation = new THREE.Quaternion(), parentRotation = new THREE.Quaternion()
 const desiredRotation = new THREE.Quaternion(), yawRotation = new THREE.Quaternion();
 const vertical = new THREE.Vector3(0, 1, 0);
 const bendPlane = new THREE.Vector3();
+const chainScratch = { reach: 0, along: 0, bend: 0 };
 const wristRotation = new THREE.Quaternion();
 const shoulderBase = new THREE.Quaternion();
 const staffVector = new THREE.Vector3(), staffGoal = new THREE.Vector3();
@@ -893,7 +918,7 @@ function solveChain(upper: Joint, lower: Joint, end: Joint, goal: THREE.Vector3,
   const distance = axis.length();
   if (distance < 1e-5) axis.subVectors(c, a);
   axis.normalize();
-  const { reach, along, bend } = solveTwoBone(distance, upperLength, lowerLength);
+  const { reach, along, bend } = solveTwoBone(distance, upperLength, lowerLength, chainScratch);
   pole.copy(bendPlane).addScaledVector(axis, -bendPlane.dot(axis));
   if (pole.lengthSq() < 1e-8) pole.crossVectors(axis, worldX);
   if (pole.lengthSq() < 1e-8) pole.crossVectors(axis, vertical);
@@ -935,7 +960,7 @@ class Actor {
   private staffHand = 'Hand_L';
   readonly attackSocket = new THREE.Object3D();
 
-  constructor(model: Model, asset: V2Asset, readonly kind: Entity['kind'], readonly id: string) {
+  constructor(model: Model, asset: V2Asset, readonly kind: Entity['kind'], readonly id: string, playerFoot: THREE.Vector3) {
     const skin = kind === 'player' || kind === 'pet';
     const clone = skin ? cloneSkeleton(model.scene) : model.scene.clone(true);
     const measured = measure(clone);
@@ -946,7 +971,7 @@ class Actor {
       ? (id === GUARD ? 3 : id === GHOST ? 2 : 1)
       : kind === 'player' ? 1.5 : kind === 'part' ? 0.5 : 0;
     const own = (source: THREE.Material) => {
-      const material = surface(source, asset, this.state, this.height, this.animation, this.poseAnim, this.foot);
+      const material = surface(source, asset, playerFoot, this.state, this.height, this.animation, this.poseAnim, this.foot);
       if (this.state.w >= 3) material.color.multiply(new THREE.Color(0x86bfd8));
       this.materials.push(material);
       return material;
@@ -1035,8 +1060,12 @@ class Actor {
     const staff = bone.name.endsWith('_L');
     switch (bone.name) {
       case 'Hips': {
-        const stance = this.feet.find(f => fract((runCycle + f.offset) / TAU) < mageStance(m.speedXZ));
-        bone.position.addScaledVector(this.parentAxis(j, ax), 0.034 * (stance?.side ?? 0) * run);
+        const stance = mageStance(m.speedXZ);
+        let side = 0;
+        for (const foot of this.feet) {
+          if (fract((runCycle + foot.offset) / TAU) < stance) { side = foot.side; break; }
+        }
+        bone.position.addScaledVector(this.parentAxis(j, ax), 0.034 * side * run);
         bone.position.addScaledVector(this.parentAxis(j, ay), -(0.056 + 0.038 * run));
         bone.rotateOnAxis(ay, 9 * RAD * swing).rotateOnAxis(az, -5 * RAD * swing);
         break;
@@ -1253,58 +1282,68 @@ class Actor {
   }
 }
 
-// Snapshot frozen bone matrices once per Blink (<0.01ms memcpy vs 8,114-vert CPU skinning).
-// Three copies share one GPU-skinned geometry and one draw call.
+const FROST_CAP = 4;
+const BLINK_COPIES = 3;
+type FrostSlot = { event?: RenderVfxEvent; firstTick: number };
+const frostSlots = () => Array.from({ length: FROST_CAP }, (): FrostSlot => ({ firstTick: 0 }));
+
+// One GPU-skinned draw. The upper page freezes the moving blink pose, while
+// the lower page holds an independent standing silhouette for Froststep.
 class GhostTrail {
   readonly mesh: THREE.InstancedMesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly frozenBones: Float32Array;
   private readonly frozenBoneTex: THREE.DataTexture;
-  private readonly uBindMatrix = { value: new THREE.Matrix4() };
-  private readonly uBindMatrixInverse = { value: new THREE.Matrix4() };
-  private readonly uSourceWorld = { value: new THREE.Matrix4() };
+  private readonly layer = new THREE.InstancedBufferAttribute(new Float32Array((BLINK_COPIES + FROST_CAP) * 2), 2);
+  private readonly worldFromSkin = new THREE.Matrix4();
+  private readonly frostPose = new THREE.Matrix4();
+  private poseReady = false;
+  private previous = frostSlots();
+  private next = frostSlots();
   private age = 1;
 
-  constructor(scene: THREE.Scene, private readonly source: THREE.SkinnedMesh) {
+  constructor(scene: THREE.Scene, private readonly source: THREE.SkinnedMesh, private readonly actor: THREE.Group) {
     const srcGeom = source.geometry;
+    const cloth = Array.isArray(source.material) ? source.material[0] : source.material;
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', srcGeom.attributes.position.clone());
+    geometry.setAttribute('uv', srcGeom.attributes.uv.clone());
     geometry.setAttribute('skinIndex', srcGeom.attributes.skinIndex.clone());
     geometry.setAttribute('skinWeight', srcGeom.attributes.skinWeight.clone());
+    geometry.setAttribute('ghostLayer', this.layer.setUsage(THREE.DynamicDrawUsage));
     if (srcGeom.index) geometry.setIndex(srcGeom.index.clone());
 
     const boneCount = Math.max(1, source.skeleton.bones.length);
     const texSize = Math.max(4, Math.ceil(Math.sqrt(boneCount * 4) / 4) * 4);
-    this.frozenBones = new Float32Array(texSize * texSize * 4);
-    this.frozenBoneTex = new THREE.DataTexture(this.frozenBones, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
+    this.frozenBones = new Float32Array(texSize * texSize * 4 * 2);
+    this.frozenBoneTex = new THREE.DataTexture(this.frozenBones, texSize, texSize * 2, THREE.RGBAFormat, THREE.FloatType);
     this.frozenBoneTex.minFilter = THREE.NearestFilter;
     this.frozenBoneTex.magFilter = THREE.NearestFilter;
     this.frozenBoneTex.generateMipmaps = false;
     this.frozenBoneTex.needsUpdate = true;
 
     const material = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, toneMapped: true, blending: THREE.AdditiveBlending,
+      transparent: true, depthWrite: false, toneMapped: true, blending: THREE.NormalBlending,
       uniforms: {
         age: { value: 0 },
-        uBindMatrix: this.uBindMatrix,
-        uBindMatrixInverse: this.uBindMatrixInverse,
-        uSourceWorld: this.uSourceWorld,
+        uCloth: { value: cloth instanceof THREE.MeshStandardMaterial ? cloth.map : null },
+        uBindMatrix: { value: source.bindMatrix },
         uFrozenBoneTex: { value: this.frozenBoneTex },
         uBoneTexWidth: { value: texSize },
       },
       vertexShader: `
         attribute vec4 skinIndex;
         attribute vec4 skinWeight;
+        attribute vec2 ghostLayer;
         uniform mat4 uBindMatrix;
-        uniform mat4 uBindMatrixInverse;
-        uniform mat4 uSourceWorld;
         uniform highp sampler2D uFrozenBoneTex;
         uniform int uBoneTexWidth;
         varying vec3 eye;
-        flat varying float layer;
+        varying vec2 weave;
+        flat varying vec2 layer;
         mat4 getFrozenBone(const in float i) {
           int j = int(i) * 4;
           int x = j % uBoneTexWidth;
-          int y = j / uBoneTexWidth;
+          int y = j / uBoneTexWidth + int(ghostLayer.x) * uBoneTexWidth;
           return mat4(
             texelFetch(uFrozenBoneTex, ivec2(x, y), 0),
             texelFetch(uFrozenBoneTex, ivec2(x + 1, y), 0),
@@ -1313,33 +1352,46 @@ class GhostTrail {
           );
         }
         void main() {
-          layer = float(gl_InstanceID);
+          layer = ghostLayer;
+          weave = uv;
           vec4 skinVertex = uBindMatrix * vec4(position, 1.0);
           vec4 skinned = getFrozenBone(skinIndex.x) * skinVertex * skinWeight.x
                        + getFrozenBone(skinIndex.y) * skinVertex * skinWeight.y
                        + getFrozenBone(skinIndex.z) * skinVertex * skinWeight.z
                        + getFrozenBone(skinIndex.w) * skinVertex * skinWeight.w;
-          vec4 worldPos = uSourceWorld * (uBindMatrixInverse * skinned);
-          vec4 view = modelViewMatrix * instanceMatrix * worldPos;
+          vec4 view = modelViewMatrix * instanceMatrix * skinned;
           eye = view.xyz;
           gl_Position = projectionMatrix * view;
         }`,
       fragmentShader: `
         uniform float age;
+        uniform sampler2D uCloth;
         varying vec3 eye;
-        flat varying float layer;
+        varying vec2 weave;
+        flat varying vec2 layer;
         void main() {
           gl_FragColor = vec4(0.0);
           vec3 n = normalize(cross(dFdx(eye), dFdy(eye)));
-          float rim = pow(1.0 - abs(dot(n, normalize(eye))), 2.1);
-          float fade = pow(max(0.0, 1.0 - age / (0.20 + layer * 0.03)), 1.65);
-          vec3 col = mix(vec3(0.03, 0.50, 0.88), vec3(0.95, 0.62, 0.16), smoothstep(0.38, 0.90, rim));
-          gl_FragColor = vec4(col, (0.06 + 0.42 * rim) * fade);
+          float rim = pow(max(0.0, 1.0 - abs(dot(n, normalize(eye)))), 2.1);
+          if (layer.x > 0.5) {
+            // Keep the original hat, face and cloak values under the ice, even at grazing angles.
+            float cloth = dot(texture2D(uCloth, weave).rgb, vec3(.24, .63, .13));
+            float plane = max(0.0, dot(n, vec3(-0.56, 0.72, 0.36)));
+            float relief = smoothstep(.018, .62, cloth) * .72 + plane * plane * .28;
+            vec3 ice = mix(vec3(.005, .058, .116), vec3(.15, .79, .93), relief);
+            ice += rim * vec3(.21, .59, .73);
+            gl_FragColor = vec4(ice, (.54 + .26 * rim) * layer.y);
+          } else {
+            float fade = pow(max(0.0, 1.0 - age / (0.20 + layer.y * 0.03)), 1.65);
+            vec3 col = mix(vec3(0.03, 0.50, 0.88), vec3(0.95, 0.62, 0.16), smoothstep(0.38, 0.90, rim));
+            gl_FragColor = vec4(col, (0.06 + 0.42 * rim) * fade);
+          }
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
     });
-    this.mesh = new THREE.InstancedMesh(geometry, material, 3);
+    this.mesh = new THREE.InstancedMesh(geometry, material, BLINK_COPIES + FROST_CAP);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.name = 'crowd/blink';
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
@@ -1348,20 +1400,22 @@ class GhostTrail {
     scene.add(this.mesh);
   }
 
-  cast(x: number, z: number, dx: number, dz: number, fx?: ActorEffects) {
+  private capture(page: 0 | 1) {
     this.source.updateMatrixWorld(true);
     this.source.skeleton.update();
     if (this.source.skeleton.boneMatrices) {
-      this.frozenBones.set(this.source.skeleton.boneMatrices);
+      this.frozenBones.set(this.source.skeleton.boneMatrices, page * this.frozenBones.length / 2);
       this.frozenBoneTex.needsUpdate = true;
     }
-    this.uBindMatrix.value.copy(this.source.bindMatrix);
-    this.uBindMatrixInverse.value.copy(this.source.bindMatrixInverse);
-    this.uSourceWorld.value.copy(this.source.matrixWorld);
-    for (let i = 0; i < 3; i++) this.mesh.setMatrixAt(i, transform.makeTranslation(dx * i / 3, 0, dz * i / 3));
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.mesh.count = 3;
-    this.mesh.visible = true;
+    return this.worldFromSkin.multiplyMatrices(this.source.matrixWorld, this.source.bindMatrixInverse);
+  }
+
+  cast(x: number, z: number, dx: number, dz: number, fx?: ActorEffects) {
+    const pose = this.capture(0);
+    for (let i = 0; i < BLINK_COPIES; i++) {
+      this.mesh.setMatrixAt(i, transform.makeTranslation(dx * i / BLINK_COPIES, 0, dz * i / BLINK_COPIES).multiply(pose));
+      this.layer.setXY(i, 0, i);
+    }
     this.age = 0;
     this.mesh.material.uniforms.age.value = 0;
     const count = Math.ceil(Math.hypot(dx, dz) * 3.2);
@@ -1373,12 +1427,54 @@ class GhostTrail {
   }
 
   update(dt: number, reduced: boolean) {
-    this.age += dt;
-    if (reduced || this.age >= 0.28) {
-      this.mesh.count = 0;
-      this.mesh.visible = false;
-    }
+    this.age = reduced ? 1 : this.age + dt;
     this.mesh.material.uniforms.age.value = this.age;
+  }
+
+  sync(world: WorldSnapshot, reduced: boolean, bounds?: Readonly<GroundCullBounds>) {
+    if (!this.poseReady) {
+      // Capture once after the first grounded pose. Remove its world transform
+      // so the hat, staff and folds stay fixed when the real mage moves.
+      this.frostPose.copy(this.actor.matrixWorld).invert().multiply(this.capture(1));
+      // Face the elevated camera so the brim, staff and both legs read separately.
+      // The frozen hero mesh reaches -0.075 m at this angle. Lift the soles just clear of the floor.
+      this.frostPose.premultiply(transform.makeRotationY(.10)).premultiply(transform.makeRotationX(-.50));
+      this.frostPose.elements[13] += .075;
+      this.poseReady = true;
+    }
+    let count = this.age < 0.28 ? BLINK_COPIES : 0;
+    let frost = 0;
+    for (const event of world.activeEffects) {
+      if (frost === FROST_CAP) break;
+      if (event.kind !== 'leg_froststep') continue;
+      const slot = this.next[frost++];
+      slot.event = event;
+      slot.firstTick = world.tick;
+      // Older snapshots carry only the point. Consume each previous match once
+      // so two echoes at one blink junction can have independent lifetimes.
+      for (const prior of this.previous) {
+        const old = prior.event;
+        if (!old || world.tick < prior.firstTick || world.tick - prior.firstTick >= 240) continue;
+        if (event.fieldId !== undefined ? old.fieldId !== event.fieldId
+          : old.fieldId !== undefined || old.x !== event.x || old.z !== event.z) continue;
+        slot.firstTick = prior.firstTick;
+        prior.event = undefined;
+        break;
+      }
+      if (!inBounds(event.x, event.z, 2, bounds)) continue;
+      const age = world.tick - slot.firstTick;
+      const opacity = reduced ? (age >= 216 ? 0.52 : 1) : 1 - 0.80 * smooth(saturate((age - 216) / 24));
+      this.layer.setXY(count, 1, opacity);
+      this.mesh.setMatrixAt(count++, transform.makeTranslation(event.x, 0.02, event.z).multiply(this.frostPose));
+    }
+    for (let i = frost; i < FROST_CAP; i++) this.next[i].event = undefined;
+    const old = this.previous;
+    this.previous = this.next;
+    this.next = old;
+    this.mesh.count = count;
+    this.mesh.visible = count > 0;
+    upload(this.mesh.instanceMatrix, count);
+    upload(this.layer, count);
   }
 
   dispose() {
@@ -1532,10 +1628,13 @@ class Marks {
           vec3 cyan = vec3(0.065, 0.565, 1.0);
           vec3 gold = vec3(0.565, 0.332, 0.098);
           vec3 rgb = vec3(0.008, 0.006, 0.012);
-          float a = atan(p.y, p.x + 0.00001);
-          float mist = 0.5 + 0.5 * sin(5.0 * a - clock * 2.2);
-          float smoke = markNoise(p * 3.4 + vec2(clock * 0.4, -clock * 0.3)) * 0.65
-                      + markNoise(p * 7.2 - vec2(clock * 0.55, clock * 0.35)) * 0.35;
+          float a = 0.0, mist = 0.0, smoke = 0.0;
+          if (mode == 2.0 || (mode >= 3.5 && mode < 6.5) || mode >= 8.5) a = atan(p.y, p.x + 0.00001);
+          if ((mode >= 3.5 && mode < 6.5) || (mode >= 8.5 && mode < 11.5)) {
+            mist = 0.5 + 0.5 * sin(5.0 * a - clock * 2.2);
+            smoke = markNoise(p * 3.4 + vec2(clock * 0.4, -clock * 0.3)) * 0.65
+                  + markNoise(p * 7.2 - vec2(clock * 0.55, clock * 0.35)) * 0.35;
+          }
           float alpha = 0.0;
           if (mode < 0.5) {
             rgb = vec3(0.008, 0.006, 0.012);
@@ -1633,7 +1732,7 @@ class Marks {
         }
       `,
     });
-    mat.customProgramCacheKey = () => 'ds_faction_marks_v4';
+    mat.customProgramCacheKey = () => 'ds_faction_marks_v5';
     this.mesh = new THREE.InstancedMesh(geometry, mat, capacity);
     this.mesh.name = upright ? 'crowd/accents' : 'crowd/ground';
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1760,9 +1859,9 @@ export class CrowdRenderer {
   private lastFrame?: number;
   private clock = 0;
   private nextCorpse = 0;
-  private pendingCast?: number;
+  private pendingCast?: RenderVfxEvent;
   private castColor = 0xe8a848;
-  private readonly playerFootBuf = { x: 0, z: 0 };
+  private readonly playerFootBuf = new THREE.Vector3();
   private hasPlayerFoot = false;
   private readonly consumed = new Map<string, { x: number; z: number }>();
   private readonly awaitingFusion: string[] = [];
@@ -1804,10 +1903,8 @@ export class CrowdRenderer {
       this.awaitingFusion.length = 0;
     }
     if (event.kind === 'cast') {
-      this.pendingCast = event.yaw;
-      if (event.element && STAFF_TINTS[event.element]) this.castColor = STAFF_TINTS[event.element];
-    } else if (event.kind.startsWith('core_') && event.element && STAFF_TINTS[event.element]) {
-      this.castColor = STAFF_TINTS[event.element];
+      this.pendingCast = event;
+      this.castColor = (event.element && STAFF_TINTS[event.element]) || event.color;
     }
     if (event.kind === 'blink') this.pendingBlink = event;
   }
@@ -1896,7 +1993,7 @@ export class CrowdRenderer {
     try {
       const asset = this.assets.getAsset(id);
       if (asset.role === 'enemy') {
-        const batch = new EnemyBatch(model.scene, id, asset);
+        const batch = new EnemyBatch(model.scene, id, asset, this.playerFootBuf);
         this.batches.set(id, batch);
         this.scene.add(batch.mesh);
         this.pendingCompile.push(batch.mesh);
@@ -1931,18 +2028,13 @@ export class CrowdRenderer {
     this.actors.delete(uid);
   }
 
-  private static inBounds(x: number, z: number, pad: number, bounds?: Readonly<GroundCullBounds>): boolean {
-    if (!bounds) return true;
-    return x >= bounds.minX - pad && x <= bounds.maxX + pad && z >= bounds.minZ - pad && z <= bounds.maxZ + pad;
-  }
-
   render(world: WorldSnapshot, interpolation: number, frameDt?: number, fx?: ActorEffects, cullBox?: Readonly<GroundCullBounds>) {
     if (this.disposed) return;
     const stamp = world.tick + interpolation;
     const dt = clamp(frameDt ?? (stamp - (this.lastFrame ?? stamp)) / 60, 0, 0.05);
     this.lastFrame = stamp;
     const oldClock = this.clock;
-    this.clock += dt;
+    if (!this.reduced) this.clock += dt;
     const stars = Math.floor(oldClock * 12) !== Math.floor(this.clock * 12) && !this.reduced;
     if (this.textures.size !== SPRITES.length) for (const id of SPRITES) this.request(id);
     this.live.clear();
@@ -1962,12 +2054,13 @@ export class CrowdRenderer {
       corpse.motion = undefined;
     }
     // Detach identities before allocating replacements, even at full occupancy.
-    for (const [uid, m] of this.motion) {
+    for (const m of this.motion.values()) {
+      const uid = m.e.uid;
       const e = this.live.get(uid);
       if (e?.kind === m.e.kind && e.assetId === m.e.assetId) continue;
       this.motion.delete(uid);
       const hasVisual = m.e.kind === 'enemy'
-        ? this.batches.has(m.e.assetId) && CrowdRenderer.inBounds(m.pose.x, m.pose.z, m.e.radius + 2, cullBox)
+        ? this.batches.has(m.e.assetId) && inBounds(m.pose.x, m.pose.z, m.e.radius + 2, cullBox)
         : this.actors.has(uid);
       if (!e && m.e.kind !== 'player' && m.e.kind !== 'pet' && hasVisual) {
         const corpse = this.corpses[this.nextCorpse];
@@ -1978,11 +2071,22 @@ export class CrowdRenderer {
       this.consumed.delete(uid);
     }
 
-    for (const shot of world.projectiles) {
-      if (shot.kind === 'player' && !this.previousShots.has(shot.uid)
-        && Math.hypot(shot.x - world.player.x, shot.z - world.player.z) <= 2.5) {
-        if (shot.element && STAFF_TINTS[shot.element]) this.castColor = STAFF_TINTS[shot.element];
-        if (this.pendingCast === undefined) this.pendingCast = Math.atan2(shot.vx, shot.vz);
+    // Legacy casts omit the element. Only infer it from a new matching launch,
+    // never from a later hit, a field pulse or a nearby echo acting on its own.
+    const cast = this.pendingCast;
+    if (cast && !cast.element) {
+      let best = 25 * RAD; // outer spread of a five-shot volley is 24 degrees
+      for (const shot of world.projectiles) {
+        if (shot.kind !== 'player' || !shot.element || !STAFF_TINTS[shot.element] || this.previousShots.has(shot.uid)) continue;
+        const dx = shot.x - cast.x, dz = shot.z - cast.z;
+        const speed2 = shot.vx * shot.vx + shot.vz * shot.vz;
+        if (speed2 < 0.01) continue;
+        const t = clamp((dx * shot.vx + dz * shot.vz) / speed2, 0, 5 / 60);
+        if (Math.hypot(dx - shot.vx * t, dz - shot.vz * t) > 0.1) continue;
+        const angle = Math.abs(wrap(Math.atan2(shot.vx, shot.vz) - cast.yaw));
+        if (angle >= best) continue;
+        this.castColor = STAFF_TINTS[shot.element];
+        best = angle;
       }
     }
     this.previousShots.clear();
@@ -1990,7 +2094,7 @@ export class CrowdRenderer {
     for (const e of this.live.values()) {
       let m = this.motion.get(e.uid);
       const visible = e.kind === 'player' || e.kind === 'pet'
-        || CrowdRenderer.inBounds(e.x, e.z, e.kind === 'enemy' ? e.radius + 1.0 : e.radius + 3.0, cullBox);
+        || inBounds(e.x, e.z, e.kind === 'enemy' ? e.radius + 1.0 : e.radius + 3.0, cullBox);
       if (!m) {
         m = new Motion(e, world.tick);
         this.motion.set(e.uid, m);
@@ -2010,19 +2114,30 @@ export class CrowdRenderer {
       const dz = blink?.endZ != null ? blink.endZ - blink.z : e.z - m.e.z;
       const jumped = hero && Math.hypot(dx, dz) > 2.5;
       if (jumped && !this.reduced) this.ghosts?.cast(blink?.x ?? m.e.x, blink?.z ?? m.e.z, dx, dz, fx);
-      if (!this.reduced && e.assetId === 'enemy-1_boar' && e.moveReason === 'dash' && Math.hypot(dx, dz) > 0.05)
-        this.dash.set(e.uid, { x: m.e.x, z: m.e.z, endX: e.x, endZ: e.z, age: 0 });
-      m.advance(e, world.tick, dt, this.reduced, hero ? this.pendingCast : undefined, jumped || !!blink, interpolation);
+      if (!this.reduced && e.assetId === 'enemy-1_boar' && e.moveReason === 'dash' && Math.hypot(dx, dz) > 0.05) {
+        const trail = this.dash.get(e.uid);
+        if (trail) {
+          trail.x = m.e.x;
+          trail.z = m.e.z;
+          trail.endX = e.x;
+          trail.endZ = e.z;
+          trail.age = 0;
+        } else this.dash.set(e.uid, { x: m.e.x, z: m.e.z, endX: e.x, endZ: e.z, age: 0 });
+      }
+      m.advance(e, world.tick, dt, this.reduced, hero ? cast?.yaw : undefined, jumped || !!blink, interpolation);
       if (hero) {
-        this.playerFootBuf.x = m.footX;
-        this.playerFootBuf.z = m.footZ;
+        this.playerFootBuf.set(m.footX, 0, m.footZ);
         this.hasPlayerFoot = true;
+        fx?.playerFoot?.(m.footX, m.footZ);
       }
       this.draw(m, stars, fx);
     }
+    this.ghosts?.sync(world, this.reduced, cullBox);
     this.pendingBlink = this.pendingCast = undefined;
     this.live.clear();
-    [this.firing, this.activeFiring] = [this.activeFiring, this.firing];
+    const oldFiring = this.firing;
+    this.firing = this.activeFiring;
+    this.activeFiring = oldFiring;
     for (const [uid, dash] of this.dash) {
       if (this.reduced || dash.age >= 8 / 60) {
         this.dash.delete(uid);
@@ -2040,7 +2155,7 @@ export class CrowdRenderer {
 
     for (const corpse of this.corpses) {
       if (!corpse.motion) continue;
-      const visible = CrowdRenderer.inBounds(corpse.motion.pose.x, corpse.motion.pose.z, corpse.motion.e.radius + 1.5, cullBox);
+      const visible = inBounds(corpse.motion.pose.x, corpse.motion.pose.z, corpse.motion.e.radius + 1.5, cullBox);
       if (corpse.fall(dt, visible && !this.reduced ? fx : undefined)) {
         if (visible) this.draw(corpse.motion, false);
         else {
@@ -2072,13 +2187,13 @@ export class CrowdRenderer {
     } else {
       let actor = this.actors.get(e.uid);
       if (!actor) {
-        actor = new Actor(model, this.assets.getAsset(e.assetId), e.kind, e.assetId);
+        actor = new Actor(model, this.assets.getAsset(e.assetId), e.kind, e.assetId, this.playerFootBuf);
         actor.root.name = e.uid;
         this.actors.set(e.uid, actor);
         this.scene.add(actor.root);
         this.pendingCompile.push(actor.root);
         if (e.kind === 'player' && actor.soles.length) {
-          this.ghosts = new GhostTrail(this.scene, actor.soles[0].mesh);
+          this.ghosts = new GhostTrail(this.scene, actor.soles[0].mesh, actor.root);
           this.pendingCompile.push(this.ghosts.mesh);
         }
       }
@@ -2110,7 +2225,10 @@ export class CrowdRenderer {
 
   private drawAttackers(m: Motion, rootY: number, fx?: ActorEffects) {
     const { e, pose: p } = m;
-    for (const [i, aim] of (e.attackerAims ?? []).entries()) {
+    const aims = e.attackerAims;
+    if (!aims?.length) return;
+    for (let i = 0; i < aims.length; i++) {
+      const aim = aims[i];
       const mount = p.yaw + i * Math.PI / 2;
       const x = p.x + 0.95 * Math.sin(mount), z = p.z + 0.95 * Math.cos(mount);
       const dx = Math.sin(aim.yaw), dz = Math.cos(aim.yaw);
@@ -2135,11 +2253,11 @@ export class CrowdRenderer {
     if (m.death) return;
     if (m.spawnProgress < 1) {
       const gap = 1 - smooth(m.spawnProgress);
-      this.ground.put(e.faction === 'ally' ? Mark.AllyRift : Mark.Rift, p.x, .023, p.z, 2.1*r, 1.52*r, gap);
+      this.ground.put(e.faction === 'ally' ? Mark.AllyRift : Mark.Rift, p.x, .023, p.z, 1.75 * r, 1.28 * r, gap * .42);
     }
     if (e.kind === 'enemy' || e.kind === 'boss') {
       const winding = e.animState === 'windup';
-      const affixes = e.eliteAffixes ?? [];
+      const affixes = e.eliteAffixes ?? NO_AFFIXES;
       for (let i = 0; i < Math.min(3, affixes.length); i++) {
         const mode = AFFIX_MARKS[affixes[i]];
         if (mode === undefined) continue;
@@ -2155,16 +2273,14 @@ export class CrowdRenderer {
           this.ground.put(eliteAura, p.x, 0.021, p.z, span * 1.06, span * 1.06, alpha * 0.34, p.yaw);
         }
       }
-      const strength = winding ? 0.88 : e.kind === 'boss' ? 0.78 : e.isElite ? 0.68 : 0.42;
+      const strength = winding ? 0.65 : e.kind === 'boss' ? 0.54 : e.isElite ? 0.42 : 0.20;
       this.ground.put(Mark.Threat, p.x, 0.024, p.z, span, span, alpha * strength, p.yaw);
-      if (winding && this.reduced) {
-        this.ground.put(Mark.Threat, p.x, 0.028, p.z, r * 1.95, r * 1.95, alpha * 0.86, p.yaw);
-      }
     }
-    if (e.faction !== 'ally' || e.kind === 'pet') return;
+    // The player's anchor has its own pass above hazards in VfxManager.
+    if (e.faction !== 'ally' || e.kind === 'pet' || e.kind === 'player') return;
     const size = ringRadius(e) / 0.78;
     const style = e.kind === 'colossus' ? Mark.Colossus : assetId === TURRET ? Mark.Pedestal : Mark.Ally;
-    const allyAlpha = e.kind === 'player' ? 0.68 : e.kind === 'colossus' ? 0.78 : assetId === TURRET ? 0.62 : 0.54;
+    const allyAlpha = e.kind === 'colossus' ? 0.62 : assetId === TURRET ? 0.45 : 0.36;
     this.ground.put(style, p.x, 0.032, p.z, size, size, alpha * allyAlpha, p.yaw);
     if (e.kind === 'minion' && assetId === IMP) {
       const h = e.height;

@@ -18,7 +18,7 @@ export interface HordeDirectorOptions extends EnemyAIOptions {
   torment: Torment;
   rng: () => number;
   onDrop: (source: RaidDropSource, position: Vec2) => void;
-  rain: (target: CombatEntity) => void;
+  rain: (target: CombatEntity, fieldId: string) => void;
 }
 
 const eliteTemplates = Object.keys(ELITE_ENEMIES) as EnemyTemplate[];
@@ -146,7 +146,7 @@ export class HordeDirector {
         this.layout.extraction = null;
         this.ports.emitVfx?.({
           ...effect('portal_close', prev, prev.radius, 'arcane'),
-          y: 0.25, color: 0x50c7ff, duration: 0.5,
+          fieldId: this.portalFieldId, y: 0.25, color: 0x50c7ff, duration: 0.5,
         });
         this.ports.onWarning();
       }
@@ -159,7 +159,7 @@ export class HordeDirector {
     if (this.layout.extraction) {
       this.ports.emitVfx?.({
         ...effect('portal_open', this.layout.extraction, this.layout.extraction.radius, 'arcane'),
-        y: 0.25, color: 0xf3ba52, duration: 0.65,
+        fieldId: this.portalFieldId, y: 0.25, color: 0xf3ba52, duration: 0.65,
       });
       this.ports.onWarning();
     }
@@ -223,27 +223,27 @@ export class HordeDirector {
   private environment(tick: number) {
     if (this.layout.id === 'marsh' && tick >= rain.intervalTicks
         && rain.pulseOffsets.some(offset => tick % rain.intervalTicks === offset)) {
-      if (tick % rain.intervalTicks === 0) {
-        this.ports.emitVfx?.({
-          ...effect('acid_rain_pulse', this.ports.player.positionXZ, 6, 'water'),
-          y: 0.35, duration: 0.5,
-        });
-      }
+      const fieldId = 'acidRain:' + (tick - tick % rain.intervalTicks);
+      this.ports.emitVfx?.({
+        ...effect('acid_rain_pulse', this.ports.player.positionXZ, 6, 'water'),
+        fieldId, y: 0.35, duration: 0.5,
+      });
       for (const u of this.ports.index.all()) {
         if (!u.alive || u.faction === 'neutral') continue;
         u.statuses.push({ kind: 'slow', amount: rain.slow, expiry: tick + rain.slowTicks });
-        if (u.faction === 'enemy') this.ports.rain(u);
+        if (u.faction === 'enemy') this.ports.rain(u, fieldId);
       }
     }
     if (this.layout.id !== 'foundry') return;
     if (tick > 0 && tick % magma.intervalTicks === 0) this.startEruption(tick);
     if (this.eruptionTick !== tick) return;
     this.craters.forEach((p, i) => {
-      this.ports.emitVfx?.({ ...effect('magma_erupt', p, magma.radius, magma.damageType), duration: 0.20 });
       const owner: ProjectileOwner = {
         faction: 'neutral', kind: 'environment', casterId: 'foundry', ownerId: 'foundry',
         sourceId: 'eruption/' + tick + '/' + i,
       };
+      this.ports.emitVfx?.({ ...effect('magma_erupt', p, magma.radius, magma.damageType),
+        fieldId: owner.sourceId, duration: 0.20 });
       for (const u of this.ports.index.circle(p, magma.radius, target => target.faction !== 'neutral')) {
         if (!u.alive) continue;
         const ratio = u.kind === 'boss' || u.kind === 'part' ? magma.bossHpRatio : magma.hpRatio;
@@ -317,14 +317,22 @@ export class HordeDirector {
     }
   }
 
+  get portalFieldId() { return 'portal:' + this.windowStart; }
+
   portal(tick: number, heldTicks: number, requiredTicks: number): RenderPortalSnapshot {
     const window = extractionWindow(this.layout.id, tick), p = this.layout.extraction;
     const first = ARENAS[this.layout.id].bossIntervalTicks;
-    const next = tick < first ? first : first + (1 + Math.floor((tick - first) / 7200)) * 7200;
+    const nextOpenTick = tick < first ? first : first + (1 + Math.floor((tick - first) / 7200)) * 7200;
+    const active = !!window && !!p;
+    const held = active ? heldTicks : 0;
+    const windowEndExclusive = window?.end ?? 0;
+    // The tracker has already counted this tick. The last usable tick is end - 1.
+    const canFinish = active && Math.max(0, windowEndExclusive - 1 - tick) >= Math.max(0, requiredTicks - held);
     return {
-      active: !!window && !!p, x: p?.x ?? 0, z: p?.z ?? 0, radius: 3.2,
-      progress: window && p ? Math.min(1, heldTicks / requiredTicks) : 0,
-      remainingSeconds: window ? (window.end - tick) / 60 : 0, nextWindowSeconds: (next - tick) / 60,
+      active, x: p?.x ?? 0, z: p?.z ?? 0, radius: p?.radius ?? 3.2,
+      heldTicks: held, requiredTicks, windowEndExclusive, nextOpenTick, canFinish,
+      progress: Math.min(1, held / requiredTicks),
+      remainingSeconds: window ? (window.end - tick) / 60 : 0, nextWindowSeconds: (nextOpenTick - tick) / 60,
     };
   }
 
@@ -350,8 +358,8 @@ export class HordeDirector {
   }
 
   chestEffects(): RenderVfxEvent[] {
-    return this.chests.map(({ position }) => ({
-      kind: 'chest', ...position, y: .5, radius: .65, yaw: 0, endX: null, endZ: null,
+    return this.chests.map(({ position, uid }) => ({
+      kind: 'chest', fieldId: uid, ...position, y: .5, radius: .65, yaw: 0, endX: null, endZ: null,
       element: null, color: 0xf3ba52, scale: 1, duration: 1, label: '宝箱',
     }));
   }

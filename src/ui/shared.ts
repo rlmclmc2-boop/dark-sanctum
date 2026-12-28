@@ -41,7 +41,6 @@ export function button(label: string, action: () => void, cls = '', reason = '')
   if (reason) {
     node.setAttribute('aria-disabled', 'true');
     node.setAttribute('aria-description', reason);
-    node.prepend(icon('lock'));
   }
   node.addEventListener('click', e => {
     if (node.isConnected && !node.closest('[inert]') && node.getAttribute('aria-disabled') !== 'true' && e.detail <= 1) action();
@@ -71,9 +70,29 @@ const stats: Record<StatKey, string> = {
 };
 export const slotName = (slot: EquipSlot | EquipVisualSlot) => slots[slot];
 export const rarityName = (r: Rarity) => rarity[r];
+const ratioStats = new Set<StatKey>(AFFIX_POOL.filter(a => a.kind === 'ratio').map(a => a.stat));
+
+// Compare integer display units so the signed difference always agrees with the two visible values.
+function displayUnits(key: StatKey, value: number) {
+  const scale = key === 'moveSpeed' ? 100 : ratioStats.has(key) ? 1000 : 1;
+  const scaled = Math.abs(value) * scale;
+  return Math.sign(value) * Math.round(scaled + scaled * Number.EPSILON);
+}
+function statText(key: StatKey, units: number) {
+  if (key === 'moveSpeed') return (units / 100).toFixed(2) + ' 米/秒';
+  return ratioStats.has(key) ? units / 10 + '%' : String(units);
+}
 export function formatStat(key: StatKey, value: number) {
-  const ratio = AFFIX_POOL.some(affix => affix.stat === key && affix.kind === 'ratio');
-  return ratio ? Number((value * 100).toFixed(1)) + '%' : String(Math.round(value));
+  const units = displayUnits(key, value);
+  if (units === 0 && value !== 0) return (value < 0 ? '减少不足 ' : '不足 ') + statText(key, 1);
+  return statText(key, units);
+}
+export function formatStatDelta(key: StatKey, before: number, after: number) {
+  const delta = displayUnits(key, after) - displayUnits(key, before);
+  if (delta === 0 && before !== after) {
+    return (after > before ? '增加不足 ' : '减少不足 ') + statText(key, 1);
+  }
+  return (delta > 0 ? '+' : '') + statText(key, delta);
 }
 export const statName = (key: StatKey) => stats[key];
 export function itemName(item: DeepReadonly<EquipmentItem>) {
@@ -112,6 +131,20 @@ export function elementBadge(element: BadgeElement | null | undefined): HTMLSpan
 
 const resources = ['embers', 'crystals', 'shards', 'gold'] as const;
 const labels = ['余烬', '结晶', '碎片', '金币'];
+let walletSequence = 0;
+
+function setWalletOpen(toggle: HTMLButtonElement, open: boolean) {
+  toggle.setAttribute('aria-expanded', String(open));
+  toggle.parentElement!.dataset.open = String(open);
+  (toggle.nextElementSibling as HTMLElement).hidden = !open;
+}
+export function closeWallet(root: ParentNode = document): boolean {
+  const open = root.querySelector<HTMLButtonElement>('.ds-wallet-toggle[aria-expanded="true"]');
+  if (!open) return false;
+  setWalletOpen(open, false);
+  return true;
+}
+
 export function header(tabs: readonly string[], active: number, select: (index: number) => void, ctx: UIContext) {
   const nav = el('nav', 'ds-nav');
   nav.setAttribute('aria-label', '圣所');
@@ -123,18 +156,27 @@ export function header(tabs: readonly string[], active: number, select: (index: 
   });
   const currency = ctx.save?.permanent.currency ?? ctx.hud.currency;
   const wallet = el('div', 'ds-wallet');
+  const walletId = 'ds-wallet-' + ++walletSequence;
   resources.forEach((key, i) => {
     const value = currency[key];
     const amount = el('span', '', icon(key === 'gold' ? 'coin' : key), el('span', 'ds-unit', labels[i]), el('b', '', value));
     const tooltip = el('span', 'ds-wallet-tooltip', labels[i], ' ', value);
+    tooltip.id = walletId + '-' + key + '-detail';
     const toggle = button('', () => {
-      const open = amount.dataset.open !== 'true';
-      for (const chip of wallet.children) (chip as HTMLElement).dataset.open = 'false';
-      amount.dataset.open = String(open);
+      const open = toggle.getAttribute('aria-expanded') !== 'true';
+      closeWallet(wallet);
+      if (open) {
+        toggle.focus({ preventScroll: true });
+        setWalletOpen(toggle, true);
+      }
     }, 'ds-wallet-toggle');
+    toggle.id = walletId + '-' + key;
+    toggle.dataset.key = 'wallet-' + key;
+    toggle.setAttribute('aria-controls', tooltip.id);
     toggle.setAttribute('aria-label', labels[i] + ' ' + value);
-    toggle.title = labels[i] + ' ' + value;
+    toggle.addEventListener('blur', () => setWalletOpen(toggle, false));
     amount.append(toggle, tooltip);
+    setWalletOpen(toggle, false);
     wallet.append(amount);
   });
   const settings = button('', ctx.settings, 'ds-settings-button');
@@ -145,16 +187,19 @@ export function header(tabs: readonly string[], active: number, select: (index: 
 }
 
 // Only the active release is addressable. A failed fetch can be retried without reloading the session.
-let images: Promise<Map<string, string>> | undefined;
+type ImageEntry = { url: string; size: [number, number] | null };
+let images: Promise<Map<string, ImageEntry>> | undefined;
 function imageIndex() {
   return images ??= fetch('./assets/runtime/manifest.json').then(async response => {
     if (!response.ok) throw new Error('无法读取图像清单');
     const { assets, release } = await response.json() as V2AssetManifest;
-    const map = new Map<string, string>();
-    for (const { assetId, runtimePath, role } of assets) {
+    const map = new Map<string, ImageEntry>();
+    for (const { assetId, runtimePath, role, textureSize } of assets) {
       if (['icon', 'portrait', 'equipment'].includes(role) && /^[a-f0-9]{20}$/.test(release)
         && runtimePath.startsWith(`assets/runtime/versions/${release}/`)
-        && !runtimePath.includes('..') && /^[\w/@.-]+\.(png|svg)$/.test(runtimePath)) map.set(assetId, './' + runtimePath);
+        && !runtimePath.includes('..') && /^[\w/@.-]+\.(png|svg)$/.test(runtimePath)) {
+        map.set(assetId, { url: './' + runtimePath, size: textureSize });
+      }
     }
     return map;
   }).catch(error => { images = undefined; throw error; });
@@ -165,6 +210,7 @@ export function assetImage(id: string, alt: string) {
   img.alt = alt;
   img.draggable = false;
   img.decoding = 'async';
+  img.style.aspectRatio = '1';
   if (id.startsWith('equip_')) img.loading = 'lazy';
   const fail = () => {
     if (!img.isConnected) return;
@@ -181,9 +227,10 @@ export function assetImage(id: string, alt: string) {
   img.dataset.asset = id;
   img.onerror = fail;
   void imageIndex().then(map => {
-    const url = map.get(id);
-    if (url) img.src = url;
-    else fail();
+    const entry = map.get(id);
+    if (!entry) return fail();
+    if (entry.size) [img.width, img.height] = entry.size;
+    img.src = entry.url;
   }, fail);
   return img;
 }

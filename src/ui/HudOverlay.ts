@@ -2,7 +2,7 @@ import { CLASS_DEFS } from '../data/classes';
 import { ENEMY_DEFS } from '../data/enemies';
 import { MODULE_BY_ID } from '../data/mageModules';
 import type {
-  DeepReadonly, FloatingTextEvent, GameSettings, HudSnapshot, RenderEntitySnapshot, WorldSnapshot,
+  DeepReadonly, FloatingTextEvent, GameSettings, HudSnapshot, PickupNotice, RenderEntitySnapshot, WorldSnapshot,
 } from '../types/game';
 import {
   FloatingTextManager, glyphShape, inside, intersects, type HudRect, type ProjectPoint,
@@ -43,12 +43,26 @@ const percent = (value: number) => Math.round(clamp(value) * 400) / 4 + '%';
 const recharge = (value: number) => Math.round(clamp(value) * 200) / 2 + '%';
 const time = (seconds: number) => String(Math.floor(seconds / 60)).padStart(2, '0') + ':' +
   String(Math.floor(seconds % 60)).padStart(2, '0');
-export function formatExtraction(progress: number, seconds = 4) {
+export function formatExtraction(progress: number, seconds = 4, heldTicks?: number) {
   const total = seconds.toFixed(1);
   const completedTenths = Math.round(seconds * 10);
-  const elapsed = progress >= 1 ? total : (Math.min(completedTenths - 1,
-    Math.floor(clamp(progress) * seconds * 10)) / 10).toFixed(1);
+  const tenths = heldTicks === undefined ? Math.floor(clamp(progress) * seconds * 10) : Math.floor(heldTicks / 6);
+  const elapsed = progress >= 1 ? total : (Math.min(completedTenths - 1, tenths) / 10).toFixed(1);
   return elapsed + ' / ' + total;
+}
+
+const auraMargin = 5; // Include the shadow below each rune as well as the visible border.
+export function auraSlot(face: HudRect, size: Size, field: HudRect, blocked: readonly HudRect[]): HudRect | null {
+  const width = size.width + 2 * auraMargin, height = size.height + 2 * auraMargin;
+  const center = Math.round(face.x + (face.width - width) / 2);
+  const above = Math.floor(face.y - height);
+  const left = Math.floor(face.x - width), right = Math.ceil(face.x + face.width);
+  const side = Math.floor(face.y + (face.height - height) / 2);
+  for (const [x, y] of [[center, above], [left, above], [right, above], [left, side], [right, side], [center, above - height]]) {
+    const box = { x, y, width, height };
+    if (inside(box, field) && !blocked.some(other => intersects(other, box))) return box;
+  }
+  return null;
 }
 
 const clean = (value: string, fallback: string) => {
@@ -76,6 +90,49 @@ function hide(node: HTMLElement, hidden: boolean) {
 function setStyle(node: HTMLElement, key: string, value: string) {
   if (node.style.getPropertyValue(key) !== value) node.style.setProperty(key, value);
 }
+
+const pickupSource = { player: '拾取', pet: '宠物拾取', swap: '换入', levelUp: '升级' };
+function pickupName(item: PickupNotice): string {
+  const name = clean(item.label, item.kind === 'equipment' ? '装备' : '本局奖励');
+  if (item.kind !== 'equipment' || !item.note || name.endsWith(item.note)) return name;
+  return name + ' ' + clean(item.note, '');
+}
+function pickupDetail(item: PickupNotice): string {
+  if (item.protection === 'soul') return '已魂绑 本件尚未撤出 阵亡保留';
+  if (item.kind === 'module') return '已入本局组件池';
+  if (item.protection === 'volatile') {
+    const slots = item.bagUsed === undefined || !item.bagCapacity ? '' : '行囊 ' + item.bagUsed + '/' + item.bagCapacity + ' ';
+    return slots + '阵亡失去';
+  }
+  return item.kind === 'duo' ? '双重机制已获得' : '本局生效';
+}
+
+/** Read the confirmed projection, including every soul-bound item even after ordinary entries roll off. */
+export function pickupHistory(hud: HudSnapshot): HTMLDetailsElement {
+  const history = document.createElement('details');
+  history.className = 'ds-pickup-history';
+  const records = hud.pickupFeed?.filter(item => item.sessionId === hud.sessionId && item.raidId === hud.raidId) ?? [];
+  history.hidden = !records.length;
+  const title = document.createElement('summary');
+  title.textContent = '近期获取记录 ' + records.length;
+  history.append(title);
+  for (const item of records.reverse()) {
+    const row = element(history, 'ds-pickup-entry');
+    row.dataset.rarity = item.rarity ?? '';
+    row.dataset.seq = String(item.seq);
+    row.dataset.uid = item.uid;
+    element(row, 'ds-pickup-name', 'span').textContent = time(item.tick / 60) + '　' + pickupSource[item.source] + ' ' + pickupName(item);
+    element(row, 'ds-pickup-detail', 'span').textContent = pickupDetail(item) +
+      (item.protection === 'soul' ? '，未撤出时回收一成' : '');
+  }
+  return history;
+}
+
+type PickupBatch = {
+  first: PickupNotice; protectedItems: PickupNotice[]; shown: number;
+  total: number; equipment: number; modules: number;
+};
+
 function button(parent: HTMLElement, id: string, label: string) {
   const node = document.createElement('button');
   node.className = 'ds-hud-' + id;
@@ -103,7 +160,7 @@ function gauge(host: HTMLElement, cls: string) {
   meter.setAttribute('aria-valuemax', '100');
   let last = '', fill = '';
   return {
-    meter,
+    meter, track,
     update(name: string, value: number, text = name) {
       const amount = Math.round(100 * clamp(value));
       const next = percent(value);
@@ -146,6 +203,12 @@ export class HudOverlay {
   private readonly telemetry = element(this.top, 'ds-telemetry');
   private readonly stats = element(this.telemetry, 'ds-hud-stats');
   private readonly message = element(this.telemetry, 'ds-hud-announcement');
+  private readonly pickup = element(this.telemetry, 'ds-hud-pickup');
+  private readonly pickupLabel = element(this.pickup, 'ds-pickup-name', 'span');
+  private readonly pickupInfo = element(this.pickup, 'ds-pickup-detail', 'span');
+  private readonly pickupBatches: PickupBatch[] = [];
+  private lastPickupSeq = -1;
+  private pickupTick?: number;
   private readonly portal = element(this.telemetry, 'ds-hud-portal');
   private readonly compass = document.createElement('span');
   private readonly portalArrow = angleArrow();
@@ -175,7 +238,11 @@ export class HudOverlay {
   private readonly fps = element(this.xp.meter, 'ds-frame-rate', 'span');
   private readonly legion = element(this.bottom, 'ds-legion');
   private readonly items = element(this.bottom, 'ds-hud-counts');
+  private readonly currency = element(this.bottom, 'ds-hud-currency');
+  private readonly money = element(this.currency, 'ds-hud-money', 'span');
+  private readonly moneyHint = element(this.currency, 'ds-hud-risk', 'span');
   private readonly bag = button(this.bottom, 'bag', '行囊');
+  private readonly slotsUsed = document.createElement('span');
   private readonly pause = button(this.bottom, 'pause', '暂停');
   readonly blinkButton = button(this.bottom, 'blink', '闪现');
   private readonly blinkFeedback = element(this.bottom, 'ds-blink-feedback', 'span');
@@ -184,11 +251,11 @@ export class HudOverlay {
   readonly floatingText = new FloatingTextManager(this.labels, text => {
     setText(this.message, text);
     hide(this.message, !text);
-    hide(this.stats, !!text);
   });
   private readonly hints: HintView[] = [];
   private readonly hintSizes = new Map<string, Size>();
   private readonly auraBadges: AuraView[] = [];
+  private readonly auraSizes = new Map<number, Size>();
   private readonly abort = new AbortController();
   private readonly reduced = matchMedia('(prefers-reduced-motion: reduce)');
   private readonly landscape = matchMedia('(orientation: landscape) and (max-height: 500px)');
@@ -215,6 +282,7 @@ export class HudOverlay {
   private rect: HudRect = { x: 0, y: 0, width: 0, height: 0 };
   private reducedMotion = false;
   private portalTurn = '';
+  private thresholds = '';
   private stickTransform = '';
   private stickX = 0;
   private stickY = 0;
@@ -232,6 +300,11 @@ export class HudOverlay {
     this.root.hidden = true;
     this.root.setAttribute('aria-label', '战斗状态');
     this.message.setAttribute('role', 'status');
+    this.pickup.hidden = true;
+    this.pickup.setAttribute('role', 'status');
+    this.pickup.setAttribute('aria-atomic', 'true');
+    this.bag.replaceChildren('行囊 ', this.slotsUsed);
+    this.moneyHint.textContent = '货币阵亡失去';
     this.fans.setAttribute('role', 'group');
     this.fans.setAttribute('aria-label', '自动法阵冷却');
     this.compass.className = 'ds-compass';
@@ -415,6 +488,7 @@ export class HudOverlay {
   /** Zoom, DPR and late web fonts change glyph advances: forget every cached label size. */
   private readonly resetMeasurements = () => {
     this.hintSizes.clear();
+    this.auraSizes.clear();
     this.floatingText.resetMeasurements();
   };
 
@@ -437,7 +511,7 @@ export class HudOverlay {
     if (this.root.hidden) return;
     if (force || this.obstaclesDirty) {
       this.obstaclesDirty = false;
-      const nodes = [...this.root.ownerDocument.querySelectorAll<HTMLElement>('.ds-tutorial, .ds-toast')];
+      const nodes = [...this.root.ownerDocument.querySelectorAll<HTMLElement>('.ds-tutorial, .ds-toast, .ds-blink-feedback')];
       const known = this.obstacles.map(o => o.node);
       if (nodes.length !== known.length || nodes.some((node, i) => node !== known[i])) {
         for (const node of known) if (!nodes.includes(node)) this.observer.unobserve(node);
@@ -478,11 +552,91 @@ export class HudOverlay {
     if (this.xp.meter.dataset.fps !== flag) this.xp.meter.dataset.fps = flag;
   }
 
+  private collectPickups(hud: HudSnapshot) {
+    const feed = hud.pickupFeed;
+    if (!feed?.length || feed[feed.length - 1].seq <= this.lastPickupSeq) return;
+    const previous = this.pickupBatches[0];
+    for (const item of feed) {
+      if (item.sessionId !== hud.sessionId || item.raidId !== hud.raidId || item.seq <= this.lastPickupSeq) continue;
+      let batch = this.pickupBatches.find(entry => entry.first.tick === item.tick);
+      if (!batch) {
+        batch = { first: item, protectedItems: [], shown: 0, total: 0, equipment: 0, modules: 0 };
+        this.pickupBatches.push(batch);
+      }
+      batch.total++;
+      if (item.kind === 'equipment') batch.equipment++;
+      if (item.kind === 'module') batch.modules++;
+      if (item.protection === 'soul') {
+        if (!batch.protectedItems.length) {
+          batch.shown = 0;
+          if (batch === previous) this.pickupTick = undefined;
+        }
+        batch.protectedItems.push(item);
+      }
+      this.lastPickupSeq = item.seq;
+    }
+    // Preserve high-rarity arrival order and the interrupted notice's elapsed time. Keep only
+    // one waiting ordinary summary behind the current one; the expanded log uses the source feed.
+    const rare = this.pickupBatches.filter(entry => entry.protectedItems.length);
+    const ordinary = this.pickupBatches.filter(entry => !entry.protectedItems.length);
+    if (ordinary.length > 2) {
+      const latest = ordinary.pop()!;
+      for (const pending of ordinary.splice(1)) {
+        latest.total += pending.total;
+        latest.equipment += pending.equipment;
+        latest.modules += pending.modules;
+      }
+      ordinary.push(latest);
+    }
+    this.pickupBatches.splice(0, this.pickupBatches.length, ...rare, ...ordinary);
+    if (this.pickupBatches[0] !== previous) this.pickupTick = undefined;
+  }
+
+  private showPickup(tick: number, boss: boolean) {
+    // Announcements and modal changes suspend the visible lifetime, including the first frame.
+    const busy = !this.live() || !this.message.hidden || this.obstacles.some(o => o.node.classList.contains('ds-toast'));
+    const batch = this.pickupBatches[0];
+    if (batch && !busy) {
+      if (this.pickupTick !== undefined) batch.shown += Math.max(0, tick - this.pickupTick);
+      this.pickupTick = tick;
+      const { protectedItems, total, equipment, modules } = batch;
+      const index = Math.floor(batch.shown / 180);
+      if (index < Math.max(1, protectedItems.length)) {
+        const first = protectedItems[index] ?? batch.first;
+        const source = first.protection === 'soul' ? '' : pickupSource[first.source] + ' ';
+        const more = total > 1 ? '　共' + total + '项' : '';
+        const compact = boss && this.rect.width < 700;
+        hide(this.stats, compact);
+        hide(this.pickup, false);
+        this.pickup.classList.toggle('ds-pickup-inline', boss);
+        if (this.pickup.dataset.rarity !== (first.rarity ?? '')) this.pickup.dataset.rarity = first.rarity ?? '';
+        setText(this.pickupLabel, source + pickupName(first) + more);
+        const summary = !protectedItems.length && total > 1 ? [
+          equipment ? '装备 ' + equipment : '', modules ? '组件入池 ' + modules : '',
+          total > equipment + modules ? '升级 ' + (total - equipment - modules) : '',
+        ].filter(Boolean).join('　') : pickupDetail(first);
+        setText(this.pickupInfo, summary);
+        return;
+      }
+      this.pickupBatches.shift();
+      if (this.pickupBatches.length) { this.showPickup(tick, boss); return; }
+    }
+    this.pickupTick = undefined;
+    hide(this.pickup, true);
+    hide(this.stats, !this.message.hidden);
+  }
+
   update(snapshot: HudSnapshot, world?: WorldSnapshot | null, settings?: DeepReadonly<GameSettings>): void {
     const prev = this.snapshot;
     const session = snapshot.sessionId + '\n' + (snapshot.raidId ?? '\0');
     const changed = this.session !== session;
     const active = activePhases.has(snapshot.phase);
+    if (changed) {
+      this.pickupBatches.length = 0;
+      this.lastPickupSeq = -1;
+      this.pickupTick = undefined;
+    }
+    this.collectPickups(snapshot);
     if (changed || (prev?.phase === 'combat' && snapshot.phase !== 'combat')) {
       this.clearInput();
       this.floatingText.clear();
@@ -520,9 +674,9 @@ export class HudOverlay {
       if (unslotted > 0) {
         const count = document.createElement('span');
         count.className = 'ds-pending-modules';
-        count.textContent = '待编 ' + unslotted;
+        count.textContent = '池 ' + unslotted;
         this.pause.replaceChildren(action, count);
-        this.pause.setAttribute('aria-label', action + ' ' + count.textContent);
+        this.pause.setAttribute('aria-label', action + ' 组件池未编入 ' + unslotted + ' 件');
       } else {
         this.pause.replaceChildren(icon(paused ? 'resume' : 'pause'), action);
         this.pause.setAttribute('aria-label', action);
@@ -531,6 +685,7 @@ export class HudOverlay {
     const rejected = snapshot.blinkRejectedTick;
     const showReject = snapshot.phase === 'combat' && snapshot.blinkRejectReason && rejected !== undefined
       && snapshot.tick >= rejected && snapshot.tick - rejected < 75;
+    if (this.blinkFeedback.hidden === !!showReject) this.obstaclesDirty = true;
     hide(this.blinkFeedback, !showReject);
     if (showReject) setText(this.blinkFeedback, snapshot.blinkRejectReason === 'blocked' ? '前方受阻' : '充能不足');
     const health = snapshot.hp + '/' + snapshot.stats.maxHp + '/' + snapshot.shield;
@@ -560,11 +715,27 @@ export class HudOverlay {
       this.blinkButton.dataset.charges = String(snapshot.blinkCharges);
       this.blinkButton.setAttribute('aria-label', '闪现 剩余 ' + snapshot.blinkCharges + ' 层');
     }
+    const used = snapshot.bagUsed ?? snapshot.bagCount;
+    if (changed || used !== (prev?.bagUsed ?? prev?.bagCount) || snapshot.bagCapacity !== prev?.bagCapacity ||
+      snapshot.volatileCount !== prev?.volatileCount || snapshot.protectedCount !== prev?.protectedCount) {
+      const capacity = used + '/' + snapshot.bagCapacity;
+      const full = used >= snapshot.bagCapacity;
+      setText(this.slotsUsed, capacity);
+      this.bag.classList.toggle('ds-bag-full', full);
+      const risks = '易失装备 ' + snapshot.volatileCount + '　永存 ' + snapshot.protectedCount;
+      setText(this.items, risks);
+      this.bag.setAttribute('aria-label', '行囊 ' + capacity + (full ? ' 已满，拾取需交换 ' : ' ') + risks);
+    }
     if (snapshot.tick - this.lastUpdate >= 6 || snapshot.tick < this.lastUpdate || prev?.phase !== snapshot.phase) {
       this.lastUpdate = snapshot.tick;
       setText(this.stats, time(snapshot.elapsedSeconds) + '　折磨 ' + tiers[snapshot.torment] + '　击杀 ' + snapshot.kills);
       setText(this.legion, '军团 ' + snapshot.minionCount + '/' + snapshot.minionCap);
-      setText(this.items, '易失 ' + snapshot.volatileCount + '　永存 ' + snapshot.protectedCount);
+      const { gold, shards, crystals } = snapshot.currency;
+      const money = '易失货币　金币 ' + gold + '　碎片 ' + shards + '　结晶 ' + crystals;
+      setText(this.money, money);
+      const compactMoney = '金' + gold + ' 碎' + shards + ' 晶' + crystals;
+      setText(this.moneyHint, '易失货币\n' + (compactMoney.length <= 13 ? compactMoney : '详见行囊'));
+      if (this.currency.getAttribute('aria-label') !== money) this.currency.setAttribute('aria-label', money);
       this.xp.update('等级 ' + snapshot.level + ' 经验 ' + Math.round(snapshot.xp) + '/' + Math.round(snapshot.xpNext),
         snapshot.xp / Math.max(1, snapshot.xpNext), '等级 ' + snapshot.level);
     }
@@ -576,6 +747,7 @@ export class HudOverlay {
       || snapshot.phase !== this.lastProjectedPhase || this.rect !== this.lastProjectedRect
       || this.floatingText.hasQueued;
     this.renderFrame(stale);
+    this.showPickup(tick, !!(this.world && this.world.tick >= snapshot.tick ? this.world.bossHud : snapshot.bossHud));
   }
 
   renderWorld(world: WorldSnapshot): void {
@@ -584,6 +756,7 @@ export class HudOverlay {
       this.syncOverlays();
       this.sampleFrame();
       this.renderFrame(true);
+      this.showPickup(world.tick, !!world.bossHud);
     }
   }
 
@@ -626,19 +799,37 @@ export class HudOverlay {
       setText(this.windup, winding ? '预警 ' + clean(windup.name, '首领招式') + ' ' +
         (Math.ceil((windup.endTick - tick) / 6) / 10).toFixed(1) + ' 秒' : '');
       this.mainHp.update('本体生命', boss.hpRatio, '本体 ' + Math.round(boss.hpRatio * 100) + '%');
+      const thresholds = boss.thresholds?.join(',') ?? '';
+      if (thresholds !== this.thresholds) {
+        this.thresholds = thresholds;
+        const track = this.mainHp.track;
+        track.replaceChildren(...(boss.thresholds ?? []).map(value => {
+          const mark = document.createElement('i');
+          mark.className = 'ds-phase-mark';
+          mark.style.left = percent(value);
+          mark.setAttribute('aria-hidden', 'true');
+          return mark;
+        }));
+        if (boss.thresholds) this.mainHp.meter.setAttribute('aria-description',
+          '二阶段 ' + percent(boss.thresholds[0]) + '，三阶段 ' + percent(boss.thresholds[1]));
+        else this.mainHp.meter.removeAttribute('aria-description');
+      }
       for (let i = 0; i < this.parts.length; i++) {
         const bar = this.parts[i], part = boss.parts[i];
         hide(bar.meter, !part);
         if (part) {
           const name = clean(part.name, '部件');
-          const short = this.portrait.matches && boss.parts.length > 1 ? i === 0 ? '左卫' : '右卫' : name;
-          bar.update(name, part.hpRatio, short);
+          bar.update(name, part.hpRatio);
         }
       }
       this.poise.update('韧性', boss.poiseRatio, '韧性 ' + Math.round(boss.poiseRatio * 100));
     }
     hide(this.portal, !portal);
-    const metering = !!portal?.active && portal.progress > 0;
+    const late = !!portal?.active && portal.canFinish === false;
+    const metering = !!portal?.active && (portal.heldTicks ?? portal.progress) > 0;
+    this.portal.classList.toggle('ds-window-short', late);
+    this.extraction.meter.classList.toggle('ds-window-short', late);
+    this.labels.classList.toggle('ds-window-short', late);
     if (metering && this.extraction.meter.hidden) this.extractionDirty = true;
     hide(this.extraction.meter, !metering);
     if (portal) {
@@ -648,12 +839,17 @@ export class HudOverlay {
         const turn = deg(bearing(portal));
         if (turn !== this.portalTurn) { this.portalTurn = turn; this.portalArrow.style.transform = turn; }
       }
-      setText(this.portalTime, portal.active ? '关窗 ' + Math.ceil(portal.remainingSeconds) + ' 秒'
-        : '下一撤离窗 ' + time(Math.ceil(portal.nextWindowSeconds)));
+      const next = portal.nextOpenTick === undefined ? portal.nextWindowSeconds : Math.max(0, portal.nextOpenTick - tick) / 60;
+      const remaining = portal.windowEndExclusive === undefined ? portal.remainingSeconds
+        : Math.max(0, portal.windowEndExclusive - tick) / 60;
+      setText(this.portalTime, late ? '本窗时间不足\n下窗 ' + time(Math.ceil(next))
+        : portal.active ? '关窗 ' + Math.ceil(remaining) + ' 秒' : '下一撤离窗 ' + time(Math.ceil(next)));
       if (metering) {
-        const total = hud.utility.extractionTicks / 60;
-        this.extraction.update('撤离读条', portal.progress,
-          '撤离 ' + formatExtraction(portal.progress, total) + ' 秒\n圈内可移动，受伤不中断，离圈重置');
+        const required = portal.requiredTicks ?? hud.utility.extractionTicks;
+        const progress = portal.heldTicks === undefined ? portal.progress : portal.heldTicks / required;
+        const label = '撤离 ' + formatExtraction(progress, required / 60, portal.heldTicks) + ' 秒';
+        this.extraction.update('撤离读条', progress, label + (late ? '\n本窗时间不足，关窗 ' + Math.ceil(remaining) + ' 秒'
+          : '\n圈内可移动，受伤不中断，离圈重置'));
       }
     }
     for (let i = 0; i < this.slots.length; i++) {
@@ -681,7 +877,7 @@ export class HudOverlay {
     setStyle(this.blinkButton, '--ds-recharge', recharge(pending));
     if (!projectLabels || hud.phase !== 'combat' || r.width <= 0 || r.height <= 0) return;
     // A surface that just appeared is measured once here; ResizeObserver keeps it fresh afterwards.
-    if (metering && (this.extractionDirty || !this.extractionRect)) this.syncOverlays();
+    if (this.obstaclesDirty || (metering && (this.extractionDirty || !this.extractionRect))) this.syncOverlays();
     this.lastProjected = world;
     this.lastProjectedTick = tick;
     this.lastProjectedPhase = hud.phase;
@@ -732,7 +928,7 @@ export class HudOverlay {
       if (portal?.active) {
         const distance = Math.hypot(portal.x - x, portal.z - z);
         if (distance > portal.radius) hints.push({ kind: 'door', angle: bearing(portal),
-          priority: 2, eta: 0, label: Math.round(distance) + ' 米 ' + Math.ceil(portal.remainingSeconds) + ' 秒' });
+          priority: 2, eta: 0, label: Math.round(distance) + ' 米 ' + (late ? '时间不足' : Math.ceil(portal.remainingSeconds) + ' 秒') });
       }
       let count = 0, left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
       const corner = (cx: number, cz: number) => {
@@ -782,7 +978,7 @@ export class HudOverlay {
 
   private placeAuraBadges(entities: readonly RenderEntitySnapshot[], project: ProjectPoint, rect: HudRect, blocked: HudRect[]) {
     const px = this.world?.player.x ?? 0, pz = this.world?.player.z ?? 0;
-    const candidates: { labels: AuraKey[]; score: number; x: number; y: number }[] = [];
+    const candidates: { labels: AuraKey[]; score: number; face: HudRect }[] = [];
     for (const e of entities) {
       if (e.faction !== 'enemy' || e.hpRatio <= 0) continue;
       if (!(e.freezeTint > 0) && !e.auras?.length) continue;
@@ -795,23 +991,17 @@ export class HudOverlay {
         }
       }
       if (!tags.length) continue;
-      const p = project(e.x, e.height + 0.35, e.z);
-      if (!p || p.x < rect.x + 12 || p.x > rect.x + rect.width - 12 || p.y < rect.y + 10 || p.y > rect.y + rect.height - 10) continue;
+      const face = this.faceBounds(e, project);
+      if (!face || !intersects(face, rect)) continue;
       const dist = Math.hypot(e.x - px, e.z - pz);
       const priority = e.kind === 'boss' ? -100 : e.isElite ? -50 : 0;
-      candidates.push({ labels: tags, score: priority + dist, x: Math.round(p.x), y: Math.round(p.y) });
+      candidates.push({ labels: tags, score: priority + dist, face });
     }
     candidates.sort((a, b) => a.score - b.score);
     const limit = Math.min(24, candidates.length);
-    const placed: Point[] = [];
     let count = 0;
     for (const cand of candidates) {
       if (count >= limit) break;
-      if (placed.some(pt => Math.abs(pt.x - cand.x) < 28 && Math.abs(pt.y - cand.y) < 22)) continue;
-      placed.push({ x: cand.x, y: cand.y });
-      // Register the rune strip (20px pips, 2px gaps, bottom-centred) so floating text never lands on it.
-      const stripWidth = cand.labels.length * 22 - 2;
-      blocked.push({ x: cand.x - stripWidth / 2 - 2, y: cand.y - 22, width: stripWidth + 4, height: 24 });
       const view = this.auraBadges[count] ??= (() => {
         const div = element(this.labels, 'ds-enemy-auras');
         div.setAttribute('aria-hidden', 'true');
@@ -828,21 +1018,37 @@ export class HudOverlay {
           return badge;
         }));
       }
+      // Pips are fixed-size. Measure the actual strip once per length after a font/viewport change.
+      let size = this.auraSizes.get(cand.labels.length);
+      if (!size) {
+        hide(view.node, false);
+        const bounds = view.node.getBoundingClientRect();
+        if (!bounds.width || !bounds.height) continue;
+        size = { width: Math.ceil(bounds.width), height: Math.ceil(bounds.height) };
+        this.auraSizes.set(cand.labels.length, size);
+      }
+      const slot = auraSlot(cand.face, size, rect, blocked);
+      if (!slot) continue;
+      blocked.push(slot);
       hide(view.node, false);
-      const transform = 'translate3d(' + cand.x + 'px,' + cand.y + 'px,0) translate(-50%,-100%)';
+      const transform = 'translate3d(' + (slot.x + auraMargin) + 'px,' + (slot.y + auraMargin) + 'px,0)';
       if (view.transform !== transform) { view.transform = transform; view.node.style.transform = transform; }
       count++;
     }
     for (let i = count; i < this.auraBadges.length; i++) hide(this.auraBadges[i].node, true);
   }
 
-  private blockEntity(e: Pick<RenderEntitySnapshot, 'x' | 'z' | 'height' | 'radius'>, project: ProjectPoint, blocked: HudRect[]) {
+  private faceBounds(e: Pick<RenderEntitySnapshot, 'x' | 'z' | 'height' | 'radius'>, project: ProjectPoint) {
     const head = project(e.x, e.height, e.z);
     if (!head) return;
     const left = project(e.x - e.radius, e.height, e.z);
     const radius = Math.max(14, left ? Math.abs(head.x - left.x) : 0);
-    const box = { x: head.x - radius, y: head.y - radius - 10, width: radius * 2, height: radius * 2 + 10 };
-    if (intersects(box, this.rect)) blocked.push(box);
+    return { x: head.x - radius, y: head.y - radius - 10, width: radius * 2, height: radius * 2 + 10 };
+  }
+
+  private blockEntity(e: Pick<RenderEntitySnapshot, 'x' | 'z' | 'height' | 'radius'>, project: ProjectPoint, blocked: HudRect[]) {
+    const box = this.faceBounds(e, project);
+    if (box && intersects(box, this.rect)) blocked.push(box);
   }
 
   private hintView(): HintView {

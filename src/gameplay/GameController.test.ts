@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest';
-import type { CommandKind, HudSnapshot, Torment, Vec2 } from '../types/game';
+import type { CommandKind, FloatingTextEvent, HudSnapshot, Torment, Vec2 } from '../types/game';
+import { LEGENDARIES, MODULE_BY_ID } from '../data';
 import { createFreshSave, SAVE_KEY, type LockPort, type StorageLike } from '../systems';
 import { BootSession, GameController, type GameControllerOptions } from './index';
 
-function fixture(seed = 73, pet?: 'pet-2' | 'pet-5', onHud?: (hud: HudSnapshot) => void, torment: Torment = 1) {
+function fixture(seed = 73, pet?: 'pet-0' | 'pet-2' | 'pet-5', onHud?: (hud: HudSnapshot) => void, torment: Torment = 1) {
   const disk = new Map<string, string>();
   if (pet || torment > 1) {
     const save = createFreshSave();
@@ -15,12 +16,22 @@ function fixture(seed = 73, pet?: 'pet-2' | 'pet-5', onHud?: (hud: HudSnapshot) 
     }
     disk.set(SAVE_KEY, JSON.stringify(save));
   }
-  let fail = false, serial = 0;
+  let fail = false, serial = 0, interruptReadback = false, unreadable = false;
   const storage: StorageLike = {
-    getItem: key => disk.get(key) ?? null,
+    getItem(key) {
+      if (unreadable && key === SAVE_KEY) {
+        unreadable = false;
+        throw new Error('readback unavailable');
+      }
+      return disk.get(key) ?? null;
+    },
     setItem(key, bytes) {
       if (fail && key === SAVE_KEY) throw new Error('quota');
       disk.set(key, bytes);
+      if (interruptReadback && key === SAVE_KEY) {
+        interruptReadback = false;
+        unreadable = true;
+      }
     },
   };
   let owned = false;
@@ -49,7 +60,8 @@ function fixture(seed = 73, pet?: 'pet-2' | 'pet-5', onHud?: (hud: HudSnapshot) 
     client.game.frame(0);
     return client;
   }
-  return { open, depart, saved: () => disk.get(SAVE_KEY), failWrite: (value: boolean) => { fail = value; } };
+  return { open, depart, saved: () => disk.get(SAVE_KEY), failWrite: (value: boolean) => { fail = value; },
+    failNextReadback: () => { interruptReadback = true; } };
 }
 
 type Client = Awaited<ReturnType<ReturnType<typeof fixture>['open']>>;
@@ -141,12 +153,38 @@ it('lets live enemies kill the mage and reloads without crediting picked currenc
   expect(picked).toBe(true);
   const save = game.readView().save!;
   expect(save.lastSettlement?.outcome).toBe('death');
+  expect(game.hud().lastRecap).toMatchObject({ damageWindowSeconds: 5, recentDamage: expect.arrayContaining([
+    { source: expect.any(String), amount: expect.any(Number) },
+  ]) });
+  expect(game.hud().lastRecap).toEqual(game.readView().settlement?.recap);
+  expect(f.saved()).not.toContain('"recentDamage"');
   expect(save.permanent.currency.gold).toBe(0);
   expect(save.activeRaid).toBeNull();
   await game.dispose();
   const next = await f.open();
   expect(next.game.readView().save).toEqual(save);
   await next.game.dispose();
+});
+
+it('ranks five seconds of actual health loss, excluding old hits, shield absorption and overkill', async () => {
+  const { game } = await fixture().depart();
+  const raid = game['raid']!;
+  const owner = { kind: 'enemy', faction: 'enemy', ownerId: 'foe', casterId: 'foe', sourceId: 'shot' } as const;
+  const hit = (amount: number, cause: string) =>
+    raid['hit'](owner, raid.player, amount * (100 + raid.player.armor) / 100, 'physical', false, undefined, cause);
+  hit(10, '早先受击');
+  raid.run.tick = 1;
+  raid.player.shield = raid.run.shield = 10;
+  hit(10, '护盾完全吸收');
+  hit(10, '地精');
+  raid.run.tick = 299;
+  hit(20, '地精');
+  hit(1000, '野猪');
+  game['tick']();
+  expect(game.phase).toBe('result');
+  expect(game.hud().lastRecap).toMatchObject({ causeOfDeath: '野猪', damageWindowSeconds: 5,
+    recentDamage: [{ source: '野猪', amount: 80 }, { source: '地精', amount: 30 }] });
+  await game.dispose();
 });
 
 it('does not recover in a second tab and settles an interrupted raid exactly once on next boot', async () => {
@@ -246,39 +284,208 @@ it.each([false, true])('collects every loose drop behind the first full-bag item
     raid.loot.drop(raid.save, raid.run, { uid: 'box-' + i, tick: i * 5400, source: 'chest', playerKill: false }, center);
   }
   game.frame(17);
-  expect(game.hud()).toMatchObject({ phase: 'combat', bagCount: 12, currency: { gold: 120 } });
+  expect(game.hud()).toMatchObject({ phase: 'combat', bagCount: 12, bagUsed: 12, currency: { gold: 120 } });
+  const batch = game.hud().pickupFeed!;
+  expect(batch.filter(n => n.kind === 'equipment').map(n => n.bagUsed)).toEqual(Array.from({ length: 12 }, (_, i) => i + 1));
+  expect(batch.filter(n => n.kind === 'module')).toHaveLength(6);
   if (extracting) {
     for (let held = 1; held < raid.stats.utility.extractionTicks - 1; held++) {
       raid.run.tick++;
       expect(raid.advancePortal()).toBe(false);
     }
   }
+  // For the non-extracting case leave the circle, keeping all drops in contact at the new position.
+  const at = extracting ? center : { x: center.x + 3.21, z: center.z };
+  raid.player.positionXZ = { ...at };
+  raid.index.upsert(raid.player);
   // T6 bosses always drop a crystal. Position equipment ahead of both piles of currency.
   for (const serial of [1, 2]) {
     raid.loot.drop(raid.save, raid.run, { uid: 'boss-' + serial, tick: raid.run.tick - 2 + serial,
       source: 'boss', bossSerial: serial, playerKill: true },
-      { x: center.x + 0.32 + serial - 1, z: center.z + 0.06 });
+      { x: at.x + 0.32 + serial - 1, z: at.z + 0.06 });
   }
-  const first = raid.loot.contacts(center, raid.stats.utility)[0];
+  const first = raid.loot.contacts(at, raid.stats.utility)[0];
   expect(first.kind).toBe('equipment');
   game.frame(34);
   const payout = { gold: 320, shards: 10, crystals: 2, embers: 0 };
   expect(raid.run.currency).toEqual(payout);
   expect(raid.run.pool).toHaveLength(10);
   expect(raid.run.level).toBe(5);
-  expect(raid.loot.contacts(center, raid.stats.utility).map(d => d.kind)).toEqual(Array(6).fill('equipment'));
+  expect(raid.loot.contacts(at, raid.stats.utility).map(d => d.kind)).toEqual(Array(6).fill('equipment'));
   if (extracting) {
     const saved = game.readView().save!;
     expect(game.phase).toBe('result');
     expect(saved.lastSettlement).toMatchObject({ outcome: 'extracted', currency: payout });
     expect(saved.permanent.currency).toEqual(payout);
     expect(saved.permanent.stash).toHaveLength(12);
+    expect(game.hud().lastRecap).toMatchObject({ allBossesDefeated: [1, 2], reactions: raid.run.progress.reactions });
   } else {
     expect(game.phase).toBe('levelUp');
     for (let level = 2; level <= 5; level++) choose(client, game.hud());
     expect(game.phase).toBe('fullBag');
     expect(game.hud().fullBagOffer?.candidate.uid).toBe(first.uid);
   }
+  await game.dispose();
+});
+
+it('publishes both confirmed legendaries and the module from a single real chest in the same tick', async () => {
+  const seen: HudSnapshot[] = [];
+  const { game } = await fixture(4934, undefined, hud => seen.push(hud)).depart();
+  const raid = game['raid']!;
+  raid.run.tick = 5400;
+  raid.loot.drop(raid.save, raid.run, { uid: 'box', tick: 5400, source: 'chest', playerKill: false }, raid.player.positionXZ);
+  const before = game.hud();
+  expect(before.pickupFeed).toEqual([]);
+  const cursors = new Map(raid.streams.cursors);
+  game['collect'](raid.loot.contacts(raid.player.positionXZ, raid.stats.utility));
+  game.publish();
+  const hud = seen.at(-1)!, feed = hud.pickupFeed!;
+  expect(hud).toMatchObject({ bagUsed: 2, protectedCount: 2, volatileCount: 0 });
+  expect(raid.streams.cursors).toEqual(cursors);
+  expect(before.pickupFeed).toEqual([]);
+  expect(feed.map(n => n.seq)).toEqual([1, 2, 3]);
+  expect(feed.every(n => n.sessionId === hud.sessionId && n.raidId === hud.raidId && n.tick === 5400)).toBe(true);
+  const gear = feed.filter(n => n.kind === 'equipment');
+  expect(gear.map(n => n.bagUsed)).toEqual([1, 2]);
+  expect(new Set(gear.map(n => n.requestId)).size).toBe(2);
+  for (const { item } of raid.save.activeRaid!.protected) {
+    expect(gear).toContainEqual(expect.objectContaining({ uid: item.uid, displayId: item.legendaryId, rarity: 'gold',
+      label: LEGENDARIES.find(l => l.id === item.legendaryId)!.name, source: 'player', protection: 'soul' }));
+  }
+  const module = raid.run.pool[0];
+  expect(feed).toContainEqual(expect.objectContaining({ kind: 'module', uid: module.uid, source: 'player',
+    displayId: module.id, label: MODULE_BY_ID[module.id].name }));
+  expect(game.hud().pickupFeed).toBe(feed);
+  expect(Object.isFrozen(feed) && feed.every(Object.isFrozen)).toBe(true);
+  await game.dispose();
+});
+
+it('withholds the first soul notice on unknown write and resumes the rest of the same tick exactly once', async () => {
+  const f = fixture(4934), { game, send } = await f.depart();
+  const raid = game['raid']!;
+  raid.run.tick = 5400;
+  raid.loot.drop(raid.save, raid.run, { uid: 'box', tick: 5400, source: 'chest', playerKill: false }, raid.player.positionXZ);
+  f.failNextReadback();
+  game['collect'](raid.loot.contacts(raid.player.positionXZ, raid.stats.utility));
+  const id = game.readView().pendingRequestId!;
+  expect(JSON.parse(f.saved()!).activeRaid.protected).toHaveLength(1);
+  expect(game.hud()).toMatchObject({ phase: 'committing', pickupFeed: [], bagUsed: 0 });
+  expect(() => send('retry', {}, 'wrong-receipt')).toThrow();
+  expect(game.hud().pickupFeed).toEqual([]);
+  send('retry', {}, id);
+  const hud = game.hud();
+  expect(hud).toMatchObject({ phase: 'paused', tick: 5400, bagUsed: 2, protectedCount: 2 });
+  expect(hud.pickupFeed!.map(n => n.kind)).toEqual(['equipment', 'equipment', 'module']);
+  expect(hud.pickupFeed![0].requestId).toBe(id);
+  expect(() => send('retry', {}, id)).toThrow();
+  expect(game.hud().pickupFeed).toBe(hud.pickupFeed);
+  expect(JSON.parse(f.saved()!).activeRaid.protected).toHaveLength(2);
+  await game.dispose();
+});
+
+it('reports the actual collecting pet and never treats a ground candidate as an acquisition', async () => {
+  const { game } = await fixture(73, 'pet-0').depart();
+  const raid = game['raid']!;
+  raid.run.tick = 5400;
+  raid.loot.drop(raid.save, raid.run, { uid: 'pet-box', tick: 5400, source: 'chest', playerKill: false }, { x: 6, z: 0 });
+  const item = game.world()!.lootDrops.find(d => d.kind === 'equipment' && ['green', 'blue'].includes(d.rarity!))!;
+  Object.assign(raid.loot.petPosition, { x: item.x, z: item.z });
+  game.frame(17);
+  expect(game.hud().pickupFeed).toEqual([expect.objectContaining({ source: 'pet', uid: item.uid, label: item.label,
+    protection: 'volatile', bagUsed: 1, bagCapacity: 12 })]);
+  expect(game.hud().equipped).toEqual({});
+  await game.dispose();
+});
+
+it('assigns a new event to a displaced item on re-entry and records each successful swap once', async () => {
+  const { game, send } = await fixture().depart();
+  const raid = game['raid']!;
+  raid.run.tick = 37800;
+  for (let i = 1; i <= 7; i++) raid.loot.drop(raid.save, raid.run,
+    { uid: 'box-' + i, tick: i * 5400, source: 'chest', playerKill: false }, raid.player.positionXZ);
+  game['collect'](raid.loot.contacts(raid.player.positionXZ, raid.stats.utility));
+  const hud = game.hud(), { candidate, replaceableUids } = hud.fullBagOffer!;
+  expect(hud.pickupFeed!.some(n => n.uid === candidate.uid)).toBe(false);
+  const replaceUid = replaceableUids[0];
+  send('swap', { uid: candidate.uid, replaceUid }, 'swap-1');
+  expect(game.hud().pickupFeed!.at(-1)).toMatchObject({ source: 'swap', requestId: 'swap-1', uid: candidate.uid, bagUsed: 12 });
+  expect(raid.loot.contacts(raid.player.positionXZ, raid.stats.utility).some(d => d.uid === replaceUid)).toBe(false);
+  raid.loot.contacts({ x: 15, z: 15 }, raid.stats.utility);
+  const reentered = raid.loot.contacts(raid.player.positionXZ, raid.stats.utility).find(d => d.uid === replaceUid)!;
+  game['collect']([reentered]);
+  send('swap', { uid: replaceUid, replaceUid: replaceableUids[1] }, 'swap-2');
+  const notices = game.hud().pickupFeed!.filter(n => n.uid === replaceUid);
+  expect(notices.map(n => n.source)).toEqual(['player', 'swap']);
+  expect(notices[1].seq).toBeGreaterThan(notices[0].seq);
+  expect(game.hud().bagUsed).toBe(12);
+  await game.dispose();
+});
+
+it.each([0, 1])('counts the current portal tick exactly once when entering %i ticks late', async late => {
+  const { game } = await fixture().depart();
+  const raid = game['raid']!, end = 13200;
+  raid.run.tick = end - 240 + late;
+  raid.horde.spawn(raid.run.tick);
+  raid.player.positionXZ = { ...raid.layout.extraction! };
+  for (let i = 1; raid.run.tick < end; raid.run.tick++, i++) {
+    expect(raid.advancePortal()).toBe(i === 240);
+    expect(game.hud().portal).toMatchObject({ active: true, heldTicks: i, requiredTicks: 240,
+      windowEndExclusive: end, nextOpenTick: 18000, canFinish: !late });
+  }
+  raid.horde.spawn(end);
+  expect(raid.advancePortal()).toBe(false);
+  expect(game.world()!.portal).toMatchObject({ active: false, heldTicks: 0, progress: 0, nextOpenTick: 18000 });
+  await game.dispose();
+});
+
+it('keeps pending choices through a continuous hold and pause, then offers them in order on leaving', async () => {
+  const { game, send } = await fixture().depart();
+  const raid = game['raid']!;
+  raid.run.tick = 10800;
+  raid.horde.spawn(raid.run.tick);
+  raid.player.positionXZ = { ...raid.layout.extraction! };
+  raid.index.upsert(raid.player);
+  raid.addXp(135);
+  game['finishTick']();
+  expect(game.hud()).toMatchObject({ phase: 'combat', levelUpOffer: null, portal: { heldTicks: 1 } });
+  expect(raid.run.pendingChoices).toEqual([2, 3]);
+  send('pause');
+  send('resume');
+  expect(game.phase).toBe('combat');
+  expect(raid.streams.cursors.has('upgrade')).toBe(false);
+  raid.player.positionXZ = { x: 0, z: 0 };
+  raid.run.tick++;
+  game['finishTick']();
+  expect(game.hud()).toMatchObject({ phase: 'levelUp', levelUpOffer: { level: 2 }, portal: { heldTicks: 0 } });
+  const offer = game.hud().levelUpOffer!, index = offer.choices.findIndex(c => c.kind === 'module');
+  const choice = offer.choices[index];
+  if (choice.kind !== 'module') throw new Error('expected a module');
+  send('choose', { offerId: offer.offerId, generation: offer.generation, index }, 'choose-2');
+  expect(game.hud().pickupFeed).toEqual([expect.objectContaining({ source: 'levelUp', requestId: 'choose-2',
+    uid: 'upgrade:' + offer.offerId, kind: 'module', displayId: choice.id, label: MODULE_BY_ID[choice.id].name })]);
+  expect(game.hud().levelUpOffer?.level).toBe(3);
+  choose({ game, send }, game.hud());
+  expect(game.phase).toBe('combat');
+  await game.dispose();
+});
+
+it('distinguishes a destroyed seal, stagger and a real boss kill on the floating text port', async () => {
+  const text: FloatingTextEvent[] = [];
+  const { game } = await fixture().depart({
+    setPaused() {}, applySettings() {}, emitVfx() {}, emitFloatingText(e) { text.push(e); }, render() {}, dispose() {},
+  });
+  const raid = game['raid']!;
+  raid.run.tick = 10800;
+  raid.horde.spawn(raid.run.tick);
+  const boss = raid.horde.entities.find(u => u.kind === 'boss')!, part = raid.horde.entities.find(u => u.kind === 'part')!;
+  const owner = { faction: 'ally', ownerId: 'hero-4', casterId: 'hero-4', sourceId: 'starter', kind: 'player' } as const;
+  raid['hit'](owner, part, 100000, 'fire', false);
+  expect(game.hud().bossHud).toMatchObject({ hpRatio: 1, thresholds: [0.7, 0.35] });
+  expect(text.filter(t => t.kind === 'break').map(t => t.recipeLabel)).toEqual(['封印石卫已破坏']);
+  raid.run.tick += 240;
+  raid.horde.poise(boss, 100, raid.run.tick);
+  raid['hit'](owner, boss, 100000, 'fire', false);
+  expect(text.filter(t => t.kind === 'break').map(t => t.recipeLabel)).toEqual(['封印石卫已破坏', '首领破韧', '首领击败']);
   await game.dispose();
 });
 
@@ -443,12 +650,15 @@ it('keeps an unconfirmed soul pickup on the ground and protects exactly once aft
   const gear = game.world()!.lootDrops.find(d => d.kind === 'equipment')!;
   expect(gear?.rarity).toMatch(/^(gold|rainbow)$/);
   expect(pending.save!.activeRaid!.protected).toEqual([]);
+  expect(game.hud().pickupFeed).toEqual([]);
   expect(game.hud().bagCount).toBe(0);
   f.failWrite(false);
   send('retry', {}, pending.pendingRequestId!);
   expect(game.world()!.lootDrops.some(d => d.uid === gear.uid)).toBe(false);
   expect(game.hud().bagCount).toBe(1);
   expect(game.hud().protectedCount).toBe(1);
+  expect(game.hud().pickupFeed).toEqual([expect.objectContaining({ uid: gear.uid,
+    protection: 'soul', requestId: pending.pendingRequestId, source: 'player', bagUsed: 1, bagCapacity: 12 })]);
   expect(game.readView().save!.activeRaid!.protected[0].item).toMatchObject({ uid: gear.uid, unextracted: true });
   await game.dispose();
   const next = await f.open();
@@ -503,7 +713,7 @@ async function acquireItem(pet: 'pet-2' | 'pet-5') {
 it('revokes alpaca protection synchronously on take-back', async () => {
   const { f, client: { game, send }, uid } = await acquireItem('pet-2');
   send('bagStore', { uid });
-  expect(game.hud()).toMatchObject({ bagCount: 0, protectedCount: 1 });
+  expect(game.hud()).toMatchObject({ bagCount: 0, bagUsed: 0, protectedCount: 1 });
   expect(game.readView().save!.activeRaid!.protected[0]).toMatchObject({ reason: 'bag', item: { uid } });
   send('bagTake', { uid });
   expect(game.hud()).toMatchObject({ bagCount: 1, protectedCount: 0 });
@@ -531,11 +741,12 @@ it('keeps an escort volatile for exactly 600 combat ticks, then persists the tra
     const norm = Math.max(1, Math.hypot(v.x, v.z));
     send('move', { x: v.x / norm, z: v.z / norm });
     game.frame(60000 + frame * 1000 / 60);
-    if (game.hud().tick === start + 599) expect(game.hud()).toMatchObject({ bagCount: 1, protectedCount: 0 });
+    if (game.hud().tick === start + 599) expect(game.hud()).toMatchObject({ bagCount: 1, bagUsed: 1, protectedCount: 0 });
   }
   const saved = game.readView();
   expect(saved.save!.activeRaid!.protected).toMatchObject([{ reason: 'escort', item: { uid }, completedTick: start + 600 }]);
   expect(saved.run!.items.some(item => item.uid === uid)).toBe(false);
+  expect(game.hud()).toMatchObject({ bagUsed: 0, protectedCount: 1 });
   await game.dispose();
   const next = await f.open();
   expect(next.game.readView().save!.lastSettlement?.returned).toEqual([uid]);

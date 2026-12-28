@@ -6,7 +6,7 @@ import type {
 import { AssetLoader, type TextureLease } from './AssetLoader';
 import { AudioManager } from './AudioManager';
 import { CrowdRenderer } from './CrowdRenderer';
-import { EnvironmentBuilder, SanctuaryStage, type SanctuaryPreviewOptions } from './EnvironmentBuilder';
+import { EnvironmentBuilder, SanctuaryStage, type AcidRainSchedule, type SanctuaryPreviewOptions } from './EnvironmentBuilder';
 import {
   FrameGovernor, releaseContextBindings, SceneManager, TIER_PROFILES,
   type PlayfieldRect, type TierProfile,
@@ -29,6 +29,7 @@ export interface RendererOptions {
   /** Inject the raid's layout or its shared createArenaLayout factory at composition time. */
   layout: DeepReadonly<ArenaLayout> | ((arena: ArenaId) => DeepReadonly<ArenaLayout>);
   settings?: DeepReadonly<GameSettings>;
+  acidRain?: AcidRainSchedule;
   onError?: (error: Error) => void;
   onFloatingText?: (event: FloatingTextEvent) => void;
 }
@@ -142,7 +143,7 @@ export class V2Renderer implements V2EnginePorts {
     this.audio = new AudioManager(this.assets);
     const ui = canvas.parentElement?.querySelector<HTMLElement>('#ui-root');
     if (ui) this.disconnectUiAudio = observeUiAudio(ui, this.audio);
-    this.env = new EnvironmentBuilder(this.scene.scene, this.scene.mobile);
+    this.env = new EnvironmentBuilder(this.scene.scene, this.scene.mobile, options.acidRain);
     this.crowd = new CrowdRenderer(this.scene.scene, this.assets, this.report, this.warmup);
     this.motion.addEventListener('change', this.updateMotion);
     canvas.addEventListener('webglcontextlost', this.onLost);
@@ -276,7 +277,7 @@ export class V2Renderer implements V2EnginePorts {
     this.env.markShadowDirty();
     this.sanctuary?.markDirty();
     this.sanctuaryDrawnOnce = false;
-    if (this.previous && this.ready && !this.disposed && !this.sanctuaryActive) this.draw(this.previous, this.interpolation);
+    if (this.previous && this.ready && !this.disposed && !this.paused && !this.sanctuaryActive) this.draw(this.previous, this.interpolation);
   };
 
   /**
@@ -285,7 +286,23 @@ export class V2Renderer implements V2EnginePorts {
    * and paces visible frames to the FrameGovernor's Sanctuary cadence.
    */
   renderSanctuaryPreview(opts: SanctuaryPreviewOptions): void {
-    if (this.disposed || this.paused || this.scene.renderer.getContext().isContextLost()) return;
+    if (this.disposed) return;
+    if (!this.sanctuaryActive) {
+      this.sanctuaryActive = true;
+      this.lastSanctuaryVisible = false;
+      this.governor.resetWarmup(20);
+    }
+    // The canvas is shared with combat. A skipped draw alone leaves its last image
+    // visible through column gutters. Keep its CSS size for the resize observer.
+    if (opts.visible === false) {
+      if (this.canvas.style.visibility !== 'hidden') this.canvas.style.visibility = 'hidden';
+      this.lastSanctuaryVisible = false;
+      this.lastRenderWallMs = -1;
+      this.sanctuarySkipped = false;
+      this.sanctuaryAccum = 0;
+      return;
+    }
+    if (this.paused || this.scene.renderer.getContext().isContextLost()) return;
     if (!this.ready) {
       if (!this.loading && !this.failed) {
         const ids = opts.petAssetId ? ['hero-4', opts.petAssetId] : ['hero-4'];
@@ -299,28 +316,13 @@ export class V2Renderer implements V2EnginePorts {
       this.sanctuary.setReducedMotion(reducedMotion);
       this.sanctuary.applyPerfTier(this.governor.profile);
     }
-    if (!this.sanctuaryActive) {
-      this.sanctuaryActive = true;
-      this.lastRenderWallMs = -1;
-      this.sanctuaryAccum = 0;
-      this.sanctuarySkipped = false;
-      this.governor.resetWarmup(20);
-    }
     const { width, height } = this.scene.getCanvasSize();
     const stateKey = opts.arena + '|' + (opts.starterElement ?? '') + '|' + (opts.petAssetId ?? '') + '|' + width + 'x' + height;
-    const visible = opts.visible !== false;
+    const reducedMotion = this.motion.matches || !!this.settings?.reducedMotion;
     const stageDirty = this.sanctuary.consumeNeedsRender();
-
-    if (!visible) {
-      this.lastSanctuaryVisible = false;
+    if (reducedMotion && this.lastSanctuaryVisible && this.sanctuaryDrawnOnce && !stageDirty
+        && this.sanctuaryStateKey === stateKey && !this.sanctuary.retryDue()) {
       this.lastRenderWallMs = -1;
-      this.sanctuarySkipped = false;
-      if (this.sanctuaryDrawnOnce && this.sanctuaryStateKey === stateKey && !stageDirty) return;
-      this.sanctuary.update(opts, width, height);
-      this.scene.renderer.info.reset();
-      this.scene.renderCustomStage(this.sanctuary.scene, this.sanctuary.camera, undefined, this.sanctuary.consumeShadowDirty());
-      this.sanctuaryStateKey = stateKey;
-      this.sanctuaryDrawnOnce = true;
       return;
     }
 
@@ -328,9 +330,9 @@ export class V2Renderer implements V2EnginePorts {
       this.lastSanctuaryVisible = true;
       this.lastRenderWallMs = -1;
       this.sanctuarySkipped = false;
-      this.sanctuaryAccum = Math.max(this.sanctuaryAccum, 1);
+      this.sanctuaryDrawnOnce = false;
+      this.sanctuaryAccum = 0;
     }
-    const reducedMotion = this.motion.matches || !!this.settings?.reducedMotion;
     const maxFps = reducedMotion
       ? Math.min(15, this.governor.profile.sanctuaryMaxFps)
       : this.governor.profile.sanctuaryMaxFps;
@@ -353,6 +355,7 @@ export class V2Renderer implements V2EnginePorts {
     this.sanctuary.update({ ...opts, dt: stepDt }, width, height);
     this.scene.renderer.info.reset();
     this.scene.renderCustomStage(this.sanctuary.scene, this.sanctuary.camera, undefined, this.sanctuary.consumeShadowDirty());
+    if (this.canvas.style.visibility === 'hidden') this.canvas.style.visibility = '';
     this.sanctuaryStateKey = stateKey;
     this.sanctuaryDrawnOnce = true;
   }
@@ -361,6 +364,7 @@ export class V2Renderer implements V2EnginePorts {
     if (this.disposed || this.paused) return;
     if (this.sanctuaryActive) {
       this.sanctuaryActive = false;
+      this.canvas.style.visibility = '';
       this.lastRenderWallMs = -1;
       this.governor.resetWarmup(30);
     }
@@ -393,7 +397,7 @@ export class V2Renderer implements V2EnginePorts {
       const provider = this.layout ?? this.options.layout;
       const layout = typeof provider === 'function' ? provider(world.arena) : provider;
       if (layout.id !== world.arena) throw new Error('战场与地图布局不一致，请重新进入');
-      this.env.build(layout, this.textures);
+      this.env.build(layout, this.textures, this.warmup);
       this.arena = world.arena;
       this.governor.resetWarmup(30);
       this.updateMotion();
@@ -408,8 +412,10 @@ export class V2Renderer implements V2EnginePorts {
     const foot = this.crowd.getPlayerFootPosition() ?? world.player;
     this.scene.setCameraTarget(foot);
     renderer.info.reset();
-    this.vfx.render(world, interpolation, this.scene.getPlayfieldRect().height * renderer.getPixelRatio(), dt, renderer);
-    this.env.render(world, this.vfx.heatWaves, foot);
+    const rect = this.scene.getPlayfieldRect();
+    this.vfx.render(world, interpolation, rect.height * renderer.getPixelRatio(), dt, renderer);
+    const bounds = this.scene.getGroundCullBounds(foot, 1.6, 2.5, 1);
+    this.env.render(world, this.vfx.heatWaves, foot, bounds, rect.height, interpolation, camera.position.y);
     this.scene.render(() => this.vfx!.renderWarnings(renderer, camera, world.telegraphs), this.env.consumeShadowDirty());
   }
 
@@ -434,7 +440,8 @@ export class V2Renderer implements V2EnginePorts {
   }
 
   emitVfx(event: RenderVfxEvent) {
-    if (this.disposed || this.paused || this.played.has(event)) return;
+    // Weather is reconstructed from the absolute ambient window in EnvironmentBuilder.
+    if (this.disposed || this.paused || event.kind === 'acid_rain_pulse' || this.played.has(event)) return;
     this.played.add(event);
     if (this.ready) {
       this.crowd.emit(event);
@@ -494,6 +501,7 @@ export class V2Renderer implements V2EnginePorts {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.canvas.style.visibility = '';
     this.motion.removeEventListener('change', this.updateMotion);
     this.canvas.removeEventListener('webglcontextlost', this.onLost);
     this.canvas.removeEventListener('webglcontextrestored', this.redraw);

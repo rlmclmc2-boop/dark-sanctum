@@ -1,4 +1,4 @@
-import { isSpecial, LEGENDARIES, MODULE_BY_ID, PET_DEFS } from '../data';
+import { isSpecial, LEGENDARIES, MODULE_BY_ID, PET_DEFS, RARITY_META } from '../data';
 import { bagUsed, changeProtection, distanceSquaredXZ, rollRaidDrop, withinPickupRadius,
   type LootStreams, type RaidDropSource } from '../systems';
 import type { EquipmentItem, MetaUtilityStats, ModuleInstance, RenderLootDropSnapshot, SaveDataV2, Vec2,
@@ -14,8 +14,17 @@ export type GroundDrop = {
 
 type GroundItem = Extract<GroundDrop, { kind: 'equipment' }>;
 type SnapshotCandidate = { drop: GroundDrop; distSq: number; priority: number };
-const labels = { xp: '经验', gold: '金币', shards: '碎片', crystals: '结晶', equipment: '装备' };
+const labels = { xp: '经验', gold: '金币', shards: '碎片', crystals: '结晶' };
+const slots = { weapon: '武器', clothes: '护甲', shoes: '战靴', amulet: '护符', ring: '戒指' };
 const legendaryNames = new Map(LEGENDARIES.map(entry => [entry.id, entry.name]));
+function equipmentLabel(item: EquipmentItem) {
+  return (item.legendaryId && legendaryNames.get(item.legendaryId)) ?? RARITY_META[item.rarity].label + slots[item.slot];
+}
+
+export function equipmentNotice(item: EquipmentItem) {
+  return { uid: item.uid, displayId: item.legendaryId ?? item.slot, rarity: item.rarity,
+    label: equipmentLabel(item), note: slots[item.slot] };
+}
 const LOOSE_SNAPSHOT_CAP = 64;
 const SNAPSHOT_RANGE_SQ = 42 * 42;
 const byDistance = (point: Vec2) => (a: GroundDrop, b: GroundDrop) =>
@@ -191,10 +200,7 @@ export class RaidLoot {
 
   collectLoose(run: VolatileRaid, drop: Exclude<GroundDrop, GroundItem>, xp: (base: number) => void) {
     if (!this.ground.delete(drop.uid)) return false;
-    const byPet = this.petTargetUid === drop.uid;
-    this.lastCollector = byPet ? 'pet' : 'player';
-    this.lastCollectedOrigin = { x: drop.position.x, z: drop.position.z };
-    if (byPet) this.petTargetUid = null;
+    this.recordCollector(drop);
     if (drop.kind === 'module') run.pool.push({ ...drop.module });
     else if (drop.kind === 'xp') xp(drop.origin.bundle.xp);
     else {
@@ -207,15 +213,18 @@ export class RaidLoot {
   acceptOrdinary(save: SaveDataV2, run: VolatileRaid, drop: GroundItem, replaceUid?: string) {
     const result = changeProtection({ save, run }, { kind: 'pickup', item: drop.item, replaceUid });
     if (result.persistent) throw new Error('装备需要先确认魂绑');
-    const byPet = this.petTargetUid === drop.uid;
-    this.lastCollector = byPet ? 'pet' : 'player';
-    this.lastCollectedOrigin = { x: drop.position.x, z: drop.position.z };
-    if (byPet) this.petTargetUid = null;
     this.confirm(drop, result.displaced);
     return result.run;
   }
 
+  private recordCollector(drop: GroundDrop) {
+    this.lastCollector = this.petTargetUid === drop.uid ? 'pet' : 'player';
+    this.lastCollectedOrigin = { ...drop.position };
+    if (this.lastCollector === 'pet') this.petTargetUid = null;
+  }
+
   confirm(drop: GroundItem, displaced?: EquipmentItem) {
+    this.recordCollector(drop);
     this.ground.delete(drop.uid);
     if (this.candidate === drop) this.candidate = undefined;
     if (displaced) this.ground.set(displaced.uid, {
@@ -272,7 +281,7 @@ export class RaidLoot {
         label: drop.kind === 'module'
           ? MODULE_BY_ID[drop.module.id].name
           : drop.kind === 'equipment'
-            ? (drop.item.legendaryId && legendaryNames.get(drop.item.legendaryId)) || labels.equipment
+            ? equipmentLabel(drop.item)
             : labels[drop.kind],
       };
     }

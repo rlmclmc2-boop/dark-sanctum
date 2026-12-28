@@ -1,5 +1,6 @@
 import './styles/dark-sanctum.css';
 import { V2Renderer } from './engine';
+import { ARENAS } from './data/enemies';
 import { BootSession, GameController } from './gameplay';
 import { assertV2Catalogs, createArenaLayout } from './systems';
 import { UIManager } from './ui';
@@ -87,7 +88,7 @@ async function bootstrap() {
     session = await BootSession.boot(undefined, undefined, navigation?.type === 'back_forward');
     const save = session.store.snapshot;
     const renderer = engine = new V2Renderer(canvas, {
-      layout: createArenaLayout, settings: save?.settings,
+      layout: createArenaLayout, settings: save?.settings, acidRain: ARENAS.marsh.event,
       onError: error => { if (!recovery.open) fail(error); },
       onFloatingText: event => ui?.emitFloatingText(event),
     });
@@ -187,7 +188,7 @@ async function bootstrap() {
     });
     visit.observe(root.querySelector('.ds-views')!, { childList: true });
     controller.publish();
-    const ARENAS = new Set(['crypt', 'marsh', 'foundry', 'citadel']);
+    const arenaIds = new Set(Object.keys(ARENAS));
     let lastNow = performance.now();
     const draw = (now: number) => {
       if (disposed) return;
@@ -197,12 +198,12 @@ async function bootstrap() {
         controller.frame(now);
         if (controller.phase === 'sanctuary' && !document.hidden) {
           const shell = root.querySelector<HTMLElement>('.ds-shell');
-          const tab = shell?.dataset.tab ?? 'deploy';
-          const hasModal = !!root.querySelector('.ds-dialog, [role=alertdialog]');
-          const wideStage = window.innerWidth >= 900 && window.innerHeight >= 501;
-          const stageVisible = tab === 'deploy' && !hasModal && wideStage;
+          const hasModal = recovery.open || !!root.querySelector('.ds-dialog-panel, .ds-dialog-layer, [role=dialog], [role=alertdialog]');
+          const stageVisible = !hasModal && window.innerWidth >= 900 && window.innerHeight >= 501
+            && !!ui?.isSanctuaryStageVisible() && !!shell?.querySelector('[data-stage-window=true]')
+            && !shell.querySelector('.ds-gear-drawer:not([aria-hidden=true])');
           const rawArena = shell?.dataset.previewArena ?? 'crypt';
-          const arena = (ARENAS.has(rawArena) ? rawArena : 'crypt') as import('./types/game').ArenaId;
+          const arena = (arenaIds.has(rawArena) ? rawArena : 'crypt') as import('./types/game').ArenaId;
           renderer.renderSanctuaryPreview({
             arena,
             starterElement: shell?.dataset.previewElement || null,

@@ -75,7 +75,7 @@ type Hit = {
 };
 
 const life = [78, 54, 48, 42];
-const names = { triune: '三相天灾', fusion: '星界巨像融合', break: '首领击破' };
+const names = { triune: '三相天灾', fusion: '星界巨像融合', break: '破防' };
 const margin = 6; // Include ink, shadow blur and >= 2px safety buffer around each label.
 const maxVisible = 48;
 const POP_MAX_SCALE = 1.28;
@@ -88,7 +88,7 @@ function formatAmount(amount: number): string {
 function textFor(hit: Hit): string {
   const { kind, isKill, tier } = hit.event;
   if (kind === 'reaction') return hit.event.recipeLabel ?? '';
-  if (kind === 'triune' && hit.event.recipeLabel) return hit.event.recipeLabel;
+  if ((kind === 'triune' || kind === 'break') && hit.event.recipeLabel) return hit.event.recipeLabel;
   if (kind === 'triune' || kind === 'fusion' || kind === 'break') return names[kind];
   const value = formatAmount(hit.amount);
   if (kind === 'heal') return '+' + value;
@@ -135,6 +135,7 @@ export class FloatingTextManager {
   /** Forget cached label sizes after zoom, DPR or font changes. */
   resetMeasurements(): void {
     this.sizeCache.clear();
+    for (const hit of this.hits) hit.width = 0;
   }
 
   getActiveBounds(): FloatingBounds[] {
@@ -236,7 +237,7 @@ export class FloatingTextManager {
       if (view.kill !== kill) { view.kill = kill; node.dataset.kill = kill; }
       const text = textFor(hit);
       if (view.text !== text) { view.text = text; node.textContent = text; }
-      const key = event.tier + '|' + event.kind + '|' + (node.dataset.element ?? '') + '|' + glyphShape(text);
+      const key = event.tier + '|' + event.kind + '|' + (node.dataset.element ?? '') + '|' + playerHit + '|' + glyphShape(text);
       const size = this.sizeCache.get(key);
       if (size) {
         hit.width = size.w;
@@ -254,7 +255,7 @@ export class FloatingTextManager {
         if (hit.width && hit.height) this.sizeCache.set(key, { w: hit.width, h: hit.height });
       }
     }
-    let announcement = '';
+    const announcements = new Set<string>();
     let retained = 0;
     for (const hit of this.hits) {
       const { tier, id, x, y, z, sourceX, sourceZ } = hit.event;
@@ -277,7 +278,7 @@ export class FloatingTextManager {
       const box = anchor && this.place(hit, anchor, rise, kickX, maxScale, frame);
       if (!box) {
         if (tier === 0) {
-          if (!announcement) announcement = textFor(hit);
+          announcements.add(textFor(hit));
           setVisible(view, false);
           this.hits[retained++] = hit;
         } else this.drop(hit);
@@ -313,7 +314,7 @@ export class FloatingTextManager {
       setVisible(view, true);
     }
     this.hits.length = retained;
-    this.announce?.(announcement);
+    this.announce?.([...announcements].join('　'));
   }
 
   private place(hit: Hit, p: { x: number; y: number }, rise: number, kickX: number, maxScale: number, frame: FloatingFrame): HudRect | null {

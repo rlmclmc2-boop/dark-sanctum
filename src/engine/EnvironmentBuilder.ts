@@ -1,8 +1,7 @@
 import * as THREE from 'three';
-import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { ArenaId, ArenaLayout, DeepReadonly, GameSettings, WorldSnapshot } from '../types/game';
 import type { AssetLoader, ModelLease } from './AssetLoader';
-import type { TierProfile } from './SceneManager';
+import type { GroundCullBounds, TierProfile } from './SceneManager';
 
 const PRESETS = {
   crypt: {
@@ -13,17 +12,17 @@ const PRESETS = {
   marsh: {
     fog: [0x0b1516, 0.0170], sky: [0x7dbdb0, 0x14201c, 0.82],
     key: [0xb8e6d8, 1.65, -9, 17, 8], rim: [0x52c7be, 1.18, 8, 6, -10],
-    torch: [0xffc270, 3.6, 6.8], floor: [0x1e2c2a, 0.38, 0.09], wall: 0x2b3935,
+    torch: [0xffc270, 3.6, 6.8], floor: [0x293631, 0.80, 0.015], wall: 0x2b3935,
   },
   foundry: {
     fog: [0x150d0f, 0.0148], sky: [0xb89c94, 0x2b1410, 0.74],
     key: [0xffd2ba, 1.80, -9, 17, 6], rim: [0x7ca2f2, 1.30, 7, 7, -11],
-    torch: [0xff7d3d, 3.5, 6.8], floor: [0x232026, 0.54, 0.18], wall: 0x3a2a28,
+    torch: [0xff7d3d, 3.5, 6.8], floor: [0x302c2e, 0.67, 0.38], wall: 0x3a2a28,
   },
   citadel: {
     fog: [0x110c1a, 0.0158], sky: [0xa992cf, 0x211728, 0.84],
     key: [0xe4dcff, 1.82, -11, 16, 6], rim: [0xe8b254, 1.48, 10, 6, -9],
-    torch: [0xffb96e, 4.0, 7.2], floor: [0x2a2338, 0.56, 0.11], wall: 0x342c42,
+    torch: [0xffb96e, 4.0, 7.2], floor: [0x342b42, 0.66, 0.08], wall: 0x342c42,
   },
 } as const;
 
@@ -41,7 +40,8 @@ type Surface = 'floor' | 'pillar' | 'wall';
 const PROFILES: Record<ArenaId, [number, number][]> = {
   crypt: [[0.82, 0.52], [0.77, 0.72], [0.69, 0.76], [0.64, 3.18], [0.72, 3.24],
     [0.72, 3.33], [0.88, 3.55], [0.89, 3.75], [0.74, 3.8], [0.67, 3.66], [0, 3.66]],
-  marsh: [[0.72, 0.5], [0.55, 0.86], [0.52, 1.44], [0.86, 1.52], [0.86, 1.68],
+  marsh: [[0.70, 0.49], [0.51, 0.56], [0.15, 0.58], [0.145, 0.85],
+    [0.21, 0.95], [0.12, 1.10], [0.08, 1.83], [0.43, 2.06], [0.75, 1.53], [0.88, 1.47], [0.86, 1.68],
     [0.76, 1.77], [0.66, 2.12], [0.51, 2.95], [0.37, 3.20], [0.14, 3.27],
     [0.12, 3.61], [0, 3.61]],
   foundry: [[0.85, 0.49], [0.8, 0.69], [0.83, 0.76], [0.8, 0.91], [0.65, 1],
@@ -65,7 +65,14 @@ function pillarGeometry(id: ArenaId) {
     const scale = y >= 0.72 && y <= fluteMaxY ? 1 - flute * (0.5 - Math.cos(angle * 8) * 0.5) ** 3 : 1;
     const radial = Math.hypot(vertex.getX(i), vertex.getZ(i));
     const fracture = id === 'crypt' && y > 3.4 ? radial * Math.max(0, Math.sin(angle + 0.4)) ** 8 * 0.38 : 0;
-    vertex.setXYZ(i, vertex.getX(i) * scale, y - fracture, vertex.getZ(i) * scale);
+    // Lift a broken wedge out of the bell skirt. Its recessed inside and
+    // displaced clapper share the column mesh, shadow and cutaway.
+    const lip = id === 'marsh' && y >= 1.45 && y < 2.1 && radial > .6;
+    const chip = lip ? Math.max(0, Math.cos(angle - .14)) ** 10 * (.43 + .25 * Math.sin(angle * 17)) : 0;
+    const tilt = id === 'marsh' && y > .58 && radial < .3 && y < 1.8 ? -.19 : 0;
+    const breach = id === 'citadel' && y > 3.5
+      ? (.12 + .54 * Math.max(0, Math.cos(angle - 1.1)) ** 4) * radial * (.7 + .3 * Math.sin(7 * angle)) : 0;
+    vertex.setXYZ(i, vertex.getX(i) * scale + tilt, y - fracture + chip - breach, vertex.getZ(i) * scale);
   }
   geometry.computeVertexNormals();
   return geometry;
@@ -190,11 +197,10 @@ const SURFACE_INPUTS = /* glsl */ `
     uniform vec4 uHeatWaves[4];
     uniform sampler2D uStoneNoise;
     uniform float uFloorBump;
-    #ifdef MARSH
-      uniform float uRain;
-      uniform float uRipple;
-      uniform sampler2D uWater;
-    #endif
+  #else
+    uniform vec4 uOccluded[12];
+    uniform int uOccludedCount;
+    uniform float uEyeHeight;
   #endif
 `;
 
@@ -215,19 +221,18 @@ const FLOOR_FINISH = /* glsl */ `
   float wear = clamp(.44 * macroWear + .56 * midWear, 0., 1.);
   float grain = fineSample.b;
   float originDist = length(ground);
-  // Weathered radial stone walkways connecting the central arcane seal toward all eight pillars.
-  float cardPath = min(abs(ground.x), abs(ground.y));
-  float diagPath = min(abs(ground.x - ground.y), abs(ground.x + ground.y)) * .7071068;
-  float pathDist = min(cardPath, diagPath);
-  float fwPath = max(.012, fwidth(pathDist));
-  float walkFade = smoothstep(4.7, 5.5, originDist) * (1. - smoothstep(37., 46., originDist));
-  float walkWeather = smoothstep(.22, .56, .82 - macroWear * .52);
-  float walkMask = (1. - smoothstep(1.06, 1.38, pathDist)) * walkFade * walkWeather;
-  float curbLine = lineMask(pathDist - 1.24, .035, max(.014, fwPath * .9)) * walkFade * walkWeather;
+  // Keep the first six metres quiet. Only the crypt has processional paths.
+  float walkMask = 0., curbLine = 0.;
+  #ifdef CRYPT
+    float pathDist = min(abs(ground.x), abs(ground.y));
+    float walkFade = smoothstep(5.8, 7.4, originDist) * (1. - smoothstep(37., 46., originDist));
+    walkMask = (1. - smoothstep(1.1, 1.4, pathDist)) * walkFade;
+    curbLine = lineMask(pathDist - 1.24, .035, max(.014, fwidth(pathDist))) * walkFade;
+  #endif
   // Irregular staggered stone courses with merged ashlar double-slabs (zero checkerboard repetition).
-  vec2 tile = ground / 2.25;
+  vec2 tile = ground / 2.85;
   #if defined(CRYPT) || defined(MARSH)
-    tile.y *= 1.34;
+    tile.y *= 1.65;
     float rowIdx = floor(tile.y);
     float rowScale = mix(.80, 1.26, stoneHash(vec2(rowIdx, 19.7)));
     float rowShift = stoneHash(vec2(rowIdx, 7.13)) * 2.1;
@@ -237,7 +242,7 @@ const FLOOR_FINISH = /* glsl */ `
     tile = mat2(.7071, .7071, -.7071, .7071) * (ground / 2.15);
     tile += (midWear - .5) * .022;
   #else
-    tile = ground / 2.35;
+    tile = ground / vec2(3.7, 1.83);
     float rowIdxF = floor(tile.y);
     tile.x += .5 * mod(rowIdxF, 2.) + (stoneHash(vec2(rowIdxF, 5.1)) - .5) * .28;
   #endif
@@ -248,7 +253,7 @@ const FLOOR_FINISH = /* glsl */ `
   float mergeLeft = step(.60, stoneHash(cellId + vec2(2.1, 11.7)));
   float suppressX = cellLocal.x > 0. ? mergeRight : mergeLeft;
   #ifdef FOUNDRY
-    suppressX *= .45;
+    suppressX = 0.;
   #endif
   float seamX = mix(.5 - local.x, .5, suppressX);
   float seamY = .5 - local.y;
@@ -263,81 +268,57 @@ const FLOOR_FINISH = /* glsl */ `
   float macroPatch = .72 + .52 * macroWear;
   float variation = (.66 + .36 * slabTone + .26 * (midWear - .42) + .14 * (grain - .5)) * macroPatch;
   diffuseColor.rgb *= slabHue * variation * (.26 + .74 * relief) + .22 * rim;
-  // Walkways carry slightly smoother worn flagstones with chiseled stone curbs.
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.04, .98) + vec3(.004, .003, .002), walkMask * .42);
-  diffuseColor.rgb *= 1. - .34 * curbLine;
-  diffuseColor.rgb += vec3(.018, .014, .010) * lineMask(pathDist - 1.18, .016, fwPath) * walkFade * walkWeather * relief;
-  // Organic cracked flagstone veins driven by domain-warped pre-baked FBM ridges.
-  float crackField = abs(fineSample.a - .5);
-  float crackLine = (1. - smoothstep(.007, .026, crackField)) * smoothstep(.32, .70, midWear);
-  diffuseColor.rgb *= 1. - .50 * crackLine;
-  // Sculpted central arcane inlay seal at origin (0, 0) + distant compass ring (distance-gated).
-  float fwOrig = max(.012, fwidth(originDist) * .85);
-  float groove = abs(originDist - 14.5) < .25 ? lineMask(originDist - 14.5, .042, fwOrig) : 0.;
-  if (originDist < 5.65) {
-    float sealOuter = lineMask(originDist - 5.15, .048, fwOrig);
-    float sealMid = lineMask(originDist - 4.60, .026, fwOrig);
-    float sealInner = lineMask(originDist - 2.35, .034, fwOrig);
-    float sealAngle = atan(ground.y, ground.x + .00001);
-    float spokeWave = abs(sin(sealAngle * 4.));
-    float sealSpokes = (1. - smoothstep(.018, .045, spokeWave)) * smoothstep(2.35, 2.55, originDist) * (1. - smoothstep(4.50, 4.70, originDist));
-    float sealBand = smoothstep(2.1, 2.4, originDist) * (1. - smoothstep(5.05, 5.25, originDist));
-    float runeTicks = lineMask(originDist - 4.88, .12, fwOrig) * smoothstep(.58, .76, sin(sealAngle * 24.));
-    groove = max(groove, max(max(sealOuter, max(sealMid, sealInner)), sealSpokes * .75));
-    diffuseColor.rgb *= 1. - .26 * groove;
-    vec3 inlayTint = vec3(.082, .058, .028);
-    #ifdef MARSH
-      inlayTint = vec3(.026, .062, .054);
-    #elif defined(FOUNDRY)
-      inlayTint = vec3(.095, .044, .020);
-    #elif defined(CITADEL)
-      inlayTint = vec3(.098, .070, .032);
-    #endif
-    float inlayMask = max(lineMask(originDist - 5.21, .020, fwOrig), max(lineMask(originDist - 2.41, .016, fwOrig), runeTicks * .65));
-    diffuseColor.rgb = mix(diffuseColor.rgb, inlayTint * (.75 + .5 * relief), clamp(inlayMask * .62 + sealSpokes * .28, 0., .65));
-    totalEmissiveRadiance += inlayTint * (.16 * runeTicks + .08 * sealSpokes * sealBand) * (.65 + .35 * sin(uTime * 1.4 + originDist));
-  } else if (groove > 0.) {
-    diffuseColor.rgb *= 1. - .26 * groove;
-  }
-  float wetness = 0.;
+  float crackLine = 0., wetness = 0.;
   #ifdef FOUNDRY
-    float rivet = length(local - .433);
-    diffuseColor.rgb *= 1. - .52 * lineMask(rivet - .023, .005, aa);
-    float charPatch = smoothstep(.56, .82, macroWear);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.014, .012, .013), charPatch * .52);
-    float fissure = max(lineMask(seam, .005, aa), crackLine * .75) * smoothstep(.46, .74, wear);
-    float forgePulse = .22 + .09 * sin(uTime * 1.9 + wear * 6.5);
-    totalEmissiveRadiance += vec3(.22, .030, .007) * forgePulse * fissure;
+    // Rolled steel has a grain along its long axis, a raised lap and countersunk rivets.
+    float rolling = texture2D(uStoneNoise, ground * vec2(.026, .49)).b;
+    float lap = 1. - smoothstep(.028, .044 + aa, seamY);
+    float rivet = length((local - vec2(.454,.432)) * vec2(2.,1.));
+    float socket = lineMask(rivet,.036,aa);
+    float pin = lineMask(rivet,.019,aa);
+    diffuseColor.rgb *= (.83 + .36 * rolling) * (1. - .5 * lap - .51 * socket);
+    diffuseColor.rgb += vec3(.045,.034,.024) * pin + vec3(.011,.010,.009) * lineMask(seamY-.043,.002,aa);
+    float carbon = smoothstep(.47, .83, macroWear);
+    diffuseColor.rgb *= 1. - carbon * .45;
+    float slot = lineMask(seamY, .004, aa) * smoothstep(.09,.16,seamX);
+    float slag = smoothstep(.42, .62, midWear * .7 + macroWear * .3);
+    totalEmissiveRadiance += vec3(.145,.014,.003) * slot * slag * (.73 + .27 * grain);
   #elif defined(CITADEL)
-    float brass = lineMask(seam - .069, .0035, aa) * smoothstep(.20, .66, wear);
-    float studs = lineMask(length(local - .43), .024, aa);
-    float giltPatch = smoothstep(.64, .88, midWear) * relief * .38;
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.076, .054, .024), clamp(.68 * max(brass, studs) + giltPatch, 0., .72));
-    float shaft = smoothstep(.89, 1., cos(ground.x * .54 + ground.y * .26)) * (.5 + .5 * wear);
-    totalEmissiveRadiance += vec3(.018, .011, .004) * shaft;
+    float brass = lineMask(seam - .057, .0025, aa) * smoothstep(.49, .72, wear);
+    diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.085,.061,.029),brass * .64);
+    // A single skewed rose window. Broken transoms interrupt the oblique
+    // light, and the offset occulting disc leaves an open crescent.
+    vec2 pane = ground - vec2(6.85,-3.65);
+    pane.x += .64 * pane.y;
+    pane.y *= .72;
+    float lancet = abs(pane.x) + .43 * max(0., -pane.y + .7);
+    float windowMask = (1. - smoothstep(3.68,3.85,lancet)) * (1. - smoothstep(4.9,5.2,abs(pane.y)));
+    float bars = lineMask(abs(fract(pane.x * .61) - .5)-.5,.025,.034) * smoothstep(1.85,2.14,length(pane));
+    float lead = max(bars, lineMask(abs(pane.y)-2.55,.065,.06));
+    float eclipse = smoothstep(1.63,1.72,length(pane - vec2(.33,-.24)));
+    float corona = (1. - smoothstep(1.81,1.96,length(pane))) * eclipse;
+    float panes = windowMask * (.27 + .65 * corona) * eclipse * (1. - lead) * (.51 + .49 * midWear);
+    totalEmissiveRadiance += vec3(.098,.054,.017) * panes * (.28 + .72 * relief);
   #elif defined(MARSH)
-    float mossPatch = smoothstep(.46, .76, 1. - macroWear) * (.45 + .55 * (1. - relief));
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.018, .036, .026), mossPatch * .55);
-    wetness = smoothstep(.32, .62, macroWear * .62 + midWear * .38);
-    float wave = sin(ground.y * 11. + ground.x * 2. + wear * 7. + uTime * .7);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.013, .039, .034) * (1. + .16 * wave), wetness * .92);
-    if (uRipple > 0. || uRain > 0.) {
-      vec2 cell = mat2(.94, .342, -.342, .94) * ground * .31;
-      vec2 rCellId = floor(cell);
-      float birth = stoneHash(rCellId);
-      float phase = fract(uTime * 1.25 + birth);
-      vec2 jitter = vec2(stoneHash(rCellId + 4.7), stoneHash(rCellId - 25.3)) - .5;
-      float size = (.15 + .26 * phase) * (.65 + uRipple * .35);
-      vec2 rippleUv = (fract(cell) - .5 - jitter * .56) / size + .5;
-      float ripple = texture2D(uWater, rippleUv).a * sin(phase * 3.14159265);
-      ripple *= smoothstep(.23, .54, stoneHash(rCellId - 2.1)) * smoothstep(1., 3., distance(ground, uFocus));
-      totalEmissiveRadiance += vec3(.026, .082, .068) * ripple * max(uRipple, uRain * .24);
-    }
+    // Broad pools, silt tidemarks and sparse drowned sedge. Never put grain
+    // into the water normal: individual specular pixels read as loot.
+    float basin = macroWear * .60 + midWear * .35 + fineSample.r * .05;
+    wetness = smoothstep(.385, .53, basin);
+    float silt = lineMask(basin - .432, .008, .018) * (.55 + .45 * grain);
+    vec3 peat = diffuseColor.rgb * vec3(.87, .98, .74) + vec3(.014,.013,.006)*silt;
+    vec3 water = mix(vec3(.014,.048,.042), vec3(.006,.021,.027),smoothstep(.49,.76,basin));
+    diffuseColor.rgb = mix(peat,water,wetness * .94);
+    vec2 reed = fract(ground * vec2(.81,.65) + vec2(macroWear,midWear)*.34) - .5;
+    float blades = min(abs(reed.x + reed.y*.31),abs(reed.x - reed.y*.40 + .074));
+    float sedge = (1. - smoothstep(.009,.028,blades)) * (1.-smoothstep(.13,.32,abs(reed.y-.17)));
+    diffuseColor.rgb *= 1. - sedge * .64 * smoothstep(.69,.81,midWear);
   #else
-    float cryptMoss = smoothstep(.56, .82, macroWear) * (1. - .55 * relief);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.019, .030, .038), cryptMoss * .55);
-    float ashDust = smoothstep(.62, .88, 1. - macroWear) * grain;
-    diffuseColor.rgb += vec3(.006, .007, .009) * ashDust;
+    crackLine = (1. - smoothstep(.004, .022, abs(fineSample.a-.5))) * smoothstep(.51,.76,midWear);
+    diffuseColor.rgb *= 1. + .12 * walkMask - .34 * curbLine - .28 * crackLine;
+    float moss = smoothstep(.55, .82, macroWear) * (1. - .55 * relief);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.019, .030, .038), moss * .55);
+    float incised = max(lineMask(local.x,.004,aa)*step(.26,local.y),lineMask(local.y-.32,.005,aa)*step(local.x,.06));
+    diffuseColor.rgb *= 1. - .41 * incised * step(.73,slabTone);
   #endif
   // Contact plinth AO and CPU-hoisted flickering brazier light pools around the eight column disks.
   float clearance = 100.;
@@ -351,7 +332,17 @@ const FLOOR_FINISH = /* glsl */ `
       float pDist = sqrt(d2) - pil.z;
       clearance = min(clearance, pDist);
       float fall = 1. - smoothstep(0., 4.1, pDist);
-      brazierPool += fall * fall * pil.w;
+      float aperture = 1.;
+      #ifdef CRYPT
+        aperture = .18 + .82 * smoothstep(.7, 1., abs(dp.y) / max(.1, length(dp)));
+      #elif defined(FOUNDRY)
+        aperture = .08 + .77 * lineMask(abs(dp.x) - .42, .08, .46) * step(0., dp.y);
+      #elif defined(MARSH)
+        aperture = .36 + .33 * midWear;
+      #else
+        aperture = .12 + .36 * smoothstep(-1., 1., dp.x - dp.y);
+      #endif
+      brazierPool += fall * fall * pil.w * aperture;
     }
   }
   brazierPool = min(brazierPool, 1.35);
@@ -369,7 +360,7 @@ const FLOOR_FINISH = /* glsl */ `
   float wallClear = 50. - max(abs(vArenaPos.x), abs(vArenaPos.z));
   float cornerVignette = 1. - .22 * smoothstep(42., 68., originDist);
   diffuseColor.rgb *= (.36 + .64 * smoothstep(0., 7.5, wallClear)) * cornerVignette;
-  diffuseColor.rgb = clamp(diffuseColor.rgb, vec3(.012), vec3(.145));
+  diffuseColor.rgb = clamp(diffuseColor.rgb, vec3(.004), vec3(.145));
 `;
 
 const CUTAWAY = { depth: 0.35, halfWidth: 0.72, center: 0.55, halfHeight: 0.85, max: 0.55 } as const;
@@ -397,21 +388,35 @@ const MASONRY_FINISH = /* glsl */ `
     diffuseColor.rgb *= 1. + .22 * capBevel * (1. - .35 * wear);
     #ifdef FOUNDRY
       plate = max(plate, lineMask(h-2.95,.084,.012));
-      totalEmissiveRadiance += vec3(.28,.045,.006) * channel * smoothstep(.7,1.45,h);
-      totalEmissiveRadiance += vec3(.34,.048,.005) * step(3.2,h) * step(h,3.24) * (.4 + wear);
+      // A black grate across the recessed mouth, no luminous radial fan.
+      float grate = lineMask(abs(fract(vArenaPos.x * 2.15)-.5),.048,.028);
+      float throat = step(3.20,h) * step(h,3.235);
+      plate *= .62;
+      diffuseColor.rgb *= 1. - .74 * throat;
+      totalEmissiveRadiance += vec3(.22,.021,.003) * throat * grate * (.35 + .65 * wear);
+      totalEmissiveRadiance += vec3(.075,.011,.003) * channel * smoothstep(1.7,2.3,h) * step(h,2.76);
     #elif defined(CRYPT)
       float lancet = step(.8,h) * (1. - smoothstep(2.74,2.84,h+face*1.5));
       float brazierFalloff = smoothstep(.95, 2.35, h) * (1. - smoothstep(2.65, 3.05, h));
       diffuseColor.rgb *= 1. - .56 * lancet * (1.-smoothstep(.2,.29,face));
       totalEmissiveRadiance += vec3(.38,.12,.025) * lancet * brazierFalloff * lineMask(face,.033,.03);
     #elif defined(MARSH)
-      plate = max(plate, lineMask(h-1.6,.055,.015));
+      plate = max(.26 * plate, lineMask(h-1.68,.055,.015));
+      plate *= .46 + .54 * wear;
       diffuseColor.rgb *= mix(vec3(.62,1.,.78), vec3(1.), wear);
       float split = lineMask(fract(a*3.) - .42 - wear*.21,.008,.01);
+      float shoulder = lineMask(h-2.94,.021,.024) + lineMask(h-3.05,.013,.018);
+      float verdigris = smoothstep(.34,.73,wear)*smoothstep(1.5,2.6,h);
       diffuseColor.rgb *= 1.-split*.8*step(h,2.84);
+      diffuseColor.rgb += vec3(.014,.067,.048)*verdigris;
+      totalEmissiveRadiance += vec3(.060,.048,.017)*shoulder*(.28+.72*wear);
     #else
       plate = max(plate,lineMask(h-4.112,.056,.016));
-      totalEmissiveRadiance += vec3(.38,.175,.04) * plate;
+      float leaf = smoothstep(.32,.58,wear + .14 * sin(31. * a + h * 4.));
+      plate *= leaf * (1.-smoothstep(4.11,4.19,h));
+      float scar = lineMask(fract(5.*a+wear*.16)-.52,.011,.018);
+      diffuseColor.rgb *= 1.-.69*scar*smoothstep(2.7,3.4,h);
+      totalEmissiveRadiance += vec3(.136,.070,.015) * plate * (.35 + .65 * wear);
       diffuseColor.rgb *= 1. - step(4.18,h)*.65;
     #endif
   #else
@@ -430,6 +435,19 @@ const MASONRY_FINISH = /* glsl */ `
     float fade = ${CUTAWAY.max} * smoothstep(${CUTAWAY.depth},.58,delta.y) * smoothstep(.35,.72,h)
       * (1.-smoothstep(.46,${CUTAWAY.halfWidth},abs(delta.x)))
       * (1.-smoothstep(.59,${CUTAWAY.halfHeight},abs(screenY+${CUTAWAY.center})));
+    // Project this masonry sample back onto the ground along the actual
+    // camera ray. Off-axis columns lean away from the centre in perspective.
+    vec2 eye = uFocus + vec2(0., uEyeHeight * .57735027);
+    vec2 footRay = vArenaPos.xz + (vArenaPos.xz - eye) * h / max(1.,uEyeHeight-h);
+    for (int i=0; i<12; ++i) {
+      if (i>=uOccludedCount) break;
+      vec4 body = uOccluded[i];
+      vec2 rel = footRay - body.xy;
+      float vertical = clamp(-rel.y/max(.1,eye.y-body.y),0.,body.w/(uEyeHeight-body.w));
+      vec2 offset = rel - (body.xy-eye)*vertical;
+      float silhouette = 1.-smoothstep(.62,1.,length(offset)/body.z);
+      fade = max(fade, .55 * silhouette * smoothstep(.34,.72,h) * smoothstep(.04,.44,vArenaPos.z-body.y));
+    }
     ivec2 cell = ivec2(mod(floor(gl_FragCoord.xy), 4.));
     const float bayer[16] = float[16](${BAYER_4.map(value => (value + 1).toFixed(1)).join(',')});
     if (bayer[cell.y * 4 + cell.x] / 16. <= fade) discard;
@@ -444,7 +462,7 @@ interface Atmosphere {
   size: [number, number];
   opacity: number;
   speed: number;
-  type: 'dust' | 'cinder' | 'mist' | 'rain' | 'shaft' | 'ash' | 'sconce' | 'smoke';
+  type: 'dust' | 'cinder' | 'mist' | 'shaft' | 'ash' | 'sconce' | 'smoke';
 }
 
 const AIR: Record<ArenaId, Atmosphere[]> = {
@@ -453,8 +471,7 @@ const AIR: Record<ArenaId, Atmosphere[]> = {
     { type: 'sconce', texture: 'fire_ember', count: 16, mobile: 8, color: 0xff9b4a, size: [.05,.11], opacity: .28, speed: .45 },
   ],
   marsh: [
-    { type: 'mist', texture: 'smoke_steam', count: 28, mobile: 12, color: 0x9fd9c4, size: [1.0,1.85], opacity: .10, speed: .08 },
-    { type: 'rain', texture: 'soft_glow', count: 68, mobile: 28, color: 0x74d8c8, size: [.025,.85], opacity: .20, speed: 1.65 },
+    { type: 'mist', texture: 'smoke_steam', count: 28, mobile: 12, color: 0x9fd9c4, size: [2.5,4.85], opacity: .058, speed: .08 },
   ],
   foundry: [
     { type: 'cinder', texture: 'fire_ember', count: 48, mobile: 20, color: 0xff8a3d, size: [.05,.11], opacity: .34, speed: .3 },
@@ -489,10 +506,6 @@ const AIR_VERTEX = /* glsl */ `
     #else
       #if defined(ASH) || defined(MIST)
         ground.x += uTime*.28;
-      #elif defined(RAIN)
-        stretch = uSize;
-        tilt = -.14;
-        y = 6. * (1.-life);
       #elif defined(SHAFT)
         stretch = uSize;
         tilt = .49;
@@ -500,13 +513,12 @@ const AIR_VERTEX = /* glsl */ `
       #endif
       #ifdef MIST
         y = .35 + life*.31;
+        stretch.y *= .37;
       #endif
       // A wrapping, world-anchored field avoids dragging rain along with a blink.
       vec2 span = vec2(37.,28.);
       ground = mod(ground - uFocus + span*.5,span) - span*.5 + uFocus;
-      #ifndef RAIN
-        ground.x += sin(aSeed.z*24. + uTime*.62)*.26;
-      #endif
+      ground.x += sin(aSeed.z*24. + uTime*.62)*.26;
     #endif
     vec4 view = modelViewMatrix * vec4(ground.x,y,ground.y,1.);
     // Sample at the particle centre, before facing the camera. Limit the
@@ -548,6 +560,9 @@ const AIR_FRAGMENT = /* glsl */ `
       tint *= mix(.38,1.,vShade);
     #endif
     float softAlpha = pow(max(0., sprite.a), 1.45);
+    #ifdef MIST
+      softAlpha *= 1.-smoothstep(.16,.5,length(vTex-.5));
+    #endif
     gl_FragColor = vec4((tint + vScatter)*sprite.rgb, softAlpha*vAlpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -557,7 +572,176 @@ const AIR_FRAGMENT = /* glsl */ `
 interface AirBatch {
   mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   capacity: number;
-  rain: boolean;
+  opacity: number;
+}
+
+export interface AcidRainSchedule {
+  readonly intervalTicks: number;
+  readonly pulseOffsets: readonly number[];
+}
+
+/** Derive visual age from the authoritative window, never from frame count or a spell. */
+export function acidRainPhase(tick: number, event: WorldSnapshot['ambientEvent'], lastEnd = -Infinity,
+  schedule?: AcidRainSchedule) {
+  if (event?.kind === 'acidRain' && tick >= event.startTick && tick < event.endTick) {
+    const age = tick - event.startTick;
+    const offsets = schedule?.pulseOffsets;
+    const duration = event.endTick - event.startTick;
+    const count = offsets?.length || 4;
+    const step = duration / count;
+    let beat = 0;
+    while (beat + 1 < count && age >= (offsets?.[beat+1] ?? (beat+1)*step)) beat++;
+    return { phase: 'rain', age, beat, count, duration, sinceBeat: age - (offsets?.[beat] ?? beat*step) } as const;
+  }
+  const until = event?.kind === 'acidRain' && event.startTick > tick
+    ? event.startTick - tick
+    : schedule ? schedule.intervalTicks - tick % schedule.intervalTicks : Infinity;
+  const end = event?.kind === 'acidRain' && tick >= event.endTick ? event.endTick : lastEnd;
+  if (until <= 60) return { phase: 'warning', age: 60 - until } as const;
+  if (tick >= end && tick - end < 30) return { phase: 'drain', age: tick - end } as const;
+  return { phase: 'dry', age: 0 } as const;
+}
+
+// The same quad changes from a tapered streak to a ground splash at impact.
+// Its endpoint wraps only outside the expanded ground frustum, never on blink.
+const RAIN_VERTEX = /* glsl */ `
+  attribute vec4 aSeed;
+  uniform vec4 uBounds, uWeather;
+  uniform vec2 uFocus;
+  uniform float uHeight, uReduced, uBeatLength;
+  uniform vec3 uSpellRain[4];
+  uniform vec2 uWarning[3];
+  varying vec2 vP;
+  varying vec4 vDrop;
+  void main() {
+    float age = uWeather.x, mode = uWeather.z, pulse = uWeather.w;
+    bool warning = mode < .5, drain = mode > 1.5, still = uReduced > .5;
+    float clock = drain ? uWeather.y - .001 : age;
+    float period = 39. + 14. * aSeed.w;
+    float cycle = clock / period + aSeed.z;
+    float life = fract(cycle);
+    // A short group strikes together on each real pulse. No second field or area marker.
+    if (aSeed.w < .24) {
+      cycle = clock / uBeatLength + .595 - aSeed.z * .085;
+      life = fract(cycle);
+    }
+    vec2 seed = fract(aSeed.xy + floor(cycle) * vec2(.382,.618) + (aSeed.zw-.5)*.075);
+    vec2 ground = mod(seed * uBounds.zw - uBounds.xy, uBounds.zw) + uBounds.xy;
+    if (warning) {
+      ground = uWarning[min(gl_InstanceID,2)];
+      life = .58 + .41 * fract(age / 59. + aSeed.z);
+    }
+    float impact = (life - .58) / .42;
+    if (drain) impact += age / 24.;
+    float alpha = smoothstep(1.35,3.05,distance(ground,uFocus));
+    for (int i=0; i<4; ++i) {
+      vec3 spell = uSpellRain[i];
+      if (spell.z <= 0.) break;
+      alpha *= mix(.18,1.,smoothstep(spell.z-.32,spell.z+.36,distance(spell.xy,ground)));
+    }
+    if (max(abs(ground.x),abs(ground.y)) > 49.9 || (drain && life < .58)) alpha = 0.;
+    float css = max(.007, 2. * -(modelViewMatrix * vec4(ground.x,0.,ground.y,1.)).z / (projectionMatrix[1][1] * uHeight));
+    vP = position.xy * 2.;
+    bool fall = impact < 0. && !still;
+    vec3 pos = vec3(ground.x,.022,ground.y);
+    vec4 view = modelViewMatrix * vec4(pos,1.);
+    if (fall) {
+      float head = 5.6 * (1. - life / .58);
+      float tail = mix(1.12,2.25,aSeed.w);
+      float y = head + uv.y * tail;
+      // Compensate perspective convergence at the edges without moving the
+      // endpoint. Keep actual view-space depth for pillar / character tests.
+      float rise = y * .54;
+      view.xy *= 1. - y*.866 / -view.z;
+      view.z += y*.866;
+      view.xy += vec2(-.43*rise + vP.x*css*1.85, rise);
+      // A high drop can cross the hat even when its footprint misses the mage.
+      // Fade by projected distance from the head/foot segment, not world XZ alone.
+      float shoulder = length(vec2(view.x,view.y-clamp(view.y,0.,1.12)));
+      alpha *= smoothstep(.73,1.63,shoulder);
+      alpha *= smoothstep(0.,.095,life) * (.53 + .40 * aSeed.w);
+    } else {
+      float size = (warning ? .63 : .26 + .16 * aSeed.w) * max(1., css * 16.);
+      pos.xz += vec2(vP.x,-vP.y*.84) * size;
+      view = modelViewMatrix * vec4(pos,1.);
+      if (still) impact = .32;
+      alpha *= 1. - smoothstep(.34,1.,impact);
+    }
+    gl_Position = projectionMatrix * view;
+    vDrop = vec4(fall ? -1. : impact, alpha, aSeed.z, pulse);
+  }
+`;
+
+const RAIN_FRAGMENT = /* glsl */ `
+  varying vec2 vP;
+  varying vec4 vDrop;
+  uniform float uDetail;
+  float bead(vec2 p, float radius, float aa) {
+    float d = length(p);
+    return max(.40 * (1.-smoothstep(radius-aa,radius+aa,d)),
+               1.-smoothstep(.012,.022+aa,abs(d-radius)));
+  }
+  void main() {
+    vec2 p = vP;
+    float t = vDrop.x, pulse = vDrop.w, alpha = vDrop.y;
+    float aa = clamp(fwidth(p.x)*.62,.021,.19);
+    vec3 tint = vec3(.105,.49,.285);
+    if (t < 0.) {
+      float core = 1. - smoothstep(.11,.63,abs(p.x+.09));
+      float head = 1. - smoothstep(-.82,1.,p.y);
+      float strand = core * (.37 + .63 * head);
+      tint = mix(vec3(.008,.038,.021),vec3(.26,.74,.42),strand);
+      alpha *= (.41 + .55 * pulse) * smoothstep(-1.,-.76,p.y) *
+        (1.-smoothstep(.18,1.,p.y)) * (1.-smoothstep(.49,1.,abs(p.x)));
+    } else {
+      // Eccentric open wake, opposing ballistic ejecta and a tiny caustic rim.
+      float r = .19 + .64*t;
+      vec2 wake = vec2(p.x + .11*p.y,p.y*1.24);
+      float arc = 1.-smoothstep(.024,.044+aa,abs(length(wake)-r));
+      arc *= smoothstep(.04,.19,abs(wake.x + .32*wake.y + vDrop.z*.11));
+      float height = 2.65 * t * (1.-t);
+      vec2 spray = vec2(abs(p.x+.07) - (.09+.42*t), p.y-height + .23*p.x);
+      float drops = bead(spray*vec2(1.28,.76),.074,aa) * (1.-smoothstep(.47,.87,t));
+      float bubble = bead(p - vec2(.10,-.08),.082 + .060*t,aa);
+      float fizz = max(drops, bubble * uDetail);
+      tint = mix(vec3(.075,.38,.24),vec3(.47,.90,.32),fizz);
+      alpha *= max(arc * .64, fizz) * (.66 + .34*pulse);
+    }
+    gl_FragColor = vec4(tint,alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+function buildRain(mobile: boolean, focus: THREE.IUniform<THREE.Vector2>) {
+  const geometry = new THREE.InstancedBufferGeometry();
+  const quad = new THREE.PlaneGeometry();
+  geometry.setIndex(quad.index);
+  geometry.setAttribute('position',quad.getAttribute('position'));
+  geometry.setAttribute('uv',quad.getAttribute('uv'));
+  const capacity = mobile ? 164 : 384;
+  const seeds = new Float32Array(capacity * 4);
+  for (let i = 0; i < capacity; i++) {
+    seeds[i*4] = (.13 + i*.754877666) % 1;
+    seeds[i*4+1] = (.39 + i*.569840296) % 1;
+    seeds[i*4+2] = periodicHash(i, 7, 512, 71);
+    seeds[i*4+3] = periodicHash(i, 3, 512, 43);
+  }
+  geometry.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds,4));
+  const uniforms = {
+    uFocus: focus, uHeight: { value: 626 }, uBeatLength: { value: 1 }, uBounds: { value: new THREE.Vector4() },
+    uWeather: { value: new THREE.Vector4() }, uReduced: { value: 0 }, uDetail: { value: 1 },
+    uSpellRain: { value: new Float32Array(12) }, uWarning: { value: new Float32Array(6) },
+  };
+  const material = new THREE.ShaderMaterial({
+    uniforms, vertexShader: RAIN_VERTEX, fragmentShader: RAIN_FRAGMENT,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'marsh-acid-rain';
+  mesh.frustumCulled = mesh.visible = false;
+  mesh.renderOrder = -18;
+  return { mesh, uniforms, capacity, warningTick: -Infinity };
 }
 
 export class EnvironmentBuilder {
@@ -566,8 +750,10 @@ export class EnvironmentBuilder {
   private readonly effects: AirBatch[] = [];
   private readonly focus = { value: new THREE.Vector2() };
   private readonly time = { value: 0 };
-  private readonly rain = { value: 0 };
-  private readonly ripple = { value: 0 };
+  private rain?: ReturnType<typeof buildRain>;
+  private readonly occluded = { value: new Float32Array(12 * 4) };
+  private readonly occludedCount = { value: 0 };
+  private readonly eyeHeight = { value: 21 * Math.sqrt(.75) };
   private readonly floorBump = { value: 1 };
   private readonly heat = { value: new Float32Array(16) };
   private readonly pillarUniforms: THREE.Vector4[] = Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 1.4, 1));
@@ -575,7 +761,7 @@ export class EnvironmentBuilder {
   private rainEnd = -Infinity;
   private baseKeyIntensity = 1.8;
   private readonly baseFogColor = new THREE.Color();
-  private readonly stormFogColor = new THREE.Color(0x071214);
+  private readonly stormFogColor = new THREE.Color(0x103d29);
   private key?: THREE.DirectionalLight;
   private fog?: THREE.FogExp2;
   private quality: GameSettings['graphicsQuality'] = 'high';
@@ -588,9 +774,10 @@ export class EnvironmentBuilder {
   private shadowAnchorZ = NaN;
   private shadowDirty = true;
 
-  constructor(private readonly scene: THREE.Scene, private readonly mobile: boolean) {}
+  constructor(private readonly scene: THREE.Scene, private readonly mobile: boolean,
+    private readonly schedule?: AcidRainSchedule) {}
 
-  build(layout: Layout, textures: ReadonlyMap<string, THREE.Texture>): void {
+  build(layout: Layout, textures: ReadonlyMap<string, THREE.Texture>, warmup?: (node: THREE.Object3D) => void): void {
     const sprite = (suffix: string) => {
       const texture = textures.get('vfx_tex_' + suffix);
       if (!texture) throw new Error('场景粒子贴图缺失，请重试');
@@ -598,7 +785,6 @@ export class EnvironmentBuilder {
     };
     if (layout.pillars.length !== 8) throw new Error('场地石柱数据无效，请重新载入');
     const atmosphere = AIR[layout.id].map(style => ({ style, texture: sprite(style.texture) }));
-    const ripple = layout.id === 'marsh' ? sprite('water_ripple') : undefined;
     this.dispose();
     this.stoneNoise = createStoneNoiseTexture();
     for (let i = 0; i < 8; i++) {
@@ -610,7 +796,7 @@ export class EnvironmentBuilder {
     this.createLights(layout.id);
     const span = layout.max - layout.min;
     const center = (layout.max + layout.min) / 2;
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(span, span), this.surface(layout, 'floor', ripple));
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(span, span), this.surface(layout, 'floor'));
     floor.name = 'floor';
     floor.rotation.x = -Math.PI / 2;
     floor.position.set(center, 0, center);
@@ -645,6 +831,11 @@ export class EnvironmentBuilder {
     walls.computeBoundingSphere();
     this.root.add(walls);
     for (const { style, texture } of atmosphere) this.addEmitter(layout, style, texture);
+    if (layout.id === 'marsh') {
+      this.rain = buildRain(this.mobile, this.focus);
+      this.root.add(this.rain.mesh);
+      warmup?.(this.rain.mesh);
+    }
     this.focus.value.set(layout.spawn.x, layout.spawn.z);
     const texel = 40 / this.shadowMapSize;
     this.shadowAnchorX = Math.round(layout.spawn.x / texel) * texel;
@@ -675,20 +866,20 @@ export class EnvironmentBuilder {
     this.root.add(this.lighting);
   }
 
-  private surface(layout: Layout, role: Surface, ripple?: THREE.Texture): THREE.MeshStandardMaterial {
+  private surface(layout: Layout, role: Surface): THREE.MeshStandardMaterial {
     const { floor, wall } = PRESETS[layout.id];
     const ground = role === 'floor';
     const material = new THREE.MeshStandardMaterial({
       color: ground ? floor[0] : wall, metalness: ground ? floor[2] : .12,
-      roughness: ground ? floor[1] : .78, envMapIntensity: .65,
+      roughness: ground ? floor[1] : .78, envMapIntensity: ground && layout.id === 'marsh' ? .28 : .65,
     });
     const id = layout.id;
-    material.customProgramCacheKey = () => 'arena-v5-' + role + '-' + id;
+    material.customProgramCacheKey = () => 'arena-v6-' + role + '-' + id;
     material.onBeforeCompile = shader => {
       shader.defines = { ...shader.defines, [id.toUpperCase()]: 1, ['ARENA_' + role.toUpperCase()]: 1 };
       Object.assign(shader.uniforms, {
-        uFocus: this.focus, uTime: this.time, uRain: this.rain, uRipple: this.ripple,
-        uWater: { value: ripple }, uPillars: { value: this.pillarUniforms }, uHeatWaves: this.heat,
+        uFocus: this.focus, uTime: this.time, uOccluded: this.occluded,
+        uOccludedCount: this.occludedCount, uEyeHeight: this.eyeHeight, uPillars: { value: this.pillarUniforms }, uHeatWaves: this.heat,
         uStoneNoise: { value: this.stoneNoise }, uFloorBump: this.floorBump,
       });
       shader.vertexShader = 'varying vec3 vArenaPos; varying vec2 vArenaUv;\n' +
@@ -707,12 +898,16 @@ export class EnvironmentBuilder {
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <roughnessmap_fragment>', `
             #include <roughnessmap_fragment>
-            roughnessFactor = clamp(roughnessFactor + .16 * (.5 - wear) - walkMask * .08 - wetness * .40, .16, 1.);
+            #ifdef MARSH
+              roughnessFactor = mix(.81, .49, wetness) + .035 * (.5 - wear);
+            #else
+              roughnessFactor = clamp(roughnessFactor + .12 * (.5 - wear) - walkMask * .06, .48, 1.);
+            #endif
           `)
           .replace('#include <normal_fragment_maps>', `
             #include <normal_fragment_maps>
             if (uFloorBump > 0.5) {
-              float heightField = (relief * .030 + grain * .006 + wear * .020 - crackLine * .018 - groove * .014 - curbLine * .014) * (1. - .82 * wetness);
+              float heightField = (relief * .018 + grain * .002 + wear * .014 - crackLine * .008 - curbLine * .014) * (1. - .96 * wetness);
               vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
               vec3 bx = cross(dy, normal), by = cross(normal, dx);
               float det = dot(dx, bx);
@@ -757,9 +952,8 @@ export class EnvironmentBuilder {
     mesh.frustumCulled = false;
     mesh.name = 'ambient-' + style.type;
     mesh.renderOrder = -20;
-    mesh.visible = style.type !== 'rain';
     this.root.add(mesh);
-    this.effects.push({ mesh, capacity, rain: style.type === 'rain' });
+    this.effects.push({ mesh, capacity, opacity: style.opacity });
   }
 
   applySettings(settings: DeepReadonly<GameSettings>): void {
@@ -815,12 +1009,40 @@ export class EnvironmentBuilder {
     }
   }
 
-  render(world: WorldSnapshot, heatWaves?: Float32Array, player: Readonly<{ x: number; z: number }> = world.player): void {
+  private updateOcclusion(world: WorldSnapshot, foot: Readonly<{ x: number; z: number }>, bounds?: Readonly<GroundCullBounds>): void {
+    // Keep the per-fragment loop empty away from cover. Reserve early slots
+    // for the boss and its parts before admitting ordinary silhouettes.
+    let count = 0;
+    const out = this.occluded.value;
+    for (let pass = world.bossHud ? 0 : 1; pass <= 1 && count < 12; pass++) {
+      for (const e of world.entities) {
+        if (e.faction !== 'enemy' || e.animState === 'death' || e.hpRatio <= 0) continue;
+        if (world.bossHud && (e.kind === 'boss' || e.kind === 'part') !== (pass === 0)) continue;
+        if (bounds && (e.x < bounds.minX || e.x > bounds.maxX || e.z < bounds.minZ || e.z > bounds.maxZ)) continue;
+        const radius = THREE.MathUtils.clamp(e.radius + .18, .42, 1.55);
+        const reachX = Math.abs(foot.x-e.x) * 4.3 / this.eyeHeight.value + radius;
+        for (const p of this.pillarUniforms) {
+          const dz = p.y - e.z;
+          if (dz < -p.z || dz > p.z + 4.3 || Math.abs(p.x - e.x) > p.z + reachX) continue;
+          const i = count++ * 4;
+          out[i] = e.x; out[i+1] = e.z; out[i+2] = radius; out[i+3] = Math.min(4.25,e.height);
+          break;
+        }
+        if (count === 12) break;
+      }
+    }
+    this.occludedCount.value = count;
+  }
+
+  render(world: WorldSnapshot, heatWaves?: Float32Array, player: Readonly<{ x: number; z: number }> = world.player,
+    bounds?: Readonly<GroundCullBounds>, cssHeight = 626, interpolation = 0, eyeHeight = 21 * Math.sqrt(.75)): void {
     const { tick, ambientEvent } = world;
     if (heatWaves && !this.reduced) this.heat.value.set(heatWaves);
     else this.heat.value.fill(0);
     this.focus.value.set(player.x, player.z);
-    this.time.value = this.reduced ? tick / 120 : tick / 60;
+    this.time.value = this.reduced ? 0 : (tick + interpolation) / 60;
+    this.eyeHeight.value = eyeHeight;
+    this.updateOcclusion(world, player, bounds);
     const t = this.time.value;
     for (let i = 0; i < 8; i++) {
       this.pillarUniforms[i].w = 0.86 + 0.14 * Math.sin(t * 4.3 + i * 1.7) * Math.sin(t * 7.1 + i * 2.3);
@@ -837,21 +1059,57 @@ export class EnvironmentBuilder {
     }
     // Foundry warning geometry comes directly from world.telegraphs, alongside
     // all other hazards. The ambient event contains timing but no coordinates.
-    if (world.arena !== 'marsh') return;
-    const rain = ambientEvent?.kind === 'acidRain' ? ambientEvent : null;
-    const active = rain !== null && tick >= rain.startTick && tick < rain.endTick;
-    if (rain) this.rainEnd = rain.endTick;
-    const until = rain ? rain.startTick - tick : 1200 - tick % 1200;
-    const warning = until > 0 && until <= 60;
-    const ending = tick >= this.rainEnd && tick < this.rainEnd + 30;
-    this.rain.value = active ? 1 : 0;
-    this.ripple.value = warning || ending || (active && tick - rain.startTick < 30) ? 1 : 0;
-    if (this.key && this.fog) {
-      const targetIntensity = active ? this.baseKeyIntensity * 0.80 : this.baseKeyIntensity;
-      this.key.intensity += (targetIntensity - this.key.intensity) * 0.08;
-      this.fog.color.lerp(active ? this.stormFogColor : this.baseFogColor, 0.08);
+    if (!this.rain || world.arena !== 'marsh') return;
+    if (ambientEvent?.kind === 'acidRain') this.rainEnd = ambientEvent.endTick;
+    const phase = acidRainPhase(tick, ambientEvent, this.rainEnd, this.schedule);
+    const { mesh, uniforms, capacity } = this.rain;
+    const wet = phase.phase === 'rain', warning = phase.phase === 'warning';
+    const drain = phase.phase === 'drain' && !this.reduced;
+    mesh.visible = wet || warning || drain;
+    const pulse = wet ? (this.reduced ? (phase.beat + 1) / phase.count
+      : 1 - THREE.MathUtils.smoothstep(phase.sinceBeat + interpolation, 2, 23)) : 0;
+    if (warning && this.rain.warningTick !== tick - phase.age) {
+      this.rain.warningTick = tick - phase.age;
+      // Stable world anchors for the whole warning, reflected inwards at walls.
+      const sx = player.x > 0 ? -1 : 1, sz = player.z > 0 ? -1 : 1;
+      const offsets = [[4.4,1.1],[1.3,4.5],[-3.6,-2.8]];
+      for (const [i,[x,z]] of offsets.entries()) {
+        const px = player.x + x*sx, pz = player.z + z*sz;
+        uniforms.uWarning.value[2*i] = Math.abs(px) > 49 ? player.x + 4.1*sx : px;
+        uniforms.uWarning.value[2*i+1] = Math.abs(pz) > 49 ? player.z + 3.3*sz : pz;
+      }
     }
-    for (const batch of this.effects) if (batch.rain) batch.mesh.visible = active;
+    const storm = wet ? 1 : drain ? 1 - phase.age / 30 : warning ? (this.reduced ? .35 : .45 * phase.age / 60) : 0;
+    if (this.key && this.fog) {
+      this.key.intensity = this.baseKeyIntensity * (1 - storm * .16);
+      this.fog.color.copy(this.baseFogColor).lerp(this.stormFogColor, storm * .76 + pulse * .18);
+      this.fog.density = PRESETS.marsh.fog[1] + storm * .006;
+    }
+    for (const { mesh: mist, opacity } of this.effects) {
+      mist.material.uniforms.uOpacity.value = opacity * (1 + storm * 1.65 + pulse);
+    }
+    if (!mesh.visible) return;
+    const scale = Math.min(this.tierVfxScale, this.quality === 'low' ? .3 : this.quality === 'medium' ? .65 : 1);
+    mesh.geometry.instanceCount = warning ? 3 : this.reduced ? 24 : Math.floor(capacity * Math.max(.40, scale));
+    uniforms.uHeight.value = cssHeight;
+    uniforms.uReduced.value = Number(this.reduced);
+    uniforms.uDetail.value = scale >= .45 || this.reduced ? 1 : .38;
+    if (wet) {
+      uniforms.uBeatLength.value = phase.duration / phase.count;
+      uniforms.uWeather.value.y = phase.duration;
+    }
+    uniforms.uWeather.value.set(this.reduced ? 0 : phase.age + interpolation,
+      uniforms.uWeather.value.y, warning ? 0 : wet ? 1 : 2, pulse);
+    if (bounds) uniforms.uBounds.value.set(bounds.minX,bounds.minZ,bounds.maxX-bounds.minX,bounds.maxZ-bounds.minZ);
+    else uniforms.uBounds.value.set(player.x-25,player.z-14,50,25);
+    const local = uniforms.uSpellRain.value;
+    local.fill(0);
+    let i = 0;
+    for (const effect of world.activeEffects) {
+      if (effect.kind !== 'core_rain' || effect.radius <= 0) continue;
+      local[i++] = effect.x; local[i++] = effect.z; local[i++] = effect.radius;
+      if (i === local.length) break;
+    }
   }
 
   dispose(): void {
@@ -874,7 +1132,8 @@ export class EnvironmentBuilder {
     this.key = undefined;
     this.fog = undefined;
     this.effects.length = 0;
-    this.time.value = this.rain.value = this.ripple.value = 0;
+    this.time.value = this.occludedCount.value = 0;
+    this.rain = undefined;
     this.rainEnd = -Infinity;
     this.shadowAnchorX = this.shadowAnchorZ = NaN;
     this.shadowDirty = true;
@@ -944,22 +1203,15 @@ const ELEMENT_PALETTE: Readonly<Record<string, readonly [number, number]>> = {
   default: [0xe8a848, 0xfff2c8],
 };
 
-function sanctuaryPedestalGeometry(): THREE.LatheGeometry {
-  const profile: [number, number][] = [
-    [1.82, 0.0], [1.78, 0.05], [1.62, 0.07], [1.60, 0.14], [1.50, 0.14],
-    [1.24, 0.145], [1.20, 0.205], [1.14, 0.22], [0.0, 0.22],
+function sanctuaryPedestalGeometry() {
+  // Hard cut planes with two narrow bevels, no interpolated saucer normals.
+  const profile = [
+    [1.78,0],[1.78,.042],[1.736,.065],[1.61,.065],[1.61,.116],[1.57,.14],
+    [1.29,.14],[1.27,.148],[1.27,.19],[1.235,.216],[1.19,.22],[0,.22],
   ];
-  const geom = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 32);
-  const pos = geom.getAttribute('position');
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    const r = Math.hypot(x, z);
-    if (r > 0.3 && y > 0.04 && y < 0.215) {
-      const a = Math.atan2(z, x);
-      const oct = 1 - 0.025 * Math.pow(Math.abs(Math.sin(a * 4)), 1.6);
-      pos.setXYZ(i, x * oct, y, z * oct);
-    }
-  }
+  const lathe = new THREE.LatheGeometry(profile.map(([r,y]) => new THREE.Vector2(r,y)), 16);
+  const geom = lathe.toNonIndexed();
+  lathe.dispose();
   geom.computeVertexNormals();
   return geom;
 }
@@ -985,6 +1237,182 @@ function sanctuaryBrazierGeometry(): THREE.LatheGeometry {
   return geom;
 }
 
+type Point2 = [number, number];
+
+/** A single vertex-coloured relief batch. Recessed glass, deep reveals, ribs,
+ * hanging metalwork and steps occupy separate depths inside the visible apse. */
+function apseRelief(arena: ArenaId) {
+  const positions: number[] = [], colors: number[] = [];
+  const ink = new THREE.Color();
+  const vertex = (x: number, y: number, z: number, color: number, light = 1) => {
+    positions.push(x,y,z);
+    ink.setHex(color).multiplyScalar(light);
+    colors.push(ink.r,ink.g,ink.b);
+  };
+  function panel(points: Point2[], z: number, color: number, gradient = 0) {
+    const shape = points.map(([x,y]) => new THREE.Vector2(x,y));
+    for (const tri of THREE.ShapeUtils.triangulateShape(shape, [])) {
+      for (const i of tri) {
+        const {x,y} = shape[i];
+        vertex(x,y,z,color,Math.max(.08,1 + gradient * (y-1)));
+      }
+    }
+  }
+  function band(a: Point2, b: Point2, width: number, z: number, color: number) {
+    const dx = b[0]-a[0], dy = b[1]-a[1];
+    const scale = width * .5 / Math.hypot(dx,dy);
+    const x = -dy*scale, y = dx*scale;
+    panel([[a[0]-x,a[1]-y],[a[0]+x,a[1]+y],[b[0]+x,b[1]+y],[b[0]-x,b[1]-y]],z,color);
+  }
+  function stroke(points: Point2[], width: number, z: number, color: number) {
+    for (let i=1;i<points.length;i++) band(points[i-1],points[i],width,z,color);
+  }
+  function oval(x: number, y: number, rx: number, ry: number, z: number, color: number) {
+    panel(Array.from({length: 36}, (_,i) => {
+      const a = i*Math.PI/18;
+      return [x+rx*Math.cos(a),y+ry*Math.sin(a)];
+    }),z,color,.36);
+  }
+  function lancet(x: number, w: number, base: number, top: number): Point2[] {
+    const shoulder = top - w*1.33;
+    return [[x-w,base],[x-w,shoulder],[x-.94*w,shoulder+.32*w],[x-.75*w,top-.66*w],
+      [x-.43*w,top-.32*w],[x,top],[x+.43*w,top-.32*w],[x+.75*w,top-.66*w],
+      [x+.94*w,shoulder+.32*w],[x+w,shoulder],[x+w,base]];
+  }
+  const stone = {crypt:0x353e53,marsh:0x203635,foundry:0x422c2c,citadel:0x40334b}[arena];
+  const edge = {crypt:0x52607a,marsh:0x507365,foundry:0x75432d,citadel:0x92653b}[arena];
+  const night = 0x13141e;
+  panel([[-3.5,0],[-3.5,3.8],[3.5,3.8],[3.5,0]],-4.05,stone,-.32);
+  // Staggered sill stones, with physically receding tread and vertical riser.
+  for (let i=0;i<3;i++) {
+    const y = .085*(i+1), z = -2.16 - i*.31;
+    for (let j=-3;j<3;j++) {
+      const x = j*1.06 + (i%2)*.49;
+      const k = x+1.047;
+      panel([[x,y-.085],[x,y],[k,y],[k,y-.085]],z,night);
+      const lit = arena === 'foundry' && (Math.abs(x+.52) < 1.76);
+      for (const [a,b,c] of [[x,y,z],[k,y,z],[k,y,z-.31],[k,y,z-.31],[x,y,z-.31],[x,y,z]]) {
+        const pool = Math.max(0,1-Math.abs(Math.abs(a)-1.06)*2);
+        vertex(a,b,c,lit ? 0x98502c : stone,lit ? .27+pool*.78 : .58+.24*(j%2));
+      }
+      band([x,y],[k,y],.012,z+.004,lit ? 0x7e432c : edge);
+    }
+  }
+  for (const side of [-1,1]) {
+    const x = 1.23 * side;
+    const outer = lancet(x,.84,.21,2.36);
+    panel(outer,-3.93,night);
+    stroke(outer,.135,-3.85,stone);
+    stroke(lancet(x,.77,.24,2.30),.021,-3.80,edge);
+    const open = lancet(x,.635,.26,2.13);
+    const glass = {crypt:0x5279ab,marsh:0x367964,foundry:0x311b1b,citadel:0x82512c}[arena];
+    panel(open,-3.66,glass,arena === 'marsh' || arena === 'foundry' ? -.82 : .54);
+    stroke(open,.068,-3.60,night);
+    stroke(lancet(x,.601,.26,2.095),.013,-3.58,edge);
+    if (arena === 'crypt') {
+      // A cold, partially intercepted moon and three slender lancets.
+      if (side < 0) oval(x+.06,1.54,.265,.265,-3.52,0x9dc5e2);
+      for (const lane of [-1,0,1]) {
+        const cx = x + lane*.374;
+        const rib = lancet(cx,.185,.25,lane ? 1.44 : 1.77);
+        stroke(rib,.045,-3.38,0x192333);
+        stroke(rib,.011,-3.34,0x577291);
+      }
+      for (const y of [.54,.97,1.29]) band([x-.58,y],[x+.58,y],.018,-3.32,0x26384c);
+      for (let i=-2;i<=2;i++) {
+        const px = x+i*.21;
+        stroke([[px-.11,.80],[px,1.14],[px+.11,.80],[px,.48],[px-.11,.80]],.009,-3.30,0x354d64);
+      }
+    } else if (arena === 'marsh') {
+      // Crooked suspension, torn bell lip and an independently visible clapper.
+      const bell = (coords: Point2[]): Point2[] => coords.map(([u,v]) =>
+        [x+u+.135*(v-1),v-u*.13]);
+      const chainX = x+.083;
+      for (let i=0;i<7;i++) {
+        const y = 1.56+i*.105;
+        const r = i%2 ? .016 : .042;
+        stroke([[chainX-r,y],[chainX,y+.071],[chainX+r,y],[chainX,y-.071],[chainX-r,y]],.019,-3.32,0x191e1c);
+      }
+      if (side > 0) {
+        band([x+.03,1.41],[x-.16,.49],.05,-3.30,0x1e2521);
+        oval(x-.16,.52,.087,.115,-3.28,0x322b20);
+        panel(bell([[-.47,.68],[-.39,.79],[-.30,.97],[-.26,1.31],[-.18,1.43],[-.08,1.47],
+          [-.07,1.57],[.07,1.57],[.08,1.47],[.2,1.42],[.28,1.28],[.32,1.02],[.39,.81],
+          [.49,.71],[.48,.64],[.26,.63],[.17,.87],[.08,.77],[.035,.63],[-.46,.61]]),-3.18,0x212822);
+        stroke(bell([[-.46,.65],[-.03,.67],[.08,.82],[.14,.81],[.12,1.04],[.18,1.15]]),.018,-3.16,0x836039);
+        stroke(bell([[-.44,.71],[-.32,.91],[-.26,1.24],[-.19,1.39],[-.085,1.44]]),.024,-3.15,0x63816a);
+        for (const y of [1.28,1.33]) stroke(bell([[-.255,y],[0,y-.036],[.25,y]]),.013,-3.14,0x665634);
+        stroke(bell([[.26,.68],[.46,.69]]),.027,-3.14,0x8b673a);
+      } else {
+        for (let i=0;i<3;i++) {
+          const dx = -.39 + i*.355;
+          const end = i === 1 ? .68 : 1.12 + .14*i;
+          const top = i === 1 ? 1.54 : 1.82;
+          for (let j=0;j<12;j++) {
+            const y = top - j*.104;
+            if (y < end) break;
+            const cx = x+dx+.045*Math.sin(y*4.+i);
+            const w = j%2 ? .015 : .036;
+            stroke([[cx-w,y],[cx,y+.075],[cx+w,y],[cx,y-.066],[cx-w,y]],.016,-3.25,0x162923);
+          }
+        }
+      }
+      for (let i=0;i<15;i++) {
+        const a = i*7.35, rx = x+.50*Math.sin(a);
+        band([rx,.25],[rx+.12*Math.cos(a),.41+.23*Math.sin(i*.96)**2],.013,-3.08,0x1a302b);
+      }
+    } else if (arena === 'foundry') {
+      const mouth: Point2[] = [[x-.62,.27],[x-.58,.92],[x-.35,1.20],[x+.35,1.20],[x+.58,.92],[x+.62,.27]];
+      panel(mouth,-3.47,0xab4119,-.52);
+      stroke(mouth,.125,-3.31,0x22191b);
+      stroke(mouth,.024,-3.29,0x925335);
+      for (let i=-2;i<=2;i++) {
+        const px = x+i*.217;
+        band([px,.255],[px,1.2-Math.abs(i)*.073],.139,-3.21,0x211a1c);
+        band([px-.068,.26],[px-.068,1.18-Math.abs(i)*.073],.014,-3.19,0x94401a);
+      }
+      for (const dx of [-.23,.23]) {
+        band([x+dx,.26],[x+dx,.79],.049,-3.13,0xea762d);
+      }
+      for (const y of [1.21,1.30,1.74]) {
+        band([x-.68,y],[x+.68,y],.064,-3.28,0x261819);
+        band([x-.66,y+.03],[x+.66,y+.03],.012,-3.26,0x79432c);
+      }
+      for (const dx of [-1,1]) {
+        const brace: Point2[] = [[x+.72*dx,.68],[x+.49*dx,1.28],[x+.23*dx,1.65],[x+.23*dx,2.6]];
+        stroke(brace,.15,-3.14,0x291e20);
+        stroke(brace,.026,-3.11,0x67402d);
+      }
+    } else {
+      // Asymmetric occultation, broken gilt tracery and raking diagonal leads.
+      if (side > 0) {
+        for (let i=0;i<18;i++) {
+          const a=i*Math.PI/9;
+          const ray = (r: number): Point2 => [x+Math.cos(a)*r,1.34+Math.sin(a)*r];
+          band(ray(.42),ray(i%2 ? .48 : .56),.012,-3.51,0xc18b42);
+        }
+        oval(x,1.34,.412,.412,-3.46,0xd3a04e);
+        oval(x+.095,1.43,.392,.392,-3.41,0x201a29);
+      }
+      for (let i=-1;i<=1;i++) {
+        const cx = x+i*.34;
+        const top = side>0 ? .86+.12*Math.abs(i) : 1.76-.43*Math.abs(i);
+        stroke(lancet(cx,.166,.25,top),.047,-3.24,0x241b29);
+        stroke(lancet(cx,.151,.25,top-.024),.012,-3.21,0xaf8242);
+      }
+      for (let i=0;i<4;i++) {
+        const q = x-.48+i*.22;
+        stroke([[q,.32],[q+.36,.78],[q+.38,side>0?.87:1.39]],.023,-3.15,night);
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
 interface StageRigBone {
   bone: THREE.Bone;
   bind: THREE.Quaternion;
@@ -1000,7 +1428,6 @@ interface StageCharacter {
   body: THREE.Group;
   bones: Map<string, StageRigBone>;
   materials: THREE.Material[];
-  skeletons: THREE.Skeleton[];
   staffTip?: { mesh: THREE.SkinnedMesh; index: number };
 }
 
@@ -1016,7 +1443,9 @@ function buildStageCharacter(
   isHero: boolean,
   roughDefault: number,
 ): StageCharacter {
-  const clone = cloneSkeleton(lease.scene) as THREE.Group;
+  // AssetLoader owns the unique skinned instance and releases its skeleton.
+  // Clone only the materials that receive the stage lighting treatment.
+  const clone = lease.scene;
   clone.updateMatrixWorld(true);
   const bounds = new THREE.Box3().setFromObject(clone, true);
   const measuredHeight = Math.max(0.01, bounds.max.y - bounds.min.y);
@@ -1030,7 +1459,6 @@ function buildStageCharacter(
 
   const bones = new Map<string, StageRigBone>();
   const materials: THREE.Material[] = [];
-  const skeletons: THREE.Skeleton[] = [];
   let staffTip: { mesh: THREE.SkinnedMesh; index: number } | undefined;
   let tipHeight = -Infinity;
 
@@ -1057,7 +1485,7 @@ function buildStageCharacter(
       const mat = src instanceof THREE.MeshStandardMaterial ? src.clone() : new THREE.MeshStandardMaterial({ color: 0x888888 });
       mat.metalness = mat.metalness < 1 ? mat.metalness : 0.04;
       mat.roughness = THREE.MathUtils.clamp(mat.roughness || roughDefault, 0.28, 1);
-      mat.envMapIntensity = 0.85;
+      mat.envMapIntensity = isHero ? .72 : .59;
       mat.customProgramCacheKey = () => isHero ? 'ds_sanctuary_hero_v1' : 'ds_sanctuary_pet_v1';
       mat.onBeforeCompile = shader => {
         shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
@@ -1066,8 +1494,8 @@ function buildStageCharacter(
           float sRim = pow(1.0 - sNdv, 2.7);
           float sUp = 0.45 + 0.55 * clamp(normal.y, 0.0, 1.0);
           outgoingLight += ${isHero
-            ? 'vec3(0.42, 0.72, 1.0) * sRim * sUp * 0.48 + vec3(0.28, 0.19, 0.09) * pow(1.0 - sNdv, 3.8) * 0.36'
-            : 'vec3(0.32, 0.64, 0.92) * sRim * sUp * 0.34'};
+            ? 'vec3(.31,.48,.70) * sRim * sUp * (.16 + .18 * max(0.,normal.x))'
+            : 'vec3(.32,.52,.72) * sRim * sUp * .16'};
           #include <opaque_fragment>
         `);
       };
@@ -1076,7 +1504,6 @@ function buildStageCharacter(
     };
     node.material = Array.isArray(node.material) ? node.material.map(patch) : patch(node.material);
     if (!(node instanceof THREE.SkinnedMesh)) return;
-    skeletons.push(node.skeleton);
     if (!isHero) return;
     const { position, skinIndex, skinWeight } = node.geometry.attributes;
     for (let i = 0; i < position.count; i++) {
@@ -1094,12 +1521,11 @@ function buildStageCharacter(
     }
   });
 
-  return { lease, root, body, bones, materials, skeletons, staffTip };
+  return { lease, root, body, bones, materials, staffTip };
 }
 
 function disposeStageCharacter(ch: StageCharacter): void {
   ch.root.removeFromParent();
-  for (const s of ch.skeletons) s.dispose();
   for (const m of ch.materials) m.dispose();
   ch.lease.release();
 }
@@ -1134,13 +1560,13 @@ const SANCTUARY_RUNE_FRAGMENT = /* glsl */ `
     float sigil = texture2D(uRune, rotUv).a * smoothstep(0.18, 0.32, r) * (1.0 - smoothstep(0.84, 0.93, r));
     vec2 revUv = rot2(-uTime * 0.28) * vUv * 0.78 + 0.5;
     float innerSigil = texture2D(uRune, revUv).a * (1.0 - smoothstep(0.55, 0.68, r));
-    float pulse = 0.84 + 0.16 * sin(uTime * 1.9 - r * 4.0);
-    float wash = exp(-r * r * 3.2) * 0.24;
+    float pulse = 0.53 + 0.035 * sin(uTime * 1.9 - r * 4.0);
     float ringGlow = max(outerRing * 1.05, max(innerRing * 0.85, max(coreRing * 0.65, ticks * 0.72)));
-    float glyphGlow = sigil * 0.72 + innerSigil * 0.52;
-    vec3 col = mix(uAccent * 1.18, uElement * 1.38, clamp(innerSigil * 0.7 + coreRing * 0.8 + wash * 1.6, 0.0, 1.0));
+    float glyphGlow = sigil * .37 + innerSigil * .15;
+    vec3 col = mix(uAccent * 1.18, uElement * 1.38, clamp(innerSigil * 0.7 + coreRing * 0.8, 0.0, 1.0));
     col += mix(uAccent, uElement, 0.55) * 0.55 * ringGlow;
-    float alpha = clamp((ringGlow + glyphGlow + wash) * pulse * (1.0 - smoothstep(0.94, 1.0, r)), 0.0, 0.92);
+    float alpha = (ringGlow * .55 + glyphGlow) * pulse * smoothstep(.34,.63,r)
+      * (1.0 - smoothstep(0.94,1.0,r)) * (.52 + .48*smoothstep(.09,.31,abs(sin(3.*a+.29))));
     if (alpha < 0.004) discard;
     gl_FragColor = vec4(col, alpha);
     #include <tonemapping_fragment>
@@ -1170,7 +1596,7 @@ const SANCTUARY_SHAFT_FRAGMENT = /* glsl */ `
     float across = pow(max(0.0, 1.0 - x), 2.3);
     float vert = smoothstep(0.0, 0.22, vUv.y) * (1.0 - smoothstep(0.58, 1.0, vUv.y));
     float shimmer = 0.76 + 0.24 * sin(vUv.x * 9.0 + vUv.y * 3.5 - uTime * 0.55 + vPhase);
-    float alpha = across * vert * shimmer * 0.105;
+    float alpha = across * vert * shimmer * .056;
     if (alpha < 0.002) discard;
     gl_FragColor = vec4(uColor * 1.15, alpha);
     #include <tonemapping_fragment>
@@ -1181,13 +1607,12 @@ const SANCTUARY_SHAFT_FRAGMENT = /* glsl */ `
 const SANCTUARY_EMBER_VERTEX = /* glsl */ `
   attribute vec4 aSeed;
   uniform float uTime;
-  uniform float uReduced;
   varying vec2 vUv;
   varying float vAlpha;
   flat varying float vKind;
   void main() {
     float speed = aSeed.w > 0.5 ? 0.38 : 0.11;
-    float t = uTime * (uReduced > 0.5 ? 0.35 : 1.0);
+    float t = uTime;
     float life = fract(aSeed.z + t * speed * (0.72 + 0.45 * fract(aSeed.w * 7.3)));
     vec3 center = vec3(0.0);
     float size = 0.09;
@@ -1197,7 +1622,7 @@ const SANCTUARY_EMBER_VERTEX = /* glsl */ `
       float swirl = life * 3.8 + aSeed.z * 18.0;
       float spread = 0.08 + life * 0.24;
       center = vec3(side + cos(swirl) * spread, 1.06 + life * 2.25, -0.95 + sin(swirl) * spread);
-      size = mix(0.11, 0.03, life) * (0.75 + 0.5 * fract(aSeed.y * 13.1));
+      size = mix(.066,.018,life) * (0.75 + 0.5 * fract(aSeed.y * 13.1));
     } else {
       // Slow drifting Sanctum atmospheric embers & arcane dust motes.
       float driftX = sin(t * 0.55 + aSeed.z * 21.0) * 0.35;
@@ -1210,7 +1635,7 @@ const SANCTUARY_EMBER_VERTEX = /* glsl */ `
     gl_Position = projectionMatrix * view;
     vUv = uv;
     vKind = aSeed.w;
-    vAlpha = smoothstep(0.0, 0.16, life) * (1.0 - smoothstep(0.66, 1.0, life)) * (aSeed.w > 0.5 ? 0.82 : 0.36);
+    vAlpha = smoothstep(0.0, 0.16, life) * (1.0 - smoothstep(0.66, 1.0, life)) * (aSeed.w > 0.5 ? .51 : .26);
   }
 `;
 
@@ -1274,12 +1699,12 @@ const SANCTUARY_ORB_FRAGMENT = /* glsl */ `
     vec4 glow = texture2D(uGlow, vUv);
     vec2 stUv = rot2(uTime * 0.9) * (vUv - 0.5) + 0.5;
     vec4 star = texture2D(uStar, stUv);
-    float pulse = 0.90 + 0.10 * sin(uTime * 3.4);
+    float pulse = 0.79 + 0.035 * sin(uTime * 3.4);
     float halo = pow(max(0.0, glow.a), 1.25) * (1.0 - smoothstep(0.55, 1.0, d));
-    float corePin = exp(-d * d * 18.0);
-    float starRays = star.a * (1.0 - smoothstep(0.35, 0.92, d)) * 0.72;
+    float corePin = exp(-d * d * 62.0);
+    float starRays = star.a * (1.0 - smoothstep(0.14, 0.86, d)) * 0.48;
     vec3 col = uColor * (0.95 + 0.55 * halo) + uCore * (1.55 * corePin + 0.85 * starRays);
-    float alpha = clamp((halo * 0.72 + corePin * 0.95 + starRays * 0.65) * pulse, 0.0, 0.96);
+    float alpha = clamp((halo * 0.18 + corePin * 0.86 + starRays * 0.42) * pulse, 0.0, 0.96);
     if (alpha < 0.003) discard;
     gl_FragColor = vec4(col, alpha);
     #include <tonemapping_fragment>
@@ -1298,12 +1723,17 @@ const SANCTUARY_FLAME_FRAGMENT = /* glsl */ `
     vec2 uv = vUv;
     uv.x += 0.08 * sin(uv.y * 8.5 - uTime * 6.5 + vPhase) * uv.y;
     vec4 tex = texture2D(uEmber, uv);
-    float d = length((uv - vec2(0.5, 0.36)) * vec2(1.45, 1.12));
-    float core = exp(-d * d * 7.5);
-    float lick = (0.72 + 0.28 * sin(uTime * 8.2 + vPhase + uv.y * 5.0));
-    vec3 col = mix(uColor * 1.25, vec3(1.0, 0.95, 0.76) * 1.75, clamp(core * 0.88 + tex.r * 0.32, 0.0, 1.0));
-    float mask = max(tex.a * 0.82, core * 0.78) * (1.0 - smoothstep(0.42, 0.95, d)) * smoothstep(0.0, 0.16, uv.y);
-    float alpha = clamp(mask * lick * 0.88, 0.0, 0.94);
+    float h = uv.y;
+    float x = uv.x - .5;
+    float flame = .16 * (1. - smoothstep(.19,.92,h));
+    float wick = 1. - smoothstep(.01,flame+.026,abs(x + .042*sin(h*10.+vPhase)));
+    wick *= .61 + .39*smoothstep(.008,.055,abs(x-.016*sin(h*12.+vPhase)));
+    float fork = 1. - smoothstep(.006,.089,abs(abs(x) - .18 + .075*h));
+    fork *= (1. - smoothstep(.26,.68,h)) * (.48+.52*tex.r);
+    float mask = max(wick, fork) * smoothstep(.02,.17,h) * (1.-smoothstep(.44,.98,h));
+    float core = wick * (1. - smoothstep(.17,.47,h));
+    vec3 col = mix(uColor * (.84 + .51*tex.r),vec3(1.9,.85,.23),core);
+    float alpha = mask * (.51+.34*tex.a) * (.92+.08*sin(uTime*7.+vPhase));
     if (alpha < 0.004) discard;
     gl_FragColor = vec4(col, alpha);
     #include <tonemapping_fragment>
@@ -1328,11 +1758,14 @@ export class SanctuaryStage {
   private readonly key = new THREE.DirectionalLight(0xcce0ff, 2.15);
   private readonly rim = new THREE.DirectionalLight(0x62bcf4, 1.75);
   private readonly brazierLights: THREE.PointLight[];
-  private readonly staffLight = new THREE.PointLight(0xe8a848, 3.2, 4.8, 2);
-  private readonly faceFill = new THREE.PointLight(0xffe6cc, 2.8, 7.2, 1.4);
+  private readonly staffLight = new THREE.PointLight(0xe8a848, .38, 1.45, 2);
+  private readonly faceFill = new THREE.PointLight(0xffe7cc, 3.02, 6.2, 1.4);
   private readonly floorMat: THREE.MeshStandardMaterial;
   private readonly wallMat: THREE.MeshStandardMaterial;
   private readonly pillarGroup = new THREE.Group();
+  private readonly reliefMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  private relief?: THREE.Mesh;
+  private readonly stageArena = { value: 0 };
   private readonly runeUniforms: Record<string, THREE.IUniform>;
   private readonly emberUniforms: Record<string, THREE.IUniform>;
   private readonly orbUniforms: Record<string, THREE.IUniform>;
@@ -1358,7 +1791,9 @@ export class SanctuaryStage {
   private reduced = false;
   private disposed = false;
   private shadowDirty = true;
-  private shadowFrameCounter = 0;
+  private retryAfter = 0;
+  private retryPet = false;
+  private retryHero = false;
   private needsRender = true;
 
   private readonly curBrazier = new THREE.Color(SANCTUARY_MOODS.crypt.brazierColor);
@@ -1377,7 +1812,7 @@ export class SanctuaryStage {
   ) {
     this.scene.fog = this.fog;
     this.scene.background = this.fog.color;
-    this.key.position.set(-4.5, 9.5, 5.2);
+    this.key.position.set(-4.5, 8.4, 5.2);
     this.key.castShadow = !mobile;
     this.key.shadow.mapSize.set(512, 512);
     Object.assign(this.key.shadow.camera, { left: -4.5, right: 4.5, bottom: -4.5, top: 4.5, near: 0.5, far: 20 });
@@ -1387,14 +1822,14 @@ export class SanctuaryStage {
     this.rim.position.set(5.2, 4.4, -6.2);
     this.scene.add(this.hemi, this.key, this.key.target, this.rim, this.rim.target);
 
-    this.brazierLights = [-1.55, 1.55].map(x => {
+    this.brazierLights = (mobile ? [] : [-1.55, 1.55]).map(x => {
       const l = new THREE.PointLight(SANCTUARY_MOODS.crypt.brazierColor, 5.4, 7.6, 1.8);
       l.position.set(x, 1.48, -0.95);
       this.scene.add(l);
       return l;
     });
     this.staffLight.position.set(0.45, 1.62, 0.25);
-    this.faceFill.position.set(0.35, 1.32, 2.75);
+    this.faceFill.position.set(0.20, 1.15, 2.55);
     this.scene.add(this.staffLight, this.faceFill);
 
     // 1. Weathered Sanctum stone floor extending gracefully into arena fog.
@@ -1402,14 +1837,76 @@ export class SanctuaryStage {
     this.floorMat = new THREE.MeshStandardMaterial({
       color: this.curFloor, roughness: 0.72, metalness: 0.08, envMapIntensity: 0.72,
     });
-    this.floorMat.customProgramCacheKey = () => 'ds_sanctuary_floor_v1';
+    const patina = createStoneNoiseTexture();
+    this.disposables.push(this.reliefMaterial,patina);
+    // Baked masonry and glass share one material across all four reliefs.
+    // Glass is recessed behind the tracery. Only the tread receives furnace spill.
+    this.reliefMaterial.customProgramCacheKey = () => 'sanctuary-apse';
+    this.reliefMaterial.onBeforeCompile = shader => {
+      shader.uniforms.uPatina = { value: patina };
+      shader.uniforms.uArena = this.stageArena;
+      shader.vertexShader = 'varying vec3 vRelief;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        vRelief = position;
+      `);
+      shader.fragmentShader = `
+        varying vec3 vRelief;
+        uniform sampler2D uPatina;
+        uniform float uArena;
+      ` + shader.fragmentShader.replace('#include <color_fragment>', `
+        #include <color_fragment>
+        vec2 p = vec2(vRelief.x,vRelief.y - vRelief.z*.31);
+        vec4 rock = texture2D(uPatina,p*vec2(.28,.49));
+        vec4 fog = texture2D(uPatina,p*vec2(.106,.27) + rock.ag*.054);
+        vec2 windowUV = vec2(abs(p.x)-1.23,vRelief.y-1.29);
+        float cavity = smoothstep(.32,.82,length(windowUV*vec2(1.2,.69)));
+        float aged = .53 + .36*rock.r + .25*rock.b + .24*rock.g;
+        float light = 1.-smoothstep(.06,.64,abs(windowUV.x));
+        diffuseColor.rgb *= aged * (.88 - .46*cavity);
+        if (vRelief.z < -3.49) {
+          float cloud = smoothstep(.21,.75,.52*fog.g + .31*rock.r + .17*rock.g);
+          float litSide = uArena == 0. ? -1. : 1.;
+          float falloff = 1.-smoothstep(.18,.96,length(vec2(p.x-litSide*1.23,vRelief.y-1.48)));
+          float panes = smoothstep(.0,.083,abs(fract((p.x+p.y*.57)*3.3)-.5));
+          diffuseColor.rgb *= (.40 + .62*cloud + .24*falloff) * (.87 + .13*panes);
+          if (uArena == 0.) {
+            diffuseColor.rgb += vec3(.049,.097,.176)*falloff*cloud;
+          } else if (uArena == 1.) {
+            diffuseColor.rgb += vec3(.013,.095,.059)*cloud*light*(1.-smoothstep(.32,1.3,vRelief.y));
+          } else if (uArena == 3.) {
+            diffuseColor.rgb += vec3(.18,.074,.012)*falloff*cloud;
+          }
+        }
+        if (vRelief.y < .26 && vRelief.z > -3.12) {
+          float spill = abs(abs(p.x)-1.23-.22*(vRelief.z+3.));
+          float lip = smoothstep(.68,.99,fract(vRelief.y/.085+.985));
+          float glow = .28 + .52*rock.g + lip*.35;
+          if (uArena == 2.) {
+            diffuseColor.rgb *= .25;
+            diffuseColor.rgb += vec3(.40,.079,.008)*glow*
+              (.33*(1.-smoothstep(.06,.44,spill))+.67*(1.-smoothstep(.028,.095,spill)));
+          } else {
+            vec3 tint = uArena == 0. ? vec3(.029,.046,.092) : uArena == 1. ? vec3(.008,.064,.035) : vec3(.094,.047,.008);
+            diffuseColor.rgb += tint*light*glow*(.29+.71*lip);
+          }
+        }
+        if (uArena == 2. && vRelief.y >= .26) {
+          float draft = smoothstep(.26,1.13,vRelief.y);
+          diffuseColor.rgb *= (1. - .54*draft) * (.67+.46*rock.g);
+          diffuseColor.rgb += vec3(.071,.009,.001)*light*(1.-draft)*fog.g;
+        }
+      `);
+    };
+    this.floorMat.customProgramCacheKey = () => 'ds_sanctuary_floor_v2';
     this.floorMat.onBeforeCompile = shader => {
+      shader.uniforms.uArena = this.stageArena;
       shader.vertexShader = 'varying vec3 vSancPos;\n' + shader.vertexShader.replace('#include <project_vertex>', `
         #include <project_vertex>
         vSancPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
       `);
       shader.fragmentShader = `
         varying vec3 vSancPos;
+        uniform float uArena;
         float sHash(vec2 p) {
           vec3 a = fract(vec3(p.xyx) * vec3(.1031,.1030,.0973));
           a += dot(a, a.yzx + 33.33);
@@ -1432,6 +1929,18 @@ export class SanctuaryStage {
         float slab = .72 + .32 * sHash(floor(tile)) + .24 * (w2 - .45);
         float vig = 1. - smoothstep(3.5, 13.5, r);
         diffuseColor.rgb *= slab * (.30 + .70 * rel) * (.22 + .78 * vig);
+        float spill = (1.-smoothstep(-2.3,.44,g.y)) * (.36+.64*rel);
+        float aperture = abs(g.x) - (1.23 + .22*(g.y+3.));
+        if (uArena == 2.) {
+          totalEmissiveRadiance += vec3(.30,.051,.008)*spill*(1.-smoothstep(.036,.15,abs(aperture)));
+        } else if (uArena == 1.) {
+          totalEmissiveRadiance += vec3(.012,.11,.068)*spill*smoothstep(.19,.72,w2);
+        } else {
+          float pane = g.x + .61*g.y;
+          float lead = smoothstep(.043,.083,abs(fract(pane*1.85)-.5));
+          vec3 glass = uArena == 0. ? vec3(.032,.067,.15) : vec3(.17,.091,.018);
+          totalEmissiveRadiance += glass*spill*lead*(1.-smoothstep(.32,.69,abs(aperture)));
+        }
       `);
     };
     const floor = new THREE.Mesh(floorGeom, this.floorMat);
@@ -1443,19 +1952,35 @@ export class SanctuaryStage {
     // 2. Carved obsidian stepped altar dais under the Mage & Pet.
     const pedGeom = sanctuaryPedestalGeometry();
     const pedMat = new THREE.MeshStandardMaterial({
-      color: 0x201c28, roughness: 0.56, metalness: 0.16, envMapIntensity: 0.85,
+      color: 0x28252a, roughness: .85, metalness: .025, envMapIntensity: .38,
     });
-    pedMat.customProgramCacheKey = () => 'ds_sanctuary_pedestal_v1';
+    pedMat.customProgramCacheKey = () => 'ds_sanctuary_pedestal_v2';
     pedMat.onBeforeCompile = shader => {
+      shader.uniforms.uPatina = { value: patina };
       shader.vertexShader = 'varying vec3 vPedPos;\n' + shader.vertexShader.replace('#include <project_vertex>', `
         #include <project_vertex>
         vPedPos = position;
       `);
-      shader.fragmentShader = 'varying vec3 vPedPos;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
+      shader.fragmentShader = 'varying vec3 vPedPos; uniform sampler2D uPatina;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
         float pr = length(vPedPos.xz);
-        float bronzeTrim = smoothstep(.018, .0, abs(vPedPos.y - .205)) + smoothstep(.016, .0, abs(vPedPos.y - .135));
-        float bevel = smoothstep(.04, .0, abs(pr - 1.15)) * smoothstep(.18, .22, vPedPos.y);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.22, .15, .07), clamp((bronzeTrim + bevel) * .72, 0., .75));
+        float angle = atan(vPedPos.z, vPedPos.x + .00001);
+        float y = vPedPos.y;
+        float bevel = smoothstep(.19,.20,y)*(1.-smoothstep(.211,.217,y));
+        float trim = bevel * smoothstep(.13,.38,abs(sin(angle*3.+.38)));
+        float joint = (1. - smoothstep(.003,.013,abs(y-.146))) * smoothstep(1.2,1.31,pr);
+        vec4 chips = texture2D(uPatina,vPedPos.xz*.81);
+        float veins = 1. - smoothstep(.014,.034,abs(chips.a-.47));
+        float split = (1.-smoothstep(.01,.033,abs(sin(angle*4.+.80)))) * smoothstep(1.18,1.3,pr);
+        diffuseColor.rgb *= (.51+.55*chips.b+.51*chips.g) * (1.-.76*joint) * (1.-.22*veins-.61*split);
+        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.19,.104,.046),trim);
+        vec2 shoes = vec2(abs(vPedPos.x)-.17,vPedPos.z-.075);
+        diffuseColor.rgb *= 1. - .65*exp(-dot(shoes,shoes)*29.);
+      `).replace('#include <roughnessmap_fragment>', `
+        #include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor,.37,trim);
+      `).replace('#include <metalnessmap_fragment>', `
+        #include <metalnessmap_fragment>
+        metalnessFactor = mix(metalnessFactor,.88,trim);
       `);
     };
     const pedestal = new THREE.Mesh(pedGeom, pedMat);
@@ -1516,14 +2041,27 @@ export class SanctuaryStage {
     // 6. Sculpted bronze braziers + glowing coal beds + live billboard fire tongues.
     const brazierGeom = sanctuaryBrazierGeometry();
     const brazierMat = new THREE.MeshStandardMaterial({
-      color: 0x3b2c1e, roughness: 0.42, metalness: 0.68, envMapIntensity: 0.95,
+      color: 0x674128, roughness: .54, metalness: .72, envMapIntensity: .68,
     });
     const coalGeom = new THREE.PlaneGeometry(0.60, 0.60);
+    // Four dark bronze teeth break the glow at each bowl's inner rim.
+    const tooth = new THREE.ExtrudeGeometry(new THREE.Shape([
+      new THREE.Vector2(-.034,0),new THREE.Vector2(.034,0),new THREE.Vector2(.012,.104),
+      new THREE.Vector2(0,.146),new THREE.Vector2(-.022,.09),
+    ]), { depth: .022, bevelSegments: 1, bevelSize: .006, bevelThickness: .005 });
+    const grate = new THREE.InstancedMesh(tooth,brazierMat,8);
+    for (let i=0;i<8;i++) {
+      const angle = (i%4-1.5)*.36;
+      const x = (i<4 ? -1.55 : 1.55) + .346*Math.sin(angle);
+      grate.setMatrixAt(i, mat4.makeRotationY(angle).setPosition(x,1.061,-.95+.346*Math.cos(angle)));
+    }
+    this.scene.add(grate);
+    this.disposables.push(grate,tooth);
     this.coalMat = new THREE.MeshBasicMaterial({
       color: this.curBrazier.clone().multiplyScalar(1.55), map: glowTex,
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: true,
     });
-    const flameGeom = new THREE.PlaneGeometry(0.68, 0.95);
+    const flameGeom = new THREE.PlaneGeometry(.66, .81);
     const flamePhases = new Float32Array(4);
     flameGeom.setAttribute('aPhase', new THREE.InstancedBufferAttribute(flamePhases, 1));
     this.flameUniforms = {
@@ -1533,7 +2071,7 @@ export class SanctuaryStage {
       uniforms: this.flameUniforms,
       vertexShader: SANCTUARY_INSTANCED_UV_VERTEX, fragmentShader: SANCTUARY_FLAME_FRAGMENT,
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending, toneMapped: true,
+      blending: THREE.NormalBlending, toneMapped: true, forceSinglePass: true,
     });
     const flameMesh = new THREE.InstancedMesh(flameGeom, flameMat, 4);
     flameMesh.renderOrder = 10;
@@ -1554,7 +2092,9 @@ export class SanctuaryStage {
 
       for (let layer = 0; layer < 2; layer++) {
         flamePhases[flameIdx] = idx * 3.1 + layer * 1.7;
-        mat4.makeRotationY((layer === 0 ? 0.22 : -0.58) + idx * 0.12).setPosition(x, 1.44, -0.95);
+        const height = (idx ? .84 : 1) * (layer ? .65 : 1);
+        mat4.makeRotationY(layer ? -.51 : .18).scale(new THREE.Vector3(.81,height,1))
+          .setPosition(x + (layer ? .107 : -.052),1.005+.405*height,layer ? -.89 : -.97);
         flameMesh.setMatrixAt(flameIdx++, mat4);
       }
     }
@@ -1607,7 +2147,7 @@ export class SanctuaryStage {
     emberGeom.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 4));
     emberGeom.instanceCount = count;
     this.emberUniforms = {
-      uTime: { value: 0 }, uReduced: { value: 0 },
+      uTime: { value: 0 },
       uEmber: { value: emberTex }, uGlow: { value: glowTex },
       uColor: { value: this.curEmber }, uElement: { value: this.curElem },
     };
@@ -1626,7 +2166,7 @@ export class SanctuaryStage {
     const orbQuad = new THREE.PlaneGeometry(1, 1);
     this.orbUniforms = {
       uGlow: { value: glowTex }, uStar: { value: starTex },
-      uTime: { value: 0 }, uSize: { value: 0.62 },
+      uTime: { value: 0 }, uSize: { value: .43 },
       uColor: { value: this.curElem }, uCore: { value: this.curCore },
     };
     const orbMat = new THREE.ShaderMaterial({
@@ -1644,7 +2184,7 @@ export class SanctuaryStage {
     this.orbMoteCount = mobile ? 3 : 5;
     const moteGeom = new THREE.PlaneGeometry(1, 1);
     const moteSizes = new Float32Array(this.orbMoteCount);
-    for (let i = 0; i < this.orbMoteCount; i++) moteSizes[i] = 0.13 + (i % 2) * 0.04;
+    for (let i = 0; i < this.orbMoteCount; i++) moteSizes[i] = .085 + (i % 2) * .018;
     moteGeom.setAttribute('aSize', new THREE.InstancedBufferAttribute(moteSizes, 1));
     const moteMat = new THREE.ShaderMaterial({
       uniforms: this.orbUniforms,
@@ -1668,6 +2208,12 @@ export class SanctuaryStage {
       this.pillarMesh.dispose();
       this.pillarMesh = undefined;
     }
+    this.relief?.removeFromParent();
+    this.relief?.geometry.dispose();
+    this.stageArena.value = { crypt: 0, marsh: 1, foundry: 2, citadel: 3 }[arena];
+    this.relief = new THREE.Mesh(apseRelief(arena), this.reliefMaterial);
+    this.relief.name = 'apse-' + arena;
+    this.pillarGroup.add(this.relief);
     const geom = pillarGeometry(arena);
     const coords: [number, number, number][] = [
       [-2.10, -1.95, 0.54], [2.10, -1.95, 0.54],
@@ -1689,7 +2235,8 @@ export class SanctuaryStage {
   }
 
   private ensureHero(): void {
-    if (this.hero || this.heroLoading || this.disposed) return;
+    if (this.hero || this.heroLoading || this.disposed || (this.retryHero && !this.retryDue())) return;
+    this.retryHero = false;
     this.heroLoading = true;
     void this.assets.acquireModel('hero-4').then(lease => {
       this.heroLoading = false;
@@ -1703,12 +2250,19 @@ export class SanctuaryStage {
       this.needsRender = true;
     }, () => {
       this.heroLoading = false;
+      this.retryHero = true;
+      this.retryAfter = performance.now() + 2000;
     });
+  }
+
+  retryDue(): boolean {
+    return (this.retryHero || this.retryPet) && performance.now() >= this.retryAfter;
   }
 
   private ensurePet(petAssetId: string | null | undefined): void {
     const next = petAssetId && petAssetId.trim() ? petAssetId.trim() : null;
-    if (next === this.desiredPetId) return;
+    if (next === this.desiredPetId && !(this.retryPet && this.retryDue())) return;
+    this.retryPet = false;
     this.desiredPetId = next;
     const epoch = ++this.petEpoch;
     if (!next) {
@@ -1721,14 +2275,18 @@ export class SanctuaryStage {
       }
       return;
     }
-    if (this.loadedPetId === next && this.pet) return;
+    if (this.pet) {
+      this.pet.root.visible = this.loadedPetId === next;
+      this.shadowDirty = true;
+      if (this.pet.root.visible) return;
+    }
     void this.assets.acquireModel(next).then(lease => {
       if (this.disposed || epoch !== this.petEpoch || this.desiredPetId !== next) {
         lease.release();
         return;
       }
-      if (this.pet) disposeStageCharacter(this.pet);
       const ch = buildStageCharacter(lease, 0.90, false, 0.74);
+      if (this.pet) disposeStageCharacter(this.pet);
       ch.root.position.set(-1.15, 0.14, 0.22);
       ch.root.rotation.y = 0.42;
       this.scene.add(ch.root);
@@ -1737,13 +2295,15 @@ export class SanctuaryStage {
       this.shadowDirty = true;
       this.needsRender = true;
     }, () => {
-      /* Ignore transient missing pet asset without blocking preview frame. */
+      if (this.disposed || epoch !== this.petEpoch) return;
+      this.retryPet = true;
+      this.retryAfter = performance.now() + 2000;
     });
   }
 
   setReducedMotion(reduced: boolean): void {
+    if (this.reduced !== reduced) this.markDirty();
     this.reduced = reduced;
-    this.emberUniforms.uReduced.value = reduced ? 1 : 0;
   }
 
   applyPerfTier(profile: TierProfile): void {
@@ -1775,8 +2335,8 @@ export class SanctuaryStage {
   update(opts: SanctuaryPreviewOptions, canvasWidth: number, canvasHeight: number): void {
     if (this.disposed) return;
     const dt = THREE.MathUtils.clamp(Number.isFinite(opts.dt) ? opts.dt : 0, 0, 0.05);
-    this.clock += dt;
-    const t = this.clock;
+    if (!this.reduced) this.clock += dt;
+    const t = this.reduced ? 0 : this.clock;
 
     this.ensureHero();
     this.ensurePet(opts.petAssetId);
@@ -1784,7 +2344,7 @@ export class SanctuaryStage {
 
     // Smooth arena mood transition (snaps cleanly on very first preview frame).
     const mood = SANCTUARY_MOODS[opts.arena] ?? SANCTUARY_MOODS.crypt;
-    const blend = !this.initialized || dt <= 0 ? 1 : 1 - Math.exp(-5.0 * dt);
+    const blend = this.reduced || !this.initialized || dt <= 0 ? 1 : 1 - Math.exp(-5.0 * dt);
     this.initialized = true;
     this.fog.color.lerp(stageColorA.setHex(mood.fogColor), blend);
     this.fog.density = THREE.MathUtils.lerp(this.fog.density, mood.fogDensity, blend);
@@ -1803,7 +2363,7 @@ export class SanctuaryStage {
     this.curWall.lerp(stageColorA.setHex(mood.wallTint), blend);
     this.floorMat.color.copy(this.curFloor);
     this.wallMat.color.copy(this.curWall);
-    this.coalMat.color.copy(this.curBrazier).multiplyScalar(1.55);
+    this.coalMat.color.copy(this.curBrazier).multiplyScalar(.36);
 
     // Smooth starter element tint for the glowing staff orb & altar rune core.
     const elemKey = (opts.starterElement ?? '').toLowerCase();
@@ -1813,32 +2373,30 @@ export class SanctuaryStage {
     this.staffLight.color.copy(this.curElem);
 
     // Flickering warm brazier lights (calmer under reducedMotion).
-    const flickAmp = this.reduced ? 0.04 : 0.16;
+    const flickAmp = this.reduced ? 0 : .085;
     for (const [i, light] of this.brazierLights.entries()) {
       const f = 1 + flickAmp * (0.6 * Math.sin(t * 6.4 + i * 2.7) + 0.4 * Math.sin(t * 11.3 + i * 4.1));
       light.color.copy(this.curBrazier);
-      light.intensity = 5.4 * f;
+      light.intensity = (i ? 1.38 : 1.87) * f;
     }
 
-    // Update shader clocks and throttle shadow map refreshes to every 12 rendered frames.
+    // Only model, architecture or tier changes invalidate the baked shadow.
     this.runeUniforms.uTime.value = t;
     this.emberUniforms.uTime.value = t;
     this.orbUniforms.uTime.value = t;
     this.shaftUniforms.uTime.value = t;
     this.flameUniforms.uTime.value = t;
-    if (++this.shadowFrameCounter >= 12) {
-      this.shadowFrameCounter = 0;
-      this.shadowDirty = true;
-    }
 
     // Warm, well-framed Gothic Sanctum altar camera (pitch 20 deg, generous full-body distance).
     const aspect = Math.max(0.35, canvasWidth / Math.max(1, canvasHeight));
+    if (this.camera.aspect !== aspect) {
+      this.camera.aspect = aspect;
+      this.camera.updateProjectionMatrix();
+    }
     const pitch = 20 * STAGE_RAD;
-    const dist = aspect < 1 ? 7.80 + (1 - aspect) * 2.4 : aspect < 1.45 ? 7.50 + (1.45 - aspect) * 1.0 : 7.35;
-    const swayX = this.reduced ? 0 : Math.sin(t * 0.34) * 0.08;
-    const swayY = this.reduced ? 0 : Math.cos(t * 0.27) * 0.025;
+    const dist = 7.35;
     const targetY = 0.92;
-    this.camera.position.set(swayX, targetY + dist * Math.sin(pitch) + swayY, dist * Math.cos(pitch));
+    this.camera.position.set(0, targetY + dist * Math.sin(pitch), dist * Math.cos(pitch));
     this.camera.lookAt(0, targetY, 0);
     this.camera.updateMatrixWorld();
 
@@ -1891,7 +2449,7 @@ export class SanctuaryStage {
       this.staffOrbMesh.visible = true;
       this.staffOrbMesh.position.copy(stageScratchB);
       this.staffLight.position.copy(stageScratchB);
-      this.staffLight.intensity = 3.5 + 0.45 * Math.sin(t * 3.4);
+      this.staffLight.intensity = .34 + .035 * Math.sin(t * 3.4);
       this.orbMoteMesh.visible = !this.reduced;
       if (this.orbMoteMesh.visible) {
         for (let i = 0; i < this.orbMoteCount; i++) {
@@ -1909,7 +2467,7 @@ export class SanctuaryStage {
     }
 
     // Animate Companion Pet idle breathing, curious head sway, and tail wag.
-    if (this.pet) {
+    if (this.pet?.root.visible) {
       const petBreath = Math.sin(t * 2.35);
       const tailCycle = t * 6.2;
       this.pet.root.position.y = 0.14 + 0.010 * (0.5 + 0.5 * petBreath);
@@ -1954,6 +2512,7 @@ export class SanctuaryStage {
       this.pillarMesh.dispose();
       this.pillarMesh = undefined;
     }
+    this.relief?.geometry.dispose();
     for (const l of this.brazierLights) {
       l.removeFromParent();
       l.dispose();

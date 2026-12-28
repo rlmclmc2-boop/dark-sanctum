@@ -36,7 +36,7 @@ export interface EnemyAIOptions {
   index: SpatialIndex;
   player: CombatEntity;
   onWarning: () => void;
-  onBreak?: (target: CombatEntity) => void;
+  onBreak?: (target: EnemyUnit, label: string) => void;
   emitVfx?: (event: RenderVfxEvent) => void;
   /** Returns health lost, excluding absorption and overkill. Mitigation is applied once by resolveEntityHit. */
   hit: (owner: ProjectileOwner, target: CombatEntity, raw: number, type: DamageType, area: boolean, source?: Vec2, cause?: string) => number;
@@ -44,6 +44,12 @@ export interface EnemyAIOptions {
 }
 
 type Shape = Omit<RenderTelegraphSnapshot, 'id' | 'progress' | 'urgent' | 'color'>;
+const hazardNames = {
+  affix_frozen: affixes.frozen.name,
+  affix_molten: affixes.molten.name + '灼烧',
+  affix_molten_death: affixes.molten.name + '爆炸',
+  affix_arcane: affixes.arcane.name + '射线',
+};
 type Action = {
   id: string;
   name: string;
@@ -192,14 +198,14 @@ export class EnemyAI {
     boss.poise = Math.max(0, (boss.poise ?? BOSS_POISE.max) - amount);
     if (!boss.poise) {
       this.stagger(boss, tick, BOSS_POISE.staggerTicks, BOSS_POISE.vulnerability);
-      this.ports.onBreak?.(boss);
+      this.ports.onBreak?.(boss, '首领破韧');
     }
   }
 
   killed(unit: EnemyUnit, tick: number): void {
     if (unit.part && this.boss?.alive && unit.bossUid === this.boss.uid) {
       this.stagger(this.boss, tick, unit.part.staggerTicks, unit.part.vulnerability);
-      this.ports.onBreak?.(unit);
+      this.ports.onBreak?.(unit, unit.part.name + '已破坏');
     }
     if (unit.affixes.includes('molten')) {
       const def = affixes.molten;
@@ -209,9 +215,9 @@ export class EnemyAI {
   }
 
   private hazard(unit: EnemyUnit, tick: number, delay: number, ground: Shape, type: DamageType, ratio: number,
-    kind: Action['kind'] = 'area', repeat?: number, vfxKind?: string) {
+    kind: Action['kind'], repeat: number | undefined, vfxKind: keyof typeof hazardNames) {
     const id = 'hazard/' + ++this.sequence;
-    this.hazards.push({ id, owner: actionOwner(unit, id), name: '', start: tick, due: tick + delay,
+    this.hazards.push({ id, owner: actionOwner(unit, id), name: hazardNames[vfxKind], start: tick, due: tick + delay,
       raw: unit.damage * ratio, type, shapes: [ground], index: -1, cooldown: 0, kind, repeat, vfxKind });
     this.ports.onWarning();
   }
@@ -369,7 +375,7 @@ export class EnemyAI {
       } else {
         this.ports.emitVfx?.({
           ...effect(action.vfxKind, from, start.radius, type),
-          y: 0.2, duration: action.vfxKind === 'affix_molten_death' ? 0.55 : 0.4,
+          fieldId: action.id, y: 0.2, duration: action.vfxKind === 'affix_molten_death' ? 0.55 : 0.4,
         });
       }
     } else if (kind === 'area') {
@@ -385,7 +391,7 @@ export class EnemyAI {
         if (seen.has(unit.uid) || (kind === 'contact' && unit.uid !== action.targetUid)) continue;
         if (kind === 'contact' && !this.index.visible(from, unit.positionXZ)) continue;
         seen.add(unit.uid);
-        const loss = this.ports.hit(owner, unit, raw, type, kind !== 'contact', from, action.name || undefined);
+        const loss = this.ports.hit(owner, unit, raw, type, kind !== 'contact', from, action.name);
         if (kind === 'root' && unit.alive && loss > 0)
           unit.statuses.push({ kind: 'root', amount: 1, expiry: tick + affixes.frozen.rootTicks });
         if (caster?.alive && caster.affixes.includes('vampiric') && loss > 0) {
@@ -516,6 +522,7 @@ export class EnemyAI {
     const bossId = u.templateId as BossId, action = this.brains.get(u.uid)?.action;
     return {
       uid: u.uid, bossId, name: BOSS_DEFS[bossId].name, hpRatio: u.hp / u.maxHp,
+      thresholds: [...BOSS_DEFS[bossId].thresholds],
       poiseRatio: (u.poise ?? BOSS_POISE.max) / BOSS_POISE.max,
       parts: this.parts.map(p => ({ uid: p.uid, name: p.part!.name, hpRatio: p.alive ? p.hp / p.maxHp : 0 })),
       windup: action ? { name: action.name, startTick: action.start, endTick: action.due } : null,

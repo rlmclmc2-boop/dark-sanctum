@@ -1,7 +1,7 @@
 import { MAGE_MODULES, MODULE_BY_ID } from '../data';
-import { compileLinks, rootCooldownTicks, triggerTicks, type BoundSegment } from '../systems/RuleCompiler';
-import type { Element, ModuleId, ModuleInstance, RuleOverrides, SpellLink, StatBonuses } from '../types/game';
-import { button, el, icon, moduleIcon, segments, type UIContext } from './shared';
+import { compileLinks, FIXED_STARTER, rootCooldownTicks, triggerTicks, type BoundSegment, type Compilation } from '../systems/RuleCompiler';
+import type { DeepReadonly, Element, ModuleId, ModuleInstance, RuleOverrides, SpellLink, StatBonuses } from '../types/game';
+import { button, el, elementBadge, icon, moduleIcon, segments, type UIContext } from './shared';
 
 const groups = ['core', 'summon', 'trigger', 'modifier'] as const;
 const elements: Record<Element, string> = { fire: '火', water: '水', ice: '冰', lightning: '雷' };
@@ -13,9 +13,9 @@ const keyOf = (links: SpellLink[], pool: ModuleInstance[]) =>
 export const BINARY_REACTION_GUIDE: readonly {
   a: Element; b: Element; name: string; effect: string; short: string; plain: string;
 }[] = [
-  { a: 'fire', b: 'water', name: '蒸发', effect: '水→火 1.5× / 火→水 2.0×', short: '蒸发 1.5~2.0×', plain: '水打火 1.5 倍，火打水 2 倍' },
-  { a: 'fire', b: 'ice', name: '融化', effect: '冰→火 2.0× / 火→冰 1.5×', short: '融化 1.5~2.0×', plain: '冰打火 2 倍，火打冰 1.5 倍' },
-  { a: 'water', b: 'ice', name: '冻结', effect: '定身敌人；重击或火可碎冰/融化', short: '冻结', plain: '定身敌人，重击可碎冰，火可融化' },
+  { a: 'fire', b: 'water', name: '蒸发', effect: '水→火 1.5× / 火→水 2.0×', short: '蒸发 1.5~2.0×', plain: '火打水 1.5 倍，水打火 2 倍' },
+  { a: 'fire', b: 'ice', name: '融化', effect: '冰→火 2.0× / 火→冰 1.5×', short: '融化 1.5~2.0×', plain: '火打冰 2 倍，冰打火 1.5 倍' },
+  { a: 'water', b: 'ice', name: '冻结', effect: '冻结后重击可碎冰，火可融化', short: '冻结', plain: '重击可碎冰，火可融化。首领改为破韧和易伤' },
   { a: 'water', b: 'lightning', name: '感电', effect: '水雷共存，持续跳跃连锁雷伤', short: '感电连锁', plain: '水雷并存时持续连锁雷伤' },
   { a: 'fire', b: 'lightning', name: '超载', effect: '范围火爆并击退普通与精英', short: '超载爆退', plain: '范围火爆，击退普通与精英敌人' },
   { a: 'ice', b: 'lightning', name: '超导', effect: '范围冰伤并降低护甲与全抗 35%', short: '超导破甲', plain: '范围冰伤，护甲与全抗降低 35%' },
@@ -46,6 +46,68 @@ export function reactionHintsForElement(target: Element, existing: Iterable<Elem
   return BINARY_REACTION_GUIDE.filter(r => (r.a === target && set.has(r.b)) || (r.b === target && set.has(r.a)));
 }
 
+/** A reaction trigger cannot supply the second element needed to start itself. */
+export function reachableElements(result: Compilation) {
+  const reachable = new Map<string, Element | null>();
+  if (!result.ok) return reachable;
+  const present = new Set<Element>();
+  let previousSize: number;
+  do {
+    previousSize = reachable.size;
+    for (const chain of result.chains) for (const segment of chain.segments) {
+      if (reachable.has(segment.uid)) continue;
+      const binding = chain.bindings.find(b => !b.loop && b.right === segment.uid);
+      if (binding?.left) {
+        if (!reachable.has(binding.left)) continue;
+        if (binding.def.id === 'trig_reaction') {
+          const source = reachable.get(binding.left);
+          if (!source || !reactionHintsForElement(source, present).length) continue;
+        }
+      }
+      const element = segment.units > 0 ? segment.element : null;
+      reachable.set(segment.uid, element);
+      if (element) present.add(element);
+    }
+  } while (reachable.size !== previousSize);
+  return reachable;
+}
+
+function projection(result: Compilation, overrides: RuleOverrides) {
+  const reachable = reachableElements(result);
+  const present = new Set([...reachable.values()].filter((e): e is Element => !!e));
+  const names = activeReactionsForElements(present).map(r => r.name);
+  if (names.includes('冻结') && result.chains.some(chain =>
+    chain.segments.some(s => s.spell.heavy && reachable.has(s.uid)))) names.push('碎冰');
+  if (overrides.leg_triune) {
+    for (const r of TRIUNE_REACTION_GUIDE) if (r.elements.every(e => present.has(e))) names.push(r.name);
+  }
+  return { present, names };
+}
+
+function projectLinks(links: DeepReadonly<SpellLink[]>, overrides: RuleOverrides, stats: StatBonuses) {
+  const snapshot = links.map(l => ({ capacity: l.capacity, slots: [...l.slots] }));
+  const previous = compileLinks(snapshot, overrides);
+  return projection(compileLinks(snapshot, overrides, { stats, previous }), overrides);
+}
+
+export function effectiveSpellElements(links: DeepReadonly<SpellLink[]>, overrides: RuleOverrides = {}, stats: StatBonuses = {}) {
+  return projectLinks(links, overrides, stats).present;
+}
+
+export function projectSpellReactions(links: DeepReadonly<SpellLink[]>, overrides: RuleOverrides = {}, stats: StatBonuses = {}) {
+  return projectLinks(links, overrides, stats).names;
+}
+
+function moduleName(id: ModuleId) {
+  const def = MODULE_BY_ID[id];
+  return def.kind === 'trigger' && id !== 'trig_cwdt' ? def.name + '触发' : def.name;
+}
+
+function isSpell(module: ModuleInstance) {
+  const kind = MODULE_BY_ID[module.id].kind;
+  return kind === 'core' || kind === 'summon';
+}
+
 export function poolCounts(pool: readonly ModuleInstance[]) {
   const counts = { core: 0, summon: 0, trigger: 0, modifier: 0 };
   for (const module of pool) counts[MODULE_BY_ID[module.id].kind]++;
@@ -62,105 +124,82 @@ export function defaultSpellSlot(links: readonly SpellLink[], preferRoot: boolea
   return (preferRoot ? [...roots, ...positions.filter(p => !roots.includes(p))] : positions).find(accepts);
 }
 
-/**
- * Automatically arrange a flat list of module instances into a guaranteed-legal SpellLink matrix.
- * Prioritizes element diversity on active roots, pairs triggers between spells, and binds compatible modifiers.
- */
+/** Keep every installed instance in its original slot. Only fill legal, empty tails. */
 export function autoArrangeLinks(
   modules: readonly ModuleInstance[],
   capacities: readonly number[],
   rules: RuleOverrides = {},
   stats: StatBonuses = {},
+  retainedLinks?: readonly SpellLink[],
 ): SpellLink[] {
-  const chains: SpellLink[] = capacities.map(capacity => ({ capacity, slots: [] }));
-  const spells: ModuleInstance[] = [];
-  const triggers: ModuleInstance[] = [];
-  const modifiers: ModuleInstance[] = [];
-  const cwdt: ModuleInstance[] = [];
-  for (const m of modules) {
-    const def = MODULE_BY_ID[m.id];
-    if (def.kind === 'core' || def.kind === 'summon') spells.push({ ...m });
-    else if (def.kind === 'trigger') {
-      if (def.id === 'trig_cwdt') cwdt.push({ ...m });
-      else triggers.push({ ...m });
-    } else modifiers.push({ ...m });
-  }
-
-  // Order spells so different elements alternate and core/summon fill roots cleanly.
-  spells.sort((a, b) => {
-    const ea = elementOfModule(a.id) ?? 'z';
-    const eb = elementOfModule(b.id) ?? 'z';
-    if (ea !== eb) return ea < eb ? -1 : 1;
-    const ka = MODULE_BY_ID[a.id].kind === 'core' ? 0 : 1;
-    const kb = MODULE_BY_ID[b.id].kind === 'core' ? 0 : 1;
-    return ka - kb || a.id.localeCompare(b.id);
+  const chains: SpellLink[] = capacities.map((capacity, i) => ({
+    capacity, slots: retainedLinks?.[i]?.slots.map(m => ({ ...m })) ?? [],
+  }));
+  // Standalone simulations may use a local UID. In the editor we always have the actual fixed instance.
+  const starter = modules.find(m => m.uid === FIXED_STARTER.uid) ?? modules.find(m => m.id === FIXED_STARTER.id);
+  if (!retainedLinks && starter?.id === FIXED_STARTER.id && chains.length) chains[0].slots.push({ ...starter });
+  const previous = compileLinks(chains, rules);
+  const validate = () => compileLinks(chains, rules, {
+    stats, capacities, previous, lockedRootUid: retainedLinks ? FIXED_STARTER.uid : starter?.uid,
   });
+  if (!validate().ok) return chains;
+  const used = new Set(chains.flatMap(l => l.slots.map(m => m.uid)));
+  const free = modules.filter(m => !used.has(m.uid));
+  const spells = free.filter(isSpell);
+  const triggers = free.filter(m => MODULE_BY_ID[m.id].kind === 'trigger' && m.id !== 'trig_cwdt');
+  const modifiers = free.filter(m => MODULE_BY_ID[m.id].kind === 'modifier');
+  const append = (chain: SpellLink, ...tail: ModuleInstance[]) => {
+    if (chain.slots.length + tail.length > chain.capacity || tail.some(m => used.has(m.uid))) return false;
+    chain.slots.push(...tail.map(m => ({ ...m })));
+    if (!validate().ok) {
+      chain.slots.length -= tail.length;
+      return false;
+    }
+    tail.forEach(m => used.add(m.uid));
+    return true;
+  };
 
-  // Spread roots with distinct elements across available chains first.
-  const usedElements = new Set<string>();
-  const deferredSpells: ModuleInstance[] = [];
-  const distinctRoots: ModuleInstance[] = [];
-  for (const sp of spells) {
-    const elKey = elementOfModule(sp.id) ?? 'none';
-    if (!usedElements.has(elKey) && distinctRoots.length < chains.length) {
-      usedElements.add(elKey);
-      distinctRoots.push(sp);
-    } else deferredSpells.push(sp);
-  }
-  const rootQueue = [...distinctRoots, ...deferredSpells];
   for (const chain of chains) {
-    if (!rootQueue.length) break;
-    if (chain.capacity >= 1) chain.slots.push(rootQueue.shift()!);
+    if (chain.slots.length || !spells.length) continue;
+    const { present } = projection(validate(), rules);
+    const distinct = spells.findIndex(m => {
+      const element = elementOfModule(m.id);
+      return element && !present.has(element);
+    });
+    const index = Math.max(0, distinct);
+    if (append(chain, spells[index])) spells.splice(index, 1);
+  }
+  for (const trigger of triggers) {
+    if (!spells.length && !rules.leg_mobius) break;
+    const tail = spells.length ? [trigger, spells[0]] : [trigger];
+    if (chains.some(chain => append(chain, ...tail)) && tail.length > 1) spells.shift();
   }
 
-  const fits = () => compileLinks(chains, rules, { stats }).ok;
-
-  // Try passive CWDT chain on an empty chain if one exists and we have a spare spell.
-  for (const trig of cwdt) {
-    const empty = chains.find(c => c.slots.length === 0 && c.capacity >= 2);
-    if (!empty || !rootQueue.length) break;
-    const spell = rootQueue[0];
-    empty.slots.push(trig, spell);
-    if (fits()) rootQueue.shift();
-    else empty.slots.length = 0;
-  }
-
-  // Attach triggers with a right-hand spell wherever capacity allows.
-  for (const trig of [...triggers]) {
-    if (!rootQueue.length) break;
-    let placed = false;
-    for (const chain of chains) {
-      if (!chain.slots.length || chain.slots.length + 2 > chain.capacity) continue;
-      const last = chain.slots.at(-1)!;
-      if (trig.id === 'trig_minion' && MODULE_BY_ID[last.id].kind !== 'summon') continue;
-      const nextSpell = rootQueue[0];
-      chain.slots.push(trig, nextSpell);
-      if (fits()) {
-        rootQueue.shift();
-        placed = true;
-        break;
-      }
-      chain.slots.splice(chain.slots.length - 2, 2);
-    }
-    if (placed) triggers.splice(triggers.indexOf(trig), 1);
-  }
-
-  // Attach modifiers to any compatible spell slot (prefer roots so boosts apply often).
   for (const mod of modifiers) {
-    for (const chain of chains) {
-      if (!chain.slots.length || chain.slots.length >= chain.capacity) continue;
-      let inserted = false;
-      for (let pos = chain.slots.length; pos >= 1; pos--) {
-        const left = chain.slots[pos - 1];
-        if (!left || MODULE_BY_ID[left.id].kind === 'trigger') continue;
-        chain.slots.splice(pos, 0, mod);
-        if (fits()) { inserted = true; break; }
-        chain.slots.splice(pos, 1);
-      }
-      if (inserted) break;
+    const def = MODULE_BY_ID[mod.id];
+    const converts = def.kind === 'modifier' && def.convert;
+    const current = validate();
+    const eligible = chains.filter((chain, index) => {
+      if (!chain.slots.length || chain.slots.length >= chain.capacity) return false;
+      const segment = current.chains[index]?.segments.at(-1);
+      return !converts || !segment?.modifiers.some(m => elementOfModule(m.id));
+    });
+    if (!eligible.length) continue;
+    // A conversion that would erase an existing reaction stays in the pool for manual review.
+    if (converts) {
+      const names = projection(current, rules).names;
+      const matching = eligible.find(chain => {
+        chain.slots.push(mod);
+        const next = validate();
+        chain.slots.pop();
+        const projected = projection(next, rules).names;
+        return next.ok && names.every(name => projected.includes(name));
+      });
+      if (matching) append(matching, mod);
+      continue;
     }
+    eligible.some(chain => append(chain, mod));
   }
-
   return chains;
 }
 
@@ -179,30 +218,29 @@ function description(id: ModuleId, ctx: UIContext) {
   if (def.kind === 'modifier') {
     return ({
       mod_pyro: '转为火，伤害提高 15%', mod_hydro: '转为水，半径提高 15%',
-      mod_cryo: '转为冰，暴击率提高 8%', mod_electro: '转为雷，施速或仆从速度提高 15%',
+      mod_cryo: '转为冰，暴击率提高 8 个百分点', mod_electro: '转为雷，主动施速或仆从攻速提高 15%，自爆灵改为冲锋加速',
       mod_multishot: '增加发射数、落点或召唤数', mod_pierce_chain: '增加穿透、连锁或重复打击',
       mod_expand: '扩大范围，部分法术延长持续时间', mod_focus: '伤害提高 45%，精通提高 40，核心半径降低 20%',
     })[def.id];
   }
   if (def.kind === 'trigger') {
-    const chance = def.chance + (id === 'trig_hit' ? ctx.hud.stats.triggerChance : 0);
-    return `触发率 ${Math.round(chance * 100)}%　间隔 ${(triggerTicks(def.id, ctx.hud.stats.triggerCdr) / 60).toFixed(2)}\u00a0秒　右段倍率 ${def.multiplier}`;
+    const chance = Number((def.chance + (id === 'trig_hit' ? ctx.hud.stats.triggerChance : 0)).toFixed(9));
+    const guaranteed = Math.floor(chance);
+    const percent = Number(((chance - guaranteed) * 100).toFixed(2));
+    const probability = chance <= 1 ? '触发率 ' + Number((chance * 100).toFixed(2)) + '%'
+      : '必发 ' + guaranteed + ' 次' + (percent ? '，另有 ' + percent + '% 再发一次' : '');
+    const condition = def.id === 'trig_cwdt' ? '累计损失 15% 生命时，'
+      : def.id === 'trig_minion' ? '每第 3 次攻击或暴击时，' : '';
+    return `${condition}${probability}　间隔 ${(triggerTicks(def.id, ctx.hud.stats.triggerCdr) / 60).toFixed(2)}\u00a0秒　右段倍率 ${def.multiplier}`;
   }
-  return `基础冷却 ${def.cooldown} 秒　${def.kind === 'summon' ? '占用编制 ' + def.cost : def.range ? '射程 ' + def.range + ' 米' : '自身范围'}`;
-}
-
-function elementBadge(element: Element | null) {
-  if (!element) return null;
-  const badge = el('span', 'ds-el-badge', elements[element]);
-  badge.dataset.element = element;
-  return badge;
+  return `基础冷却 ${def.cooldown} 秒　${def.kind === 'summon' ? '每只占 ' + def.cost + ' 编制' : def.range ? '射程 ' + def.range + ' 米' : '自身范围'}`;
 }
 
 function preview(segment: BoundSegment, ctx: UIContext, isRoot: boolean) {
   const { spell, element } = segment;
   const stats = ctx.hud.stats;
-  const type = element ? elements[element] : spell.damageType === 'arcane' ? '奥术' : '物理';
-  const lines = [type + '属性', '数量 ' + segment.count];
+  const lines = ['数量 ' + segment.count];
+  if (!element) lines.unshift(spell.damageType === 'arcane' ? '奥术' : '物理');
   if (isRoot) {
     const ticks = rootCooldownTicks(spell.cooldown, stats.cooldownReduction, stats.castSpeed, segment.castSpeed);
     lines.push('冷却 ' + (ticks / 60).toFixed(2) + '\u00a0秒');
@@ -213,34 +251,22 @@ function preview(segment: BoundSegment, ctx: UIContext, isRoot: boolean) {
       lines.push('单次命中折算每秒伤害 ' + avg.toFixed(1));
     }
   } else lines.push('由左侧触发');
+  if (spell.radius) {
+    const radius = spell.radius * Math.sqrt(1 + stats.areaBonus) * Math.max(0.2, 1 + segment.radiusBonus);
+    lines.push((spell.id === 'core_chainlightning' ? '跳距 ' : '半径 ') + Number(radius.toFixed(2)) + ' 米');
+  }
+  if (segment.overwritten.length) {
+    const covered = segment.modifiers.filter(m => segment.overwritten.includes(m.uid));
+    lines.push(covered.map(m => moduleName(m.id)).join('、') + '已被覆盖');
+  }
   if (segment.pierces) lines.push('穿透 ' + segment.pierces);
   if (segment.chains) lines.push('连锁 ' + segment.chains);
   return el('p', 'ds-muted', elementBadge(element), ' ', spell.name + '　' + lines.join('　'));
 }
 
-function reactionSummaryBar(presentElements: Set<Element>) {
-  const bar = el('section', 'ds-reaction-synergy');
-  const active = activeReactionsForElements(presentElements);
-  // One element away: exactly one side of a reaction is present. Guide order, at most three.
-  const near = BINARY_REACTION_GUIDE.filter(r => presentElements.has(r.a) !== presentElements.has(r.b)).slice(0, 3);
-  const head = el('div', 'ds-reaction-synergy-head', el('strong', '', '当前法阵可触发反应'));
-  if (!presentElements.size) {
-    head.append(el('span', 'ds-muted', '装入两种不同元素的法术即可触发反应'));
-    bar.append(head);
-    return bar;
-  }
-  if (!active.length) head.append(el('span', 'ds-muted', '暂无'));
-  const list = el('div', 'ds-reaction-tags');
-  for (const rx of active) {
-    list.append(el('div', 'ds-reaction-tag',
-      elementBadge(rx.a), ' + ', elementBadge(rx.b), '　', el('strong', '', rx.name), '　', rx.plain));
-  }
-  for (const rx of near) {
-    const missing = presentElements.has(rx.a) ? rx.b : rx.a;
-    list.append(el('div', 'ds-reaction-tag ds-muted', '再加 ', elementBadge(missing), ' 可触发 ', el('strong', '', rx.name)));
-  }
-  bar.append(head, list);
-  return bar;
+function reactionSummaryBar(names: readonly string[], valid: boolean) {
+  return el('p', 'ds-reaction-synergy', el('strong', '', '可触发　'),
+    !valid ? '补全法阵后可预览' : names.join('、') || '暂无，需两段不同元素');
 }
 
 export function renderReactionGuide() {
@@ -254,13 +280,12 @@ export function renderReactionGuide() {
       el('strong', '', rx.name),
       el('span', 'ds-muted', rx.plain)));
   }
-  const frozen = el('span', 'ds-el-badge', '冻');
-  frozen.dataset.element = 'frozen';
+  const frozen = elementBadge('frozen');
   grid.append(el('div', 'ds-reaction-guide-row',
     el('span', 'ds-reaction-formula', frozen, ' + 重击'),
     el('strong', '', '碎冰'),
     el('span', 'ds-muted', '解除冻结并造成范围物理爆发')));
-  const triHead = el('p', 'ds-muted ds-triune-head', '装备传奇「三相共鸣」后，三种元素可触发天灾');
+  const triHead = el('p', 'ds-muted ds-triune-head', '装备神话「三相天灾」后，3 秒内依次附着三种元素');
   const triGrid = el('div', 'ds-reaction-guide-grid');
   for (const t of TRIUNE_REACTION_GUIDE) {
     triGrid.append(el('div', 'ds-reaction-guide-row',
@@ -277,6 +302,50 @@ export function renderReactionGuide() {
   return details;
 }
 
+type Draft = { links: SpellLink[]; pool: ModuleInstance[] };
+type Placement = Slot & { links: SpellLink[]; companion?: ModuleInstance; compilation: Compilation };
+
+export function describeSpellChanges(
+  before: SpellLink[], after: SpellLink[], overrides: RuleOverrides = {}, stats: StatBonuses = {},
+): string[] {
+  const positions = (links: SpellLink[]) => new Map(links.flatMap((l, chain) =>
+    l.slots.map((module, slot) => [module.uid, { module, slot, chain }] as const)));
+  const old = positions(before);
+  const next = positions(after);
+  const label = (module: ModuleInstance) =>
+    (MODULE_BY_ID[module.id].kind === 'summon' ? '召唤 ' : '') + moduleName(module.id);
+  const changes = (links: SpellLink[], other: typeof old) => links.flatMap((link, chain) => {
+    const entries = link.slots.flatMap((m, slot) => other.has(m.uid) ? [] : [`第 ${slot + 1} 格 ${label(m)}`]);
+    return entries.length ? [`第 ${chain + 1} 链${entries.join('、')}`] : [];
+  });
+  const lost = changes(before, next);
+  const added = changes(after, old);
+  const changed = after.flatMap((link, i) => {
+    const from = before[i]?.slots[0];
+    const to = link.slots[0];
+    return from?.uid === to?.uid ? [] : [
+      `第 ${i + 1} 链主技　${from ? moduleName(from.id) : '空位'} → ${to ? moduleName(to.id) : '空位'}`,
+    ];
+  });
+  const at = ({ chain, slot }: Slot) => `第 ${chain + 1} 链第 ${slot + 1} 格`;
+  const moves = [...next.values()].flatMap(b => {
+    const a = old.get(b.module.uid);
+    return !a || (a.chain === b.chain && a.slot === b.slot) ? [] :
+      [label(b.module) + '　' + at(a) + ' → ' + at(b)];
+  });
+  const prevNames = projectSpellReactions(before, overrides, stats);
+  const nextNames = projectSpellReactions(after, overrides, stats);
+  const losses = prevNames.filter(n => !nextNames.includes(n));
+  const gains = nextNames.filter(n => !prevNames.includes(n));
+  return [
+    ...(lost.length ? lost.map(line => '换出　' + line) : []),
+    (lost.length ? '' : '换出　无　') + '失去反应　' + (losses.join('、') || '无'),
+    '新增反应　' + (gains.join('、') || '无'),
+    ...(added.length ? added.map(line => '换入　' + line) : ['换入　无']),
+    ...changed, ...moves,
+  ];
+}
+
 export class SpellEditor {
   private original = '';
   private source = '';
@@ -289,8 +358,9 @@ export class SpellEditor {
   private picks: (ModuleInstance | null)[] = [];
   private sequence = 0;
   private lastHint = '';
-  /** Draft before the last auto-arrange, so one tap can undo it. */
-  private beforeArrange?: { links: SpellLink[]; pool: ModuleInstance[] };
+  private beforeArrange?: Draft & Slot & { group: number };
+  private arrangeNote = '';
+  private arrangeReason = '';
 
   private sync(ctx: UIContext) {
     const starting = ctx.hud.phase === 'sanctuary';
@@ -304,79 +374,74 @@ export class SpellEditor {
     this.pool = (pool ?? []).map(m => ({ ...m }));
     this.base = structuredClone(this.links);
     this.original = keyOf(this.links, this.pool);
-    const all = this.all();
-    const primary = this.primaryModule();
-    const extras = all.filter(m => m.uid !== primary?.uid);
+    const extras = this.all().filter(m => m.uid !== FIXED_STARTER.uid);
     this.picks = Array.from({ length: p?.meta.starter ?? 0 }, (_, i) => extras[i] ?? null);
-    const counts = poolCounts(this.pool);
-    this.group = Math.max(0, groups.findIndex(group => counts[group] > 0));
     this.lastHint = '';
-    this.beforeArrange = undefined;
+    this.clearArrange();
     this.selectDefault(ctx);
   }
 
   private all() { return [...this.links.flatMap(l => l.slots), ...this.pool]; }
-  private primaryModule(): ModuleInstance | undefined {
-    const first = this.links.flatMap(l => l.slots).find(m => m.uid === 'starter');
-    return first ?? this.all().find(m => m.uid === 'starter') ?? this.links.flatMap(l => l.slots)[0] ?? this.pool[0];
-  }
   get dirty() { return this.original !== keyOf(this.links, this.pool); }
 
+  private clearArrange() {
+    this.beforeArrange = undefined;
+    this.arrangeNote = '';
+    this.arrangeReason = '';
+  }
+
   private selectDefault(ctx: UIContext) {
-    const counts = poolCounts(this.pool);
-    const preferRoot = counts.core + counts.summon > 0;
+    const candidates = [...new Map(this.pool.map(m => [m.id, m])).values()];
+    const preferRoot = candidates.some(isSpell);
     const target = defaultSpellSlot(this.links, preferRoot, pos =>
-      this.pool.some(module => this.canPlace(ctx, module, pos)))
-      ?? defaultSpellSlot(this.links, preferRoot);
+      candidates.some(module => this.placement(ctx, module, pos)))
+      ?? defaultSpellSlot(this.links, preferRoot)
+      ?? (this.links[0]?.slots[1] ? { chain: 0, slot: 1 } : undefined);
     this.chain = target?.chain ?? 0;
     this.slot = target?.slot ?? 0;
+    const first = candidates.find(m => target && this.placement(ctx, m, target)) ?? candidates[0];
+    this.group = first ? groups.indexOf(MODULE_BY_ID[first.id].kind) : 0;
   }
 
-  private canPlace(ctx: UIContext, module: ModuleInstance, { chain, slot }: Slot) {
+  private compile(ctx: UIContext, links = this.links) {
+    const equipped = rules(ctx);
+    const previous = compileLinks(this.base, equipped);
+    return compileLinks(links, equipped, {
+      capacities: this.base.map(l => l.capacity), stats: ctx.hud.stats,
+      previous, lockedRootUid: FIXED_STARTER.uid,
+    });
+  }
+
+  /** A trigger needs an actual companion in the pool, or a valid existing binding or loop. */
+  private placement(ctx: UIContext, module: ModuleInstance, { chain, slot }: Slot): Placement | undefined {
     const link = this.links[chain];
-    if (!link || slot < 0 || slot >= link.capacity || slot > link.slots.length) return false;
+    if (!link || (!chain && !slot) || module.uid === FIXED_STARTER.uid ||
+        slot < 0 || slot >= link.capacity || slot > link.slots.length) return;
     const slots = [...link.slots];
     slots.splice(slot, 1, module);
-    const candidate = this.links.map((entry, i) => i === chain ? { ...entry, slots } : entry);
-    const overrides = rules(ctx);
-    const valid = (links: SpellLink[]) => compileLinks(links, overrides, {
-      stats: ctx.hud.stats, previous: compileLinks(this.base, overrides),
-    }).errors.every(error => error.chain !== chain);
-    if (valid(candidate)) return true;
-    const last = slots.at(-1);
-    if (slots.length >= link.capacity || !last || MODULE_BY_ID[last.id].kind !== 'trigger') return false;
-    // A trigger can be staged before its right-hand spell. Saving still requires a complete chain.
-    slots.push({ uid: 'preview-right', id: 'core_ember' });
-    return valid(candidate);
+    const links = this.links.map((entry, i) => i === chain ? { ...entry, slots } : entry);
+    const compilation = this.compile(ctx, links);
+    if (compilation.ok) return { chain, slot, links, compilation };
+    if (slots.length >= link.capacity || slot !== slots.length - 1 || MODULE_BY_ID[module.id].kind !== 'trigger') return;
+    const companion = this.pool.find(m => isSpell(m) && m.uid !== FIXED_STARTER.uid);
+    if (!companion) return;
+    slots.push(companion);
+    const completed = this.compile(ctx, links);
+    if (completed.ok) return { chain, slot, links, companion, compilation: completed };
   }
 
-  private smartTarget(ctx: UIContext, module: ModuleInstance): Slot | undefined {
-    const def = MODULE_BY_ID[module.id];
+  private smartTarget(ctx: UIContext, module: ModuleInstance): Placement | undefined {
     const selected = this.links[this.chain];
-    const accepts = (pos: Slot) => this.canPlace(ctx, module, pos);
-    if (def.kind === 'modifier' && selected) {
-      const rightOfSelected = { chain: this.chain, slot: Math.min(selected.slots.length, this.slot + 1) };
-      if (accepts(rightOfSelected)) return rightOfSelected;
+    const direct = this.placement(ctx, module, { chain: this.chain, slot: this.slot });
+    if (direct) return direct;
+    if (selected) {
+      const tail = this.placement(ctx, module, { chain: this.chain, slot: selected.slots.length });
+      if (tail) return tail;
     }
-    if (def.kind === 'trigger' && selected) {
-      const append = { chain: this.chain, slot: selected.slots.length };
-      if (accepts(append)) return append;
+    for (const [chain, link] of this.links.entries()) {
+      const target = this.placement(ctx, module, { chain, slot: link.slots.length });
+      if (target) return target;
     }
-    if ((def.kind === 'core' || def.kind === 'summon') && selected) {
-      const tail = selected.slots.at(-1);
-      if (tail && MODULE_BY_ID[tail.id].kind === 'trigger' && accepts({ chain: this.chain, slot: selected.slots.length })) {
-        return { chain: this.chain, slot: selected.slots.length };
-      }
-      if (selected.slots.length === 0 && accepts({ chain: this.chain, slot: 0 })) {
-        return { chain: this.chain, slot: 0 };
-      }
-    }
-    const direct = { chain: this.chain, slot: this.slot };
-    if (accepts(direct)) return direct;
-    if (selected && accepts({ chain: this.chain, slot: selected.slots.length })) {
-      return { chain: this.chain, slot: selected.slots.length };
-    }
-    return defaultSpellSlot(this.links, def.kind === 'core' || def.kind === 'summon', accepts);
   }
 
   hasDraft(ctx: UIContext) {
@@ -390,6 +455,7 @@ export class SpellEditor {
   }
 
   resumeBlock(ctx: UIContext) {
+    this.sync(ctx);
     return this.compile(ctx).errors[0]?.reason;
   }
 
@@ -398,139 +464,141 @@ export class SpellEditor {
     ctx.refresh();
   }
 
-  private compile(ctx: UIContext) {
-    const equipped = rules(ctx);
-    const previous = compileLinks(this.base, equipped);
-    return compileLinks(this.links, equipped, {
-      capacities: this.base.map(l => l.capacity), stats: ctx.hud.stats,
-      previous, owned: this.all(),
-    });
-  }
-
   private autoArrange(ctx: UIContext) {
     const all = this.all();
     const capacities = this.base.map(l => l.capacity);
     const overrides = rules(ctx);
-    const arranged = autoArrangeLinks(all, capacities, overrides, ctx.hud.stats);
+    const arranged = autoArrangeLinks(all, capacities, overrides, ctx.hud.stats, this.links);
     const used = new Set(arranged.flatMap(l => l.slots.map(m => m.uid)));
     const pool = all.filter(m => !used.has(m.uid));
-    if (keyOf(arranged, pool) === keyOf(this.links, this.pool)) {
-      this.beforeArrange = undefined;
-      this.lastHint = '当前法阵已是自动整理结果';
-      ctx.refresh();
-      return;
+    if (!this.compile(ctx, arranged).ok) return;
+    this.lastHint = '';
+    if (keyOf(arranged, pool) !== keyOf(this.links, this.pool)) {
+      this.beforeArrange = structuredClone({
+        links: this.links, pool: this.pool, chain: this.chain, slot: this.slot, group: this.group,
+      });
+      this.links = arranged;
+      this.pool = pool;
+      this.selectDefault(ctx);
     }
-    this.beforeArrange = { links: structuredClone(this.links), pool: structuredClone(this.pool) };
-    this.links = arranged;
-    this.pool = pool;
-    const compiled = compileLinks(arranged, overrides, { stats: ctx.hud.stats });
-    const present = new Set<Element>();
-    if (compiled.ok) compiled.chains.forEach(c => c.segments.forEach(s => { if (s.element) present.add(s.element); }));
-    else arranged.forEach(l => l.slots.forEach(m => { const e = elementOfModule(m.id); if (e) present.add(e); }));
-    const names = activeReactionsForElements(present).map(r => r.name);
-    this.lastHint = `已自动编入 ${used.size} 个组件，组件池剩 ${pool.length} 个。`
-      + (names.length ? `可触发：${names.join('　')}。` : '') + '保存后生效。';
+    // A second click with no changes must keep the first undo point.
+    const blocked = pool.find(m => !this.smartTarget(ctx, m));
+    this.arrangeReason = blocked ? moduleName(blocked.id) + '　' + this.placementReason(blocked)
+      : pool.length ? '已保留原有法术和反应。选中格位可手动调整。' : '';
+    this.arrangeNote = (this.beforeArrange ? '整理草稿' : '无需整理') + '　' +
+      (pool.length ? `池中剩余 ${pool.length} 枚` : '组件池已空');
     ctx.refresh();
   }
 
   private undoArrange(ctx: UIContext) {
     const before = this.beforeArrange;
     if (!before) return;
-    this.beforeArrange = undefined;
+    this.clearArrange();
     this.links = before.links;
     this.pool = before.pool;
-    this.lastHint = '已撤销自动整理';
+    this.chain = before.chain;
+    this.slot = before.slot;
+    this.group = before.group;
+    this.lastHint = '已撤销整理，恢复原来的法阵与组件池。';
     ctx.refresh();
   }
 
-  /** The real reason a pool module cannot be placed, using the compiler's own wording. */
-  private placementReason(ctx: UIContext, module: ModuleInstance): string {
+  private placementReason(module: ModuleInstance): string {
     const def = MODULE_BY_ID[module.id];
-    const pos = defaultSpellSlot(this.links, def.kind === 'core' || def.kind === 'summon');
-    if (!pos) return '所有链已满，先移回一个组件';
-    const slots = [...this.links[pos.chain].slots];
-    slots.splice(pos.slot, 1, module);
-    const candidate = this.links.map((entry, i) => i === pos.chain ? { ...entry, slots } : entry);
-    const overrides = rules(ctx);
-    const reason = compileLinks(candidate, overrides, {
-      stats: ctx.hud.stats, previous: compileLinks(this.base, overrides),
-    }).errors.find(e => e.chain === pos.chain)?.reason;
-    if (reason) return reason;
-    if (def.kind === 'modifier') return '需要左侧法术';
-    if (def.kind === 'trigger') return '需要放在两个法术之间';
-    if (def.kind === 'summon') return '军团编制不足';
-    return '暂无可放入此组件的格位';
+    if (def.kind === 'trigger') {
+      if (def.id === 'trig_minion' && !this.links.some(l => l.slots.some(m => MODULE_BY_ID[m.id].kind === 'summon'))) {
+        return '只能跟在召唤之后，请先编入召唤。';
+      }
+      if (!this.pool.some(isSpell)) return '还缺 1 门右侧法术。先获得核心或召唤，或将一门移回组件池。';
+      if (def.id === 'trig_cwdt') return '受伤施法需另开一条空链，右侧接核心或召唤。';
+      return '需在左侧法术后留出两格，分别放触发器和右侧法术。';
+    }
+    if (def.kind === 'modifier') {
+      if (def.id === 'mod_pierce_chain') return '需要可穿链的左侧法术和未饱和的格位。';
+      return '需在兼容的法术后留出一格，且修饰仍有增益。';
+    }
+    return '先选中可替换的法术，或腾出空链。';
   }
 
   submit(ctx: UIContext, accepted?: () => void) {
+    this.sync(ctx);
     if (!this.dirty || !this.compile(ctx).ok) return;
     const links = structuredClone(this.links);
     ctx.send('editLinks', ctx.hud.phase === 'sanctuary' ? { links, pool: structuredClone(this.pool) } : { links }, undefined, () => {
-      this.beforeArrange = undefined;
+      this.clearArrange();
       accepted?.();
     });
   }
 
-  private replaceModuleInstance(old: ModuleInstance | null | undefined, replacement: ModuleInstance | null) {
+  /** Return only the unbound suffix when an explicit removal would leave a hole or a dangling trigger. */
+  private remove(ctx: UIContext, chain: number, slot: number) {
+    const link = this.links[chain];
+    if ((!chain && !slot) || !link.slots[slot] || link.slots[slot].uid === FIXED_STARTER.uid) return [];
+    const removed = link.slots.splice(slot, 1);
+    while (link.slots.length && this.compile(ctx).errors.some(error => error.chain === chain)) {
+      if (!chain && link.slots.length === 1) break;
+      removed.push(link.slots.pop()!);
+    }
+    return removed;
+  }
+
+  private replaceExtra(ctx: UIContext, old: ModuleInstance | null, replacement: ModuleInstance | null) {
+    this.clearArrange();
+    this.lastHint = '';
     if (old) {
-      const inChain = this.links.find(l => l.slots.some(m => m.uid === old.uid));
-      if (inChain) {
-        const at = inChain.slots.findIndex(m => m.uid === old.uid);
-        inChain.slots.splice(at, 1, ...(replacement ? [replacement] : []));
-        return;
-      }
-      this.pool = this.pool.filter(m => m.uid !== old.uid);
+      const chain = this.links.findIndex(l => l.slots.some(m => m.uid === old.uid));
+      if (chain >= 0) {
+        const slot = this.links[chain].slots.findIndex(m => m.uid === old.uid);
+        const direct = replacement && this.placement(ctx, replacement, { chain, slot });
+        if (direct && !direct.companion) {
+          this.links = direct.links;
+          this.selectDefault(ctx);
+          return;
+        }
+        this.pool.push(...this.remove(ctx, chain, slot).slice(1));
+      } else this.pool = this.pool.filter(m => m.uid !== old.uid);
     }
     if (replacement) {
-      const empty = this.links.find(l => l.slots.length === 0);
-      if (!old && empty) empty.slots.push(replacement);
+      const empty = this.links.find((l, i) => i > 0 && !l.slots.length);
+      if (empty && isSpell(replacement)) empty.slots.push(replacement);
       else this.pool.push(replacement);
     }
+    this.selectDefault(ctx);
   }
 
   starters(ctx: UIContext) {
     this.sync(ctx);
-    const area = el('section', 'ds-starters', el('h3', '', '开局模块'));
-    const primary = this.primaryModule();
-    const mainSelect = el('select');
-    mainSelect.dataset.key = 'starter-main';
-    for (const def of selectable) {
-      mainSelect.add(new Option(def.name + (elementOfModule(def.id) ? ' (' + elements[elementOfModule(def.id)!] + ')' : ''),
-        def.id, false, def.id === primary?.id));
-    }
-    mainSelect.onchange = () => {
-      const def = selectable.find(m => m.id === mainSelect.value);
-      if (!def) return;
-      const replacement: ModuleInstance = { id: def.id, uid: primary?.uid ?? 'starter' };
-      this.replaceModuleInstance(primary, replacement);
-      ctx.refresh();
-    };
-    area.append(el('label', 'ds-row', '首发主技', mainSelect));
+    const area = el('section', 'ds-starters', el('h3', '', '开局模块'),
+      el('div', 'ds-row ds-starter-fixed', icon('lock'), el('strong', '', moduleName(FIXED_STARTER.id)),
+        el('span', 'ds-muted', '第一链首格固定')));
     if (!this.picks.length) {
-      area.append(el('p', 'ds-muted', '在星图解锁开局自选模块，可额外携入两枚。'));
+      area.append(el('p', 'ds-muted', '在星图解锁「开局自选模块带入」，可额外携入 1 至 2 枚。'));
     } else {
       this.picks.forEach((pick, index) => {
-        const select = el('select');
-        select.dataset.key = 'starter-' + index;
+        const select = key(el('select'), 'starter-' + index);
         select.add(new Option('暂不携入', ''));
         for (const def of selectable) {
-          select.add(new Option(def.name + (elementOfModule(def.id) ? ' (' + elements[elementOfModule(def.id)!] + ')' : ''),
-            def.id, false, def.id === pick?.id));
+          const element = elementOfModule(def.id);
+          const suffix = element ? '　' + elements[element] : def.kind === 'trigger' ? '　需配对' : '';
+          select.add(new Option(moduleName(def.id) + suffix, def.id, false, def.id === pick?.id));
         }
         select.onchange = () => {
           const def = selectable.find(m => m.id === select.value);
           const replacement = def ? { id: def.id, uid: this.freshUid() } : null;
-          this.replaceModuleInstance(pick, replacement);
+          this.replaceExtra(ctx, pick, replacement);
           this.picks[index] = replacement;
           ctx.refresh();
         };
-        area.append(el('label', 'ds-row', '自选 ' + (index + 1), select));
+        area.append(el('label', 'ds-row', '额外自选 ' + (index + 1), select));
       });
+      area.append(el('p', 'ds-muted', this.pool.length
+        ? this.pool.map(m => moduleName(m.id)).join('、') + '留在组件池，编入法阵后才会生效。'
+        : '自选核心或召唤可独立施放。触发器需在法阵中配对。'));
     }
     if (this.dirty) {
       const error = this.compile(ctx).errors[0]?.reason;
       area.append(el('p', error ? 'ds-danger' : 'ds-muted',
-        error ? error + '，请在法阵调整' : '未保存的模块不会随队出征。可在法阵编排。'),
+        error ? error + '，请在法阵调整' : '开局草稿将在出征时保存。'),
         el('div', 'ds-row', button('取消修改', () => this.cancel(ctx), 'ds-quiet'),
           button('保存开局模块', () => this.submit(ctx), 'ds-secondary', error)));
     }
@@ -543,152 +611,228 @@ export class SpellEditor {
     return uid;
   }
 
+  private slotDescription(ctx: UIContext) {
+    if (!this.chain && !this.slot) return '固定首格，不能替换或移走。点右侧空位可继续编排。';
+    const starting = ctx.hud.phase === 'sanctuary';
+    const labels = ['核心', '召唤', '触发', '修饰'];
+    const pos = { chain: this.chain, slot: this.slot };
+    const available = groups.flatMap((group, i) => {
+      const valid = (starting ? selectable : MAGE_MODULES).some(def => def.kind === group &&
+        this.placement(ctx, { uid: 'preview-' + def.id, id: def.id }, pos));
+      return valid ? [labels[i]] : [];
+    });
+    if (!available.length) {
+      const link = this.links[this.chain];
+      if (link?.slots[this.slot]) return '当前格不能直接替换，请先移回组件池。';
+      if (link && this.slot + 1 < link.capacity) return '可放触发器，右侧还需一门核心或召唤。';
+      return '末格不能单放触发器。可在空链首格放核心或召唤。';
+    }
+    return '可放　' + available.join('、') + (available.includes('触发') ? '。触发器需合法配对。' : '');
+  }
+
+  private place(ctx: UIContext, module: ModuleInstance, target: Placement) {
+    if (!this.pool.some(m => m.uid === module.uid) || !target.compilation.ok) return;
+    this.clearArrange();
+    const prior = this.links[target.chain].slots[target.slot];
+    this.pool = this.pool.filter(m => m.uid !== module.uid && m.uid !== target.companion?.uid);
+    if (prior) this.pool.push(prior);
+    this.links = target.links;
+    this.chain = target.chain;
+    this.slot = target.slot;
+    this.lastHint = (prior ? moduleName(prior.id) + '已移回组件池。' : '') +
+      (target.companion ? '已配对' + moduleName(target.companion.id) + '。' : '');
+    const updated = poolCounts(this.pool);
+    if (!updated[groups[this.group]]) this.group = Math.max(0, groups.findIndex(group => updated[group] > 0));
+    ctx.refresh();
+  }
+
+  private arrangeSummary(ctx: UIContext) {
+    const before = this.beforeArrange;
+    const lines = before ? describeSpellChanges(before.links, this.links, rules(ctx), ctx.hud.stats) : [];
+    if (this.arrangeReason) lines.push(this.arrangeReason);
+    const details = key(el('div', 'ds-arrange-lines', el('strong', '', this.arrangeNote),
+      ...lines.map(line => el('p', 'ds-muted', line))), 'arrange-details');
+    details.tabIndex = 0;
+    details.dataset.scroll = 'arrange-details';
+    details.setAttribute('role', 'region');
+    details.setAttribute('aria-label', '整理明细');
+    const summary = el('div', 'ds-arrange-summary', details,
+      before && key(button('撤销整理', () => {
+        const root = details.closest('.ds-ui');
+        this.undoArrange(ctx);
+        root?.querySelector<HTMLElement>('[data-key=auto-arrange]')?.focus();
+      }, 'ds-quiet'), 'undo-arrange'));
+    summary.setAttribute('role', 'status');
+    summary.setAttribute('aria-atomic', 'true');
+    return summary;
+  }
+
   render(ctx: UIContext) {
     this.sync(ctx);
     const starting = ctx.hud.phase === 'sanctuary';
     const selected = this.links[this.chain];
     const current = selected?.slots[this.slot];
+    const locked = this.chain === 0 && this.slot === 0;
     const result = this.compile(ctx);
+    const overrides = rules(ctx);
+    const active = projection(result, overrides);
     const counts = poolCounts(this.pool);
     const options = this.pool.filter(m => MODULE_BY_ID[m.id].kind === groups[this.group]);
     const targets: { cell: HTMLButtonElement; pos: Slot }[] = [];
     const highlight = (module = options[0]) => {
-      for (const { cell, pos } of targets) cell.classList.toggle('ds-slot-target', !!module && this.canPlace(ctx, module, pos));
-    };
-
-    const presentElements = new Set<Element>();
-    for (const chain of result.ok ? result.chains : []) {
-      for (const seg of chain.segments) if (seg.element) presentElements.add(seg.element);
-    }
-    if (!result.ok) {
-      for (const link of this.links) {
-        for (const m of link.slots) {
-          const elem = elementOfModule(m.id);
-          if (elem) presentElements.add(elem);
-        }
+      for (const { cell, pos } of targets) {
+        cell.classList.toggle('ds-slot-target', !!module && !!this.placement(ctx, module, pos));
       }
-    }
-
+    };
+    const list = el('div', 'ds-chain-list');
+    list.dataset.scroll = 'chain-list';
     const left = el('section', 'ds-column ds-chains',
       el('div', 'ds-chains-head',
         el('h2', '', starting ? '开局法阵' : '本局法阵'),
         el('div', 'ds-chains-actions',
-          this.beforeArrange && this.dirty && key(button('撤销整理', () => this.undoArrange(ctx), 'ds-quiet'), 'undo-arrange'),
-          key(button('自动整理法阵', () => this.autoArrange(ctx), 'ds-secondary ds-auto-arrange'), 'auto-arrange'))));
+          key(button('自动整理法阵', () => this.autoArrange(ctx), 'ds-secondary ds-auto-arrange'), 'auto-arrange'))),
+      this.arrangeNote && this.arrangeSummary(ctx), list);
     left.dataset.scroll = 'chains';
-    left.append(reactionSummaryBar(presentElements));
-
-    const right = el('section', 'ds-column ds-modules');
-    right.dataset.scroll = 'modules';
     for (const [i, link] of this.links.entries()) {
       const cells = el('div', 'ds-link-row', el('strong', '', '链 ' + (i + 1)));
       const errors = result.errors.filter(e => e.chain === i);
       const warnings = result.warnings.filter(e => e.chain === i);
+      const baseCapacity = ctx.save?.permanent.starter[i]?.capacity ?? link.capacity;
+      const compiled = result.chains[i];
       for (let j = 0; j < link.capacity; ++j) {
         const m = link.slots[j];
         const gap = j > link.slots.length;
+        const fixed = i === 0 && j === 0;
+        const temporary = !starting && j >= baseCapacity;
         const cell = button('', () => {
-          // A gap cannot be filled yet. Jump to the first fillable cell of this chain instead.
           this.chain = i;
           this.slot = gap ? link.slots.length : j;
-          if (gap) this.lastHint = `已跳到链 ${i + 1} 第 ${link.slots.length + 1} 格`;
+          this.lastHint = gap ? `请从第 ${i + 1} 链第 ${this.slot + 1} 格开始，依次向右编排。` : '';
           ctx.refresh();
         }, 'ds-spell-cell');
         cell.classList.toggle('ds-slot-gap', gap);
+        cell.classList.toggle('ds-slot-empty', !m);
+        cell.classList.toggle('ds-slot-locked', fixed);
+        cell.classList.toggle('ds-slot-temporary', temporary);
         if (gap) cell.setAttribute('aria-description', '需要先填左侧空位，点击跳到可填格');
-        cell.append(m ? moduleIcon(m.id) : icon(gap ? 'lock' : 'plus'));
-        targets.push({ cell, pos: { chain: i, slot: j } });
         if (m) {
-          const elem = elementOfModule(m.id);
-          if (elem) cell.dataset.element = elem;
-          cell.append(el('span', 'ds-spell-name', (m.id === 'trig_kill' ? '击杀触发' : MODULE_BY_ID[m.id].name)));
-        }
+          const segment = compiled?.segments.find(s => s.uid === m.uid);
+          const covered = compiled?.segments.some(s => s.overwritten.includes(m.uid));
+          const elem = covered ? null : segment ? segment.element : elementOfModule(m.id);
+          const glyph = moduleIcon(m.id);
+          if (elem) {
+            glyph.style.color = `var(--ds-el-${elem})`;
+            cell.dataset.element = elem;
+          } else if (covered) glyph.style.color = 'var(--ds-text-secondary)';
+          cell.dataset.kind = MODULE_BY_ID[m.id].kind;
+          if (compiled?.bindings.some(b => b.uid === m.uid && b.loop)) cell.dataset.loop = 'true';
+          cell.append(glyph, el('span', 'ds-spell-name', moduleName(m.id)));
+        } else if (!gap) cell.append(icon('plus'));
+        if (fixed) cell.append(icon('lock'));
+        targets.push({ cell, pos: { chain: i, slot: j } });
         cell.dataset.key = `spell-${i}-${j}`;
         const error = errors.find(e => e.slot === j)?.reason;
-        cell.setAttribute('aria-label', `链 ${i + 1} 第 ${j + 1} 格 ${m ? MODULE_BY_ID[m.id].name : '空位'} ${gap ? '需要先填左侧空位' : error ?? ''}`);
+        cell.setAttribute('aria-label', [`链 ${i + 1} 第 ${j + 1} 格`, m ? moduleName(m.id) : '空位',
+          fixed && '已锁定', temporary && '本局扩展', gap && '需要先填左侧空位', error].filter(Boolean).join(' '));
         cell.setAttribute('aria-pressed', String(i === this.chain && j === this.slot));
         if (error) cell.setAttribute('aria-invalid', 'true');
         cells.append(cell);
       }
-      const baseCapacity = ctx.save?.permanent.starter[i]?.capacity;
-      left.append(cells);
-      if (!starting && baseCapacity && link.capacity > baseCapacity) left.append(el('small', 'ds-muted', '临时扩展 ' + (link.capacity - baseCapacity) + ' 格'));
+      list.append(cells);
+      if (!starting && link.capacity > baseCapacity) list.append(el('small', 'ds-muted', '本局扩展 ' + (link.capacity - baseCapacity) + ' 格'));
       for (const e of [...errors, ...warnings]) {
-        left.append(el('p', errors.includes(e) ? 'ds-danger' : 'ds-warning', `第 ${e.slot + 1} 格　${e.reason}`));
+        list.append(el('p', errors.includes(e) ? 'ds-danger' : 'ds-warning', `第 ${e.slot + 1} 格　${e.reason}`));
       }
     }
-    const name = current ? current.id === 'trig_kill' ? '击杀触发' : MODULE_BY_ID[current.id].name : '空位';
-    left.append(el('h3', '', `链 ${this.chain + 1}　第 ${this.slot + 1} 格　${name}`));
-    if (this.lastHint) left.append(el('p', 'ds-boon-ready', this.lastHint));
-    if (current) left.append(el('p', 'ds-muted', description(current.id, ctx)));
-    if (current) left.append(button('移回组件池', () => {
-      this.pool.push(...selected.slots.splice(this.slot, 1));
-      this.lastHint = '已移回组件池。全法阵至少保留 1 个主动核心或召唤技能即可保存。';
-      ctx.refresh();
-    }, 'ds-secondary'));
-    const compiled = result.chains[this.chain];
-    if (compiled?.segments.length) {
-      left.append(el('h3', '', '连携预览'));
-      compiled.segments.forEach((seg, i) => left.append(preview(seg, ctx, !i && !compiled.passive)));
-      for (const binding of compiled.bindings) {
-        left.append(el('p', 'ds-muted', binding.def.id === 'trig_kill' ? '击杀触发' : binding.def.name, binding.loop ? '　回指首段' : '　触发右段', '　倍率 ', binding.def.multiplier));
-      }
-    }
-    left.append(renderReactionGuide());
 
-    right.append(el('h2', '', starting ? '开局组件池' : '本局组件池'),
-      segments(['核心', '召唤', '触发', '修饰'].map((label, i) => label + ' ' + counts[groups[i]]),
-        this.group, i => { this.group = i; ctx.refresh(); }));
+    const info = el('div', 'ds-slot-info',
+      el('h2', '', `第 ${this.chain + 1} 链　第 ${this.slot + 1} 格　${current ? moduleName(current.id) : '空位'}`),
+      el('p', 'ds-muted', this.slotDescription(ctx)), reactionSummaryBar(active.names, result.ok));
+    info.setAttribute('aria-live', 'polite');
+    if (this.lastHint) info.append(el('p', 'ds-muted', this.lastHint));
+    if (current) info.append(el('p', 'ds-muted', description(current.id, ctx)));
+    if (current && !locked) info.append(key(button('移回组件池', () => {
+      const returned = this.remove(ctx, this.chain, this.slot);
+      if (!returned.length) return;
+      this.clearArrange();
+      this.pool.push(...returned);
+      this.slot = Math.min(this.slot, selected.slots.length);
+      this.group = groups.indexOf(MODULE_BY_ID[returned[0].id].kind);
+      this.lastHint = returned.map(m => moduleName(m.id)).join('、') + '已移回组件池。';
+      ctx.refresh();
+    }, 'ds-secondary'), 'return-module'));
+    const categories = segments(['核心', '召唤', '触发', '修饰'].map((label, i) => label + ' ' + counts[groups[i]]),
+      this.group, i => { this.group = i; ctx.refresh(); });
+    categories.setAttribute('aria-label', starting ? '开局组件池' : '本局组件池');
+    const right = el('section', 'ds-column ds-modules', info, categories);
+    right.dataset.scroll = `modules-${this.chain}-${this.slot}`;
     highlight();
     const grouped = new Map<ModuleId, ModuleInstance[]>();
-    for (const m of options) grouped.set(m.id, [...grouped.get(m.id) ?? [], m]);
+    for (const m of options) {
+      const copies = grouped.get(m.id);
+      if (copies) copies.push(m);
+      else grouped.set(m.id, [m]);
+    }
     for (const [id, copies] of grouped) {
       const next = copies[0];
       const target = this.smartTarget(ctx, next);
       const elem = elementOfModule(id);
-      const hints = elem ? reactionHintsForElement(elem, presentElements) : [];
-      const place = button('', () => {
-        const index = this.pool.indexOf(next);
-        if (index < 0 || !target) return;
-        this.pool.splice(index, 1);
-        const displaced = this.links[target.chain].slots.splice(target.slot, 1, next);
-        this.pool.push(...displaced);
-        this.chain = target.chain;
-        this.slot = target.slot;
-        const kind = MODULE_BY_ID[id].kind;
-        this.lastHint = kind === 'trigger'
-          ? '已放入触发器，再点一个法术即可完成联动。'
-          : '';
-        const updated = poolCounts(this.pool);
-        const tail = target.slot === this.links[target.chain].slots.length - 1;
-        if (kind === 'trigger' && tail) {
-          // Show the spells that complete this link, so the next tap finishes it.
-          const next = id === 'trig_minion' ? [1] : [0, 1];
-          const group = next.find(g => updated[groups[g]] > 0);
-          if (group !== undefined) this.group = group;
-        }
-        if (!this.pool.some(m => MODULE_BY_ID[m.id].kind === groups[this.group])) {
-          this.group = Math.max(0, groups.findIndex(group => updated[group] > 0));
-        }
-        ctx.refresh();
-      }, 'ds-module-pick', target ? '' : this.placementReason(ctx, next));
+      const reason = target ? '' : this.placementReason(next);
+      const place = button('', () => { if (target) this.place(ctx, next, target); }, 'ds-module-pick');
+      if (reason) {
+        place.setAttribute('aria-disabled', 'true');
+        place.setAttribute('aria-description', reason);
+      }
       place.onmouseenter = place.onfocus = () => highlight(next);
       place.onmouseleave = place.onblur = () => highlight();
       place.dataset.key = 'module-' + id;
-      place.append(moduleIcon(id), el('span', '',
-        el('strong', '', elementBadge(elem), ' ', id === 'trig_kill' ? '击杀触发' : MODULE_BY_ID[id].name, ' ×', copies.length),
-        el('span', 'ds-muted', description(id, ctx)),
-        hints.length ? el('span', 'ds-boon-ready', '可触发 ' + hints.map(h => h.name).join('　')) : null));
+      const text = el('span', '',
+        el('strong', '', elementBadge(elem), ' ', moduleName(id), ' ×', copies.length),
+        el('span', 'ds-muted', description(id, ctx)));
+      if (target) {
+        const displaced = this.links[target.chain].slots[target.slot];
+        const label = `第 ${target.chain + 1} 链第 ${target.slot + 1} 格`
+          + (displaced ? '　换出' + moduleName(displaced.id) : '')
+          + (target.companion ? '　连入' + moduleName(target.companion.id) : '');
+        text.append(el('span', 'ds-muted', label));
+        if (!starting && displaced && MODULE_BY_ID[displaced.id].kind === 'summon') {
+          text.append(el('span', 'ds-warning', '保存后，原召唤物将解散。'));
+        }
+        if (id === 'trig_reaction' && target.companion &&
+            !reachableElements(target.compilation).has(target.companion.uid)) {
+          text.append(el('span', 'ds-warning', '还需先靠其他法术触发反应，右侧法术才能发动。'));
+        }
+        const projected = projection(target.compilation, overrides);
+        const gained = projected.names.filter(n => !active.names.includes(n));
+        const lost = active.names.filter(n => !projected.names.includes(n));
+        if (gained.length) text.append(el('span', 'ds-boon-ready', '编入后可触发' + gained.join('、')));
+        if (lost.length) text.append(el('span', 'ds-warning', '编入后失去' + lost.join('、')));
+      } else text.append(el('span', 'ds-muted', reason));
+      place.append(moduleIcon(id), text);
       right.append(place);
     }
-    if (!options.length) right.append(el('p', 'ds-muted', starting && !this.picks.length
-      ? '暂无自选组件。可在星图解锁开局自选模块。' : '该分类暂无可用模块。'));
-    if (starting && this.picks.length) right.append(el('p', 'ds-muted', '可在出征页调整首发主技与自选模块。'));
+    if (!options.length) {
+      const msg = this.pool.length ? '此分类暂无组件，请选择有库存的分类。'
+        : !starting ? '升级或拾取组件后，可在此编入法阵。'
+        : !this.picks.length ? '在星图解锁「开局自选模块带入」，即可在出征页额外选择组件。'
+        : '池内暂无组件。可在出征页额外自选，或将已装模块移回这里。';
+      right.append(el('p', 'ds-muted ds-pool-empty', msg));
+    }
+    const compiled = result.chains[this.chain];
+    if (compiled?.segments.length) {
+      const detail = el('section', 'ds-link-preview', el('h3', '', '连携预览'));
+      compiled.segments.forEach((seg, i) => detail.append(preview(seg, ctx, !i && !compiled.passive)));
+      for (const binding of compiled.bindings) {
+        detail.append(el('p', 'ds-muted', moduleName(binding.def.id), binding.loop ? '　回指首段' : '　触发右段', '　倍率 ', binding.def.multiplier));
+      }
+      right.append(detail);
+    }
+    right.append(renderReactionGuide());
+
     const error = result.errors[0]?.reason;
     const paused = ctx.hud.phase === 'paused';
     let primary: HTMLButtonElement;
     if (paused) {
-      // One tap back to combat: resume when clean, save and resume when dirty.
       primary = this.dirty
         ? button('保存并继续', () => this.submit(ctx, () => ctx.send('resume')), 'ds-primary', error)
         : button('继续', () => ctx.resume(), 'ds-primary');
@@ -696,12 +840,11 @@ export class SpellEditor {
     } else {
       primary = key(button('保存法阵', () => this.submit(ctx), 'ds-primary', error), 'save-links');
       if (!error && !this.dirty) {
-        // Nothing to save is not a gate, so no lock glyph.
         primary.setAttribute('aria-disabled', 'true');
         primary.setAttribute('aria-description', '法阵已生效');
       }
     }
-    const summary = this.dirty ? '尚未生效' + (error ? '　' + error : '') : error || '法阵已生效';
+    const summary = this.dirty ? '草稿尚未生效' + (error ? '　' + error : '') : error || '法阵已生效';
     const footer = el('footer', 'ds-action', el('div', 'ds-summary', summary),
       this.dirty && button('取消修改', () => this.cancel(ctx), 'ds-quiet'), primary);
     return { left, right, footer };

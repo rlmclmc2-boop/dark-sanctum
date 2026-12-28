@@ -31,6 +31,8 @@ export interface CombatPorts {
 /** A cast's immutable combat values survive equipment changes, new targets and removal of its source. */
 export interface Attack {
   cast: CastIdentity;
+  /** Presentation identity only. A field can have several pulses and targets. */
+  fieldId?: string;
   origin?: Vec2;
   kind: ProjectileOwner['kind'];
   binding?: TriggerBinding;
@@ -189,7 +191,8 @@ export class CombatEngine {
         if (id !== uid && !isEnvironment(attack)) this.ports.signal({
           attack, kind: 'jump', targetId: id, point, direction: dir,
         });
-        this.ports.emitVfx?.({ ...effect('electro_charged', point, 5, 'lightning', end), targetUids: [id] });
+        this.ports.emitVfx?.({ ...effect('electro_charged', point, 5, 'lightning', end),
+          fieldId: attack.fieldId, targetUids: [id] });
       }
       this.publish(source, pulse.state);
     }
@@ -306,7 +309,8 @@ export class CombatEngine {
       else if (!environment) {
         this.ports.onReaction?.(unit, recipe, result.amplification, attack.damageType);
         if (result.amplification > 1) {
-          this.ports.emitVfx?.(effect('reaction_hit', point, 1.1, attack.damageType, targetPoint, 0.85));
+          this.ports.emitVfx?.({ ...effect('reaction_hit', point, 1.1, attack.damageType, targetPoint, 0.85),
+            fieldId: attack.fieldId });
         }
       }
       const targetUids = new Set(recipe === 'plasma_storm' ? [] : [unit.uid]);
@@ -323,7 +327,7 @@ export class CombatEngine {
       }
       for (const tag of result.tags) this.ports.emitVfx?.({
         ...effect(tag, point, result.packets[0]?.radius ?? 1, attack.damageType, targetPoint),
-        targetUids: [...targetUids],
+        fieldId: attack.fieldId, targetUids: [...targetUids],
       });
     }
     this.publish(unit, result.state, result.poiseLoss, result.reaction === 'electro_charged' ? attack : undefined);

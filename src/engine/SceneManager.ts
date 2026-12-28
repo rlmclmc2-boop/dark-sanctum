@@ -591,17 +591,19 @@ export class SceneManager extends PlayfieldProjection {
     releaseContextBindings(this.scene);
   };
   private readonly onRestored = () => {
-    // Three has restored its context first. Retained CPU geometry and image
-    // leases are re-uploaded by the next render, including while paused.
+    // Let the owner resume after the recovery dialog. Do not render a stale
+    // battle or rebuild the lighting probe underneath an obscured stage.
     this.contextLost = false;
     this.bloomFailed = false;
-    this.ensureEnvironment();
+    this.restoreProbe = true;
     this.resize();
     if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
-    this.render(undefined, true);
   };
 
+  private restoreProbe = false;
+
   private ensureEnvironment(): void {
+    this.restoreProbe = false;
     if (this.envRT || this.contextLost || this.disposed) return;
     let pmrem: THREE.PMREMGenerator | undefined;
     try {
@@ -854,6 +856,7 @@ export class SceneManager extends PlayfieldProjection {
   /** Render an isolated full-viewport diorama stage without disturbing combat PlayfieldProjection or R. */
   renderCustomStage(stageScene: THREE.Scene, stageCamera: THREE.PerspectiveCamera, afterScene?: () => void, updateShadow = false): void {
     if (this.contextLost || this.disposed) return;
+    if (this.restoreProbe) this.ensureEnvironment();
     const fullRect: PlayfieldRect = { x: 0, y: 0, width: Math.max(1, this.width), height: Math.max(1, this.height) };
     const combatRect = this.getPlayfieldRect();
     const combatBottom = this.height - combatRect.y - combatRect.height;
@@ -905,6 +908,7 @@ export class SceneManager extends PlayfieldProjection {
 
   render(afterScene?: () => void, updateShadow = false): void {
     if (this.contextLost || this.disposed) return;
+    if (this.restoreProbe) this.ensureEnvironment();
     if (!this.targetUpdated && this.shakeDuration) this.advanceCamera();
     this.targetUpdated = false;
     const rect = this.getPlayfieldRect();
