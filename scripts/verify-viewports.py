@@ -448,11 +448,19 @@ class Audit:
         self.stats["reloadChecked"] = True
 
     def clear_upgrade(self):
-        confirm = self.page.get_by_role("dialog", name="升级选择", exact=True).locator("button.ds-primary")
+        dlg = self.page.get_by_role("dialog", name="升级选择", exact=True)
+        cards = dlg.locator(".ds-upgrade-grid button:not(:disabled)")
+        confirm = dlg.locator("button.ds-primary")
         for _ in range(3):
             if confirm.count() > 0 and confirm.first.is_visible():
-                confirm.first.click()
-                self.page.wait_for_timeout(150)
+                if confirm.first.is_disabled() and cards.count() > 0:
+                    cards.first.click()
+                    self.page.wait_for_timeout(80)
+                if confirm.first.is_enabled():
+                    confirm.first.click()
+                    self.page.wait_for_timeout(150)
+                else:
+                    break
             else:
                 break
 
@@ -524,7 +532,7 @@ class Audit:
                             break
                         continue
                 # A natural level-up freezes the clock and releases all input.
-                self.button("确认选择").click()
+                self.clear_upgrade()
                 self.button("暂停").wait_for()
         finally:
             stats = sample.json_value()
